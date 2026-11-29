@@ -90,11 +90,12 @@ function contexts(spec: SongSpec, bars = 40): BarContext[] {
 describe("the genre pack's comping order", () => {
   const file = (extra: object) => ({ ...(JSON.parse(JSON.stringify(funkJson)) as object), ...extra });
 
-  it("says who owns what: funk's guitar the sixteenth chop, jazz's keys the offbeats, blues rock's keys the backbeat", () => {
+  it("says who owns what: funk's guitar the sixteenth chop, jazz's keys the offbeats, blues rock's guitar the chug between the beats", () => {
     expect(getGenre("funk").musicians.comping).toEqual({ beat: "chords", eighth: "chords", sixteenth: "guitar" });
     // Jazz names no owner for a beat: the guitar's four to the bar sounds with the keys' downbeats, whoever strikes them.
     expect(getGenre("jazz").musicians.comping).toEqual({ eighth: "chords", sixteenth: "chords" });
-    expect(getGenre("blues-rock").musicians.comping).toEqual({ beat: "chords", eighth: "guitar", sixteenth: "guitar" });
+    // Nor does blues rock name a beat: organ and guitar land the downbeats together, as a rock band's do, and the guitar keeps the chug between.
+    expect(getGenre("blues-rock").musicians.comping).toEqual({ eighth: "guitar", sixteenth: "guitar" });
   });
 
   it("is optional, and refuses a slot it doesn't know or an owner that doesn't comp", () => {
@@ -377,37 +378,45 @@ describe("a note ringing across a slot its player gave up", () => {
 });
 
 describe("Blues rock comping slots", () => {
-  // Organ on the backbeat and the guitar's power chords: the organ has the beats the two share, the guitar the chug between.
+  // Organ and guitar land the beats together, the way a rock band's do; the guitar's chug owns the offbeats between them.
   const BLUES: Part[] = ["drums", "bass", "chords", "guitar"];
-  const runs = [1, 2, 3].map((seed) => ({ v3: playRaw("blues-rock", BLUES, HARMONY_VERSION, seed, 40), v4: playRaw("blues-rock", BLUES, COMPING_VERSION, seed, 40) }));
+  const runs = [1, 2, 3, 4].map((seed) => ({ v3: playRaw("blues-rock", BLUES, HARMONY_VERSION, seed, 60), v4: playRaw("blues-rock", BLUES, COMPING_VERSION, seed, 60) }));
+  const sounded = (r: Raw, role: Part) => [...attacks(notes(r, role))].filter(([, w]) => w === "sounded").length;
 
-  it("has the keys own the beats they share with the guitar, and the guitar the offbeats", () => {
+  it("gives the guitar the offbeats and names no owner for a beat", () => {
     const kinds = new Set<string>();
     for (const { v4 } of runs) for (const r of v4) for (const s of r.draft.plan.comping ?? []) {
       kinds.add(`${s.kind}:${s.owner}`);
-      expect(s.owner).toBe(getGenre("blues-rock").musicians.comping![s.kind]);
+      expect(s.owner).toBe("guitar");
+      expect(s.yielded).toBe("chords");
+      expect(s.kind).not.toBe("beat");
     }
-    expect(kinds.has("beat:chords")).toBe(true);
+    expect(kinds.size).toBeGreaterThan(0);
   });
 
-  it("keeps the organ's strokes on the beats and gives the guitar's up there, where they met", () => {
-    let met = 0;
+  it("keeps every stroke on a beat, the keys' and the guitar's, and the guitar's whole chug", () => {
+    let beats = 0;
     for (const { v3, v4 } of runs) for (let i = 0; i < v3.length; i++) {
-      const k3 = attacks(notes(v3[i], "chords"));
-      const k4 = attacks(notes(v4[i], "chords"));
-      const g4 = attacks(notes(v4[i], "guitar"));
-      // The keys lose nothing they own: every stroke they played on a beat is still a stroke.
-      for (const [at, w] of k3) if (w === "sounded" && slotKind(at) === "beat") expect(k4.get(at)).toBe("sounded");
-      for (const s of v4[i].draft.plan.comping ?? []) {
-        if (s.kind !== "beat") continue;
-        met++;
-        expect(k4.get(key(s.at))).toBeDefined();
-        expect(g4.get(key(s.at)) ?? "ghost").toBe("ghost");
+      for (const role of ["chords", "guitar"] as const) {
+        const onBeat = (r: Raw) => notes(r, role).filter((e) => slotKind(e.start) === "beat").map((e) => [e.start, e.note, e.vel]);
+        expect(onBeat(v4[i])).toEqual(onBeat(v3[i]));
+        beats += onBeat(v3[i]).length;
       }
-      // And neither role is left with nothing to play where it had something.
-      for (const role of ["chords", "guitar"] as const) if (notes(v3[i], role).length) expect(notes(v4[i], role).length).toBeGreaterThan(0);
+      // The guitar gives up nothing; the keys only the offbeats the guitar chugs on.
+      expect(notes(v4[i], "guitar")).toEqual(notes(v3[i], "guitar"));
     }
-    expect(met).toBeGreaterThan(0);
+    expect(beats).toBeGreaterThan(500);
+  });
+
+  it("leaves the organ most of its strokes, and the guitar all of them", () => {
+    let k3 = 0, k4 = 0, g3 = 0, g4 = 0;
+    for (const { v3, v4 } of runs) for (let i = 0; i < v3.length; i++) {
+      k3 += sounded(v3[i], "chords"); k4 += sounded(v4[i], "chords");
+      g3 += sounded(v3[i], "guitar"); g4 += sounded(v4[i], "guitar");
+    }
+    expect(g4).toBe(g3);
+    expect(k4).toBeLessThan(k3);
+    expect(k4 / k3).toBeGreaterThan(0.9);
   });
 });
 
