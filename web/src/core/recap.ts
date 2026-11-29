@@ -5,7 +5,7 @@
 import type { BarKind } from "./engine";
 import { barFeatures, NoteTracker, type BarFeatures } from "./features";
 import { getGenre } from "./genres";
-import { PLAYER_SOURCES, sessionEngine, type SessionFile } from "./session";
+import { harmonyNote, PLAYER_SOURCES, sessionEngine, type SessionFile } from "./session";
 
 export interface RecapBar {
   /** Zero-based index in the recorded session (matches session.bars[k] and replay startBar). */
@@ -15,6 +15,9 @@ export interface RecapBar {
   section: string;
   barInSection: number;
   chords: string[];
+  /** What the band played instead of the written chords, and why (v0.7.1); left out when it played them. */
+  performed?: string[];
+  reason?: string;
   bpm: number;
   intensity: number;
   playerEnergy: number;
@@ -121,6 +124,7 @@ export function buildRecap(file: SessionFile): RecapData {
       section: plan.section,
       barInSection: plan.barInSection,
       chords: plan.chords,
+      ...harmonyNote(plan),
       bpm: plan.bpm,
       intensity: r2(plan.intensity),
       playerEnergy: r2(feat?.energy ?? 0),

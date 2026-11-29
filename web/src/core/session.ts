@@ -32,6 +32,9 @@ export interface SessionBar {
   section: string;
   bar_in_section: number;
   chords: string[];
+  /** The chords the band played when it agreed on something other than the written ones (v0.7.1), and why; left out otherwise. */
+  performed?: string[];
+  reason?: string;
   intensity: number;
   level: number;
   feel: string;
@@ -135,6 +138,14 @@ const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
 
 export { barHash };
 
+/** What the band did with the written harmony in a bar, for the summaries: only when it did something. */
+export function harmonyNote(plan: BarPlan): { performed?: string[]; reason?: string } {
+  const did = plan.commit?.plan.harmony?.length;
+  if (!did || !plan.slots) return {};
+  const reason = plan.commit!.plan.reason;
+  return { performed: plan.slots.map((s) => s.chord), ...(reason ? { reason } : {}) };
+}
+
 export function summarizeBar(plan: BarPlan): SessionBar {
   return {
     bar: plan.bar,
@@ -142,6 +153,7 @@ export function summarizeBar(plan: BarPlan): SessionBar {
     section: plan.section,
     bar_in_section: plan.barInSection,
     chords: plan.chords,
+    ...harmonyNote(plan),
     intensity: Math.round(plan.intensity * 1000) / 1000,
     level: plan.level,
     feel: plan.feel,

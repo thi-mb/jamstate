@@ -734,6 +734,14 @@ describe("Allow chord substitutions, recorded", () => {
     expect(taken).toEqual([9, 13]);
     expect(symbols(live[17])).toEqual(["G7"]);
     expect(live[17].slots![0].voicing).toBe("guide");
+    // The session's summary of a bar says what the band played in place of the written chord, and why: only where it did.
+    expect(file.bars.filter((b) => b.performed).map((b) => [b.bar, b.chords, b.performed, b.reason])).toEqual([
+      [9, ["G7"], ["Db7"], "Band took G7 as D♭7"],
+      [13, ["G7"], ["Db7"], "Band took G7 as D♭7"],
+      [17, ["G7"], ["G7"], "Keys kept to the guide tones of G7"],
+      [21, ["G7"], ["G7"], "Keys kept to the guide tones of G7"],
+      [25, ["G7"], ["G7"], "Keys kept to the guide tones of G7"],
+    ]);
 
     const replay = await replaySession(file);
     expect(replay.mismatches).toEqual([]);
