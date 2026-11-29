@@ -172,7 +172,9 @@ export function chordClass(chord: Chord): ChordClass {
 /**
  * Chord scale as semitones above the root, picked from the chord's quality. A
  * dominant with a b9 has no natural 9 to its scale: the half-whole diminished
- * scale in jazz (`genre` "jazz"), mixolydian with the b9 elsewhere.
+ * scale in jazz (`genre` "jazz"), mixolydian with the b9 elsewhere. Without a
+ * genre it is mixolydian, a natural 9 and all, as every band before the
+ * performed harmony (policy version 3) played it.
  */
 export function chordScale(chord: Chord, genre?: string): number[] {
   if (has(chord, 3) && has(chord, 6) && has(chord, 9) && !has(chord, 10)) return [0, 2, 3, 5, 6, 8, 9, 11]; // diminished
@@ -180,7 +182,7 @@ export function chordScale(chord: Chord, genre?: string): number[] {
   if (has(chord, 4) && has(chord, 8) && !has(chord, 7)) return [0, 2, 4, 6, 8, 10]; // whole tone
   if (has(chord, 3) && !has(chord, 4)) return [0, 2, 3, 5, 7, 9, 10]; // dorian
   if (has(chord, 11)) return [0, 2, 4, 5, 7, 9, 11]; // ionian
-  if (has(chord, 10) && has(chord, 4) && has(chord, 1)) return genre === "jazz" ? [0, 1, 3, 4, 6, 7, 9, 10] : [0, 1, 4, 5, 7, 9, 10]; // half-whole; mixolydian b9
+  if (genre !== undefined && has(chord, 10) && has(chord, 4) && has(chord, 1)) return genre === "jazz" ? [0, 1, 3, 4, 6, 7, 9, 10] : [0, 1, 4, 5, 7, 9, 10]; // half-whole; mixolydian b9
   if (has(chord, 10)) return [0, 2, 4, 5, 7, 9, 10]; // mixolydian
   return [0, 2, 4, 5, 7, 9, 11];
 }

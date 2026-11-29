@@ -94,9 +94,13 @@ export function playSong(spec: SongSpec, extra: Partial<EngineOptions> = {}, max
   return { engine, plans };
 }
 
-/** A bar's plan without the musicians' commit record: every other field, events in order. */
-export function planWithoutCommit(p: BarPlan): Omit<BarPlan, "commit"> {
-  const { commit: _commit, ...rest } = p as BarPlan & { commit?: unknown };
+/**
+ * A bar's plan without what only the musicians add: the commit record and (from
+ * policy version 3) the performed slots, which the golden hashes, made before
+ * the band could change its harmony, don't have. Every other field, events in order.
+ */
+export function planWithoutCommit(p: BarPlan): Omit<BarPlan, "commit" | "slots" | "referenceSlots"> {
+  const { commit: _commit, slots: _slots, referenceSlots: _reference, ...rest } = p;
   return rest;
 }
 
