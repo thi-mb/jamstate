@@ -276,19 +276,33 @@ export function isPlainDominant(chord: Chord): boolean {
   return has(chord, 4) && has(chord, 10) && !has(chord, 3) && !has(chord, 1) && !has(chord, 5) && chord.bass === chord.root;
 }
 
-/** The chord a V7 resolves to: a major chord (not a dominant, minor or suspended one) a fourth above it. */
+/**
+ * The chord a V7 resolves to: a major chord (not a dominant, minor or
+ * suspended one) a fourth above it, with its root in the bass. Over another
+ * bass (C/E) the b9 does not fall to the tonic's fifth, so it doesn't resolve.
+ */
 export function resolvesTo(dominant: Chord, tonic: Chord): boolean {
-  return (tonic.root - dominant.root + 12) % 12 === 5 && has(tonic, 4) && !has(tonic, 10) && !has(tonic, 3);
+  return (tonic.root - dominant.root + 12) % 12 === 5 && has(tonic, 4) && !has(tonic, 10) && !has(tonic, 3) && tonic.bass === tonic.root;
 }
 
-/** The dominant with a b9 in place of its natural extensions: "G7" → "G7b9". */
+/** Whether a chord symbol writes its root with a sharp: the spelling a band that reads F#7 keeps for what it makes of it. */
+function sharpRoot(symbol: string): boolean {
+  return CHORD_RE.exec(symbol.trim())?.[2] === "#";
+}
+
+/** A pitch class spelled as a root: with flats, or with sharps when the chord it is made from was written with one. */
+function spellRoot(pc: number, sharp: boolean): string {
+  return sharp ? SHARP_NAMES[((pc % 12) + 12) % 12] : noteName(pc);
+}
+
+/** The dominant with a b9 in place of its natural extensions: "G7" → "G7b9", "F#7" → "F#7b9". */
 export function flat9Symbol(dominant: Chord): string {
-  return `${noteName(dominant.root)}7b9`;
+  return `${spellRoot(dominant.root, sharpRoot(dominant.symbol))}7b9`;
 }
 
-/** The dominant a tritone away: "G7" → "Db7". Its third and seventh are the original's seventh and third. */
+/** The dominant a tritone away: "G7" → "Db7", "F#7" → "C7". Its third and seventh are the original's seventh and third. */
 export function tritoneSymbol(dominant: Chord): string {
-  return `${noteName(dominant.root + 6)}7`;
+  return `${spellRoot(dominant.root + 6, sharpRoot(dominant.symbol))}7`;
 }
 
 /**
@@ -348,6 +362,7 @@ export function parseKey(key: string | undefined): { tonic: number; minor: boole
 }
 
 const NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+const SHARP_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
 /** Spell a pitch class as a chord root (flats). */
 export function noteName(pc: number): string {

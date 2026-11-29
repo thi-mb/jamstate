@@ -17,6 +17,13 @@ export const PART_LABELS: Record<Part, string> = {
   drums: "drums", bass: "bass", chords: "keys", guitar: "guitar", pad: "pad", percussion: "percussion",
 };
 
+/** "Keys", "Keys and guitar", "Keys, guitar and pad": the roles' names as a reason names them, the first capitalised. */
+export function nameRoles(parts: readonly Part[]): string {
+  const names = parts.map((p) => PART_LABELS[p]);
+  const text = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : (names[0] ?? "");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 export const FEELS = ["normal", "half_time", "double_time"] as const;
 export type Feel = (typeof FEELS)[number];
 

@@ -358,6 +358,8 @@ function bassBar(ctx: BarContext, st: BassState, rand: Rand): NoteEvent[] {
 /** A comping part's working state within one bar; across bars it is the role's memory. */
 interface ChordState {
   voicing: number[] | null;
+  /** A guitar's last grip root, when the last voicing was not a grip (a hinted slot's guide tones): what the next grip is chosen near. */
+  root?: number;
 }
 
 /** Guitar shapes as intervals over a root on the low strings. */
@@ -398,17 +400,23 @@ function hintedVoicing(chord: Chord, slot: ChordSlot, range: [number, number], s
 /** Voice a chord for a comping part: keys-style voice leading, or a guitar grip whose root moves the least. A slot's hint, when the band agreed on one, comes first. */
 function voiceComp(chord: Chord, voicing: CompVoicing, range: [number, number], st: ChordState, slot?: ChordSlot): number[] {
   const hinted = slot?.voicing ? hintedVoicing(chord, slot, range, st) : null;
-  if (hinted) return (st.voicing = hinted);
+  if (hinted) {
+    // A guitar remembers the root of the grip it was last in, through any number of hinted slots.
+    if ((voicing === "power" || voicing === "grip" || voicing === "shell3") && st.root === undefined && st.voicing?.length) st.root = st.voicing[0];
+    return (st.voicing = hinted);
+  }
   let v: number[];
   if (voicing === "power" || voicing === "grip" || voicing === "shell3") {
     const lo = range[0];
-    const prevRoot = st.voicing?.[0] ?? lo + 5;
+    // After a hinted slot the lowest note is a guide tone, not a root: the grip is chosen near the root it last had.
+    const prevRoot = st.root ?? st.voicing?.[0] ?? lo + 5;
     const shape = guitarShape(chord, voicing);
     const low = lo + ((((chord.root - lo) % 12) + 12) % 12);
     // The root stays on the low strings (up to about the 7th fret of the A string) and moves the least.
     const roots = [low, low + 12].filter((r) => r <= lo + 16 && r + shape[shape.length - 1] <= range[1] + 4);
     const root = roots.length ? roots.reduce((a, b) => (Math.abs(b - prevRoot) < Math.abs(a - prevRoot) ? b : a)) : low;
     v = shape.map((s) => root + s);
+    delete st.root;
   } else v = voiceLead(voicingPcs(chord, voicing as VoicingStyle), st.voicing, range[0], range[1], (range[0] + range[1]) / 2);
   st.voicing = v;
   return v;
@@ -546,9 +554,10 @@ const stateless = (bar: (ctx: BarContext, rand: Rand, shape: Shape) => NoteEvent
 const comping =
   (bar: (ctx: BarContext, st: ChordState, rand: Rand, shape: Shape) => NoteEvent[]): RoleGen =>
   (ctx, rand, memory, shape) => {
-    const st: ChordState = { voicing: memory.voicing ?? null };
+    const st: ChordState = { voicing: memory.voicing ?? null, ...(memory.root !== undefined ? { root: memory.root } : {}) };
     const events = bar(ctx, st, rand, shape);
-    return { events, nextMemory: { ...memory, voicing: st.voicing } };
+    const { root: _stale, ...rest } = memory;
+    return { events, nextMemory: { ...rest, voicing: st.voicing, ...(st.root !== undefined ? { root: st.root } : {}) } };
   };
 
 const ROLES: Record<Part, RoleGen> = {

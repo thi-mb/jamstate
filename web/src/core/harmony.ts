@@ -20,7 +20,7 @@ import type { ChordSlot } from "./chart";
 import type { BarContext } from "./engine";
 import type { HarmonyChoice, Observation, RoleIntention, SlotSpan, Snapshot } from "./musicians";
 import { displayChord, flat9Symbol, isPlainDominant, parseChord, resolvesTo, tritoneSymbol, type Chord } from "./theory";
-import type { Part } from "./types";
+import { nameRoles, type Part } from "./types";
 
 /** A b9 is held when it sounds for this many beats in its slot (two, with room for the player's timing). */
 const HOLD_BEATS = 1.85;
@@ -37,6 +37,8 @@ export const MIN_PASSES = 2;
 
 /** The roles whose proposals decide the chords: the ones that sound them. The rest play what is settled. */
 const VOTERS: readonly Part[] = ["bass", "chords"];
+/** The roles a b9 colour or the guide tones are voiced by: the ones that comp. With none in the bar there is nothing to hear of either. */
+const COMPING: readonly Part[] = ["chords", "guitar", "pad"];
 
 /** After a b9 colour at the end of a bar: the bar the tonic comes in, what to lead down from, and the tonic the b9 was led into. */
 export interface Resolving {
@@ -180,6 +182,7 @@ export function settleHarmony(snap: Snapshot, intentions: Partial<Record<Part, R
   const slots: SlotSpan[] = snap.referenceSlots.map((s) => ({ start: s.start, dur: s.dur, chord: s.chord }));
   const decision: HarmonyDecision = { slots, differs: false, rootChange: false, changes: [], resolving: null };
   const voters = VOTERS.filter((r) => snap.active.includes(r));
+  const compers = COMPING.filter((r) => snap.active.includes(r));
   const reasons: string[] = [];
 
   if (voters.length && !snap.live) {
@@ -194,11 +197,13 @@ export function settleHarmony(snap: Snapshot, intentions: Partial<Record<Part, R
         (first.kind === "tritone" && first.chord === tritoneSymbol(spot.dominant) && snap.substitutions.includes("tritone") && opts.rootChange !== false && voters.every((r) => intentions[r])) ||
         (first.kind === "guide" && first.chord === written);
       if (!valid) continue;
+      // A colour or a guide voicing is the compers' to play: a bar with none of them has nothing of it to claim.
+      if ((first.kind === "colour" || first.kind === "guide") && !compers.length) continue;
       slots[spot.slot] = { ...slots[spot.slot], chord: first.chord, ...(first.kind === "colour" ? { voicing: "colour" as const } : first.kind === "guide" ? { voicing: "guide" as const } : {}) };
       decision.changes.push({ slot: spot.slot, kind: first.kind, evidence: [...first.evidence] });
       if (first.kind === "tritone") decision.rootChange = true;
       reasons.push(
-        first.kind === "colour" ? `Band coloured ${displayChord(written)} as ${displayChord(first.chord)}` : first.kind === "tritone" ? `Band took ${displayChord(written)} as ${displayChord(first.chord)}` : `Keys kept to the guide tones of ${displayChord(written)}`,
+        first.kind === "colour" ? `Band coloured ${displayChord(written)} as ${displayChord(first.chord)}` : first.kind === "tritone" ? `Band took ${displayChord(written)} as ${displayChord(first.chord)}` : `${nameRoles(compers)} kept to the guide tones of ${displayChord(written)}`,
       );
       // A b9 is led down into the tonic: in this bar when the tonic follows in it, else in the next.
       if (first.kind === "colour") {
