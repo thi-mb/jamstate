@@ -13,7 +13,7 @@ import type { Memories, RoleAction, RoleDirective, RoleMemory } from "./musician
 import { drumSteps, placeSteps, type Step } from "./pattern";
 import type { CompPack, CompVoicing, DrumLine, DrumLines, Fill, GenrePack, PercLine, PercLines, Variant } from "./genre";
 import { pickWeighted, rngFor } from "./rand";
-import { bassNote, bassRoot, chordScale, degreeSemis, voiceLead, voicingPcs, type Chord, type VoicingStyle } from "./theory";
+import { bassNote, bassRoot, chordScale, degreeSemis, guideTones, stackVoicing, voiceLead, voicingPcs, type Chord, type VoicingStyle } from "./theory";
 import { clamp, type NoteEvent, type Part } from "./types";
 
 /** General MIDI drum map, so MIDI out lands on the right pads in a DAW. */
@@ -53,6 +53,12 @@ function choose<T>(list: Variant<T>[], ctx: BarContext, rand: Rand): T {
 function slotAt(slots: ChordSlot[], t: number): ChordSlot {
   for (let i = slots.length - 1; i >= 0; i--) if (t >= slots[i].start - EPS) return slots[i];
   return slots[0];
+}
+
+/** The slot after the one at beat `t` in this bar, if there is one. */
+function slotAfter(slots: ChordSlot[], t: number): ChordSlot | null {
+  const i = slots.indexOf(slotAt(slots, t));
+  return i + 1 < slots.length ? slots[i + 1] : null;
 }
 
 /** The chord after the one at beat `t` (later in this bar, or the next bar's first). */
@@ -218,11 +224,11 @@ function nearest(pc: number, near: number, lo = BASS_LO, hi = BASS_HI): number {
   return best;
 }
 
-export function approachNote(target: number, from: number, mode: GenrePack["bass"]["approach"], rand: Rand, targetChord: Chord | null): number {
+export function approachNote(target: number, from: number, mode: GenrePack["bass"]["approach"], rand: Rand, targetChord: Chord | null, genre?: string): number {
   const m = mode === "mixed" ? pickWeighted(["chromatic", "scale", "fifth"] as const, (x) => (x === "chromatic" ? 2 : 1), rand()) : mode;
   if (m === "fifth") return fold(from <= target ? target - 5 : target + 7);
   if (m === "scale" && targetChord) {
-    const scale = chordScale(targetChord).map((s) => (targetChord.root + s) % 12);
+    const scale = chordScale(targetChord, genre).map((s) => (targetChord.root + s) % 12);
     const below = [1, 2].map((d) => target - d).find((n) => scale.includes(((n % 12) + 12) % 12));
     if (below !== undefined) return fold(below);
   }
@@ -264,12 +270,12 @@ function walkBar(ctx: BarContext, st: BassState, rand: Rand): NoteEvent[] {
     if (Math.abs(b - slot.start) < EPS) note = nearest(chord.bass, st.last, BASS_LO, 50);
     else if (lastBeforeChange) {
       const tNote = nearest(target.bass, st.last, BASS_LO, 50);
-      note = approachNote(tNote, st.last, genre.bass.approach === "chromatic" ? "mixed" : genre.bass.approach, rand, target);
+      note = approachNote(tNote, st.last, genre.bass.approach === "chromatic" ? "mixed" : genre.bass.approach, rand, target, genre.id);
     } else {
       // Step through the chord scale toward the next target, preferring chord tones.
       const tNote = nearest(target.bass, st.last, BASS_LO, 50);
       const dir = Math.sign(tNote - st.last) || (rand() < 0.5 ? 1 : -1);
-      const scale = chordScale(chord).map((s) => (chord.root + s) % 12);
+      const scale = chordScale(chord, genre.id).map((s) => (chord.root + s) % 12);
       const tones = [0, degreeSemis(chord, "3"), degreeSemis(chord, "5"), degreeSemis(chord, "7")].map((s) => (chord.root + s) % 12);
       const cands: number[] = [];
       for (let n = st.last - 5; n <= st.last + 5; n++) {
@@ -317,7 +323,7 @@ function bassBar(ctx: BarContext, st: BassState, rand: Rand): NoteEvent[] {
       else if (deg === "N") note = bassNote(chordAfter(slots, s.start, ctx.next) ?? chord);
       else if (deg === "A") {
         const target = chordAfter(slots, s.start, ctx.next) ?? chord;
-        note = approachNote(nearest(target.bass, st.last), st.last, g.approach, rand, target);
+        note = approachNote(nearest(target.bass, st.last), st.last, g.approach, rand, target, genre.id);
       } else if (deg === "R" || deg === "1") note = fold(bassNote(chord) + octave);
       else note = fold(bassRoot(chord) + degreeSemis(chord, deg) + octave);
       out.push({ start: s.start, dur, note, vel: vel(v), part: "bass" });
@@ -329,9 +335,9 @@ function bassBar(ctx: BarContext, st: BassState, rand: Rand): NoteEvent[] {
       const lastSlot = slots[slots.length - 1];
       const target = nearest(next.bass, st.last);
       const lastNote = [...out].reverse().find((e) => e.start >= Math.max(bpb - 1, lastSlot.start + 0.5) - EPS && e.vel > 50);
-      if (lastNote && lastNote.note % 12 !== target % 12) lastNote.note = approachNote(target, st.last, g.approach, rand, next);
+      if (lastNote && lastNote.note % 12 !== target % 12) lastNote.note = approachNote(target, st.last, g.approach, rand, next, genre.id);
       else if (!lastNote && level >= 1 && !out.some((e) => e.start >= bpb - 0.5 - EPS))
-        out.push({ start: bpb - 0.5, dur: 0.45, note: approachNote(target, st.last, g.approach, rand, next), vel: vel(80 * LEVEL_GAIN[level]), part: "bass" });
+        out.push({ start: bpb - 0.5, dur: 0.45, note: approachNote(target, st.last, g.approach, rand, next, genre.id), vel: vel(80 * LEVEL_GAIN[level]), part: "bass" });
     }
   }
   if (ctx.ending) {
@@ -361,8 +367,33 @@ function guitarShape(chord: Chord, style: "power" | "grip" | "shell3"): number[]
   return [0, fifth, seventh ?? 12, third + 12];
 }
 
-/** Voice a chord for a comping part: keys-style voice leading, or a guitar grip whose root moves the least. */
-function voiceComp(chord: Chord, voicing: CompVoicing, range: [number, number], st: ChordState): number[] {
+/**
+ * The voicing a slot's hint asks for (v0.7.1), or null when the hint can't be
+ * played here: the guide tones alone, the guide tones with the b9 on top, or
+ * the chord a b9 resolves to, with the top voice led down to its 5th.
+ */
+function hintedVoicing(chord: Chord, slot: ChordSlot, range: [number, number], st: ChordState): number[] | null {
+  const [lo, hi] = range;
+  const center = (lo + hi) / 2;
+  const guide = guideTones(chord);
+  if (slot.voicing === "guide") return stackVoicing(guide, st.voicing, lo, hi, center);
+  if (slot.voicing === "colour") return stackVoicing([...guide, (chord.root + 1) % 12], st.voicing, lo, hi, center);
+  if (slot.voicing === "resolve" && slot.from !== undefined && st.voicing) {
+    // The b9 falls a semitone to the 5th; the third and seventh move the least they can.
+    const held = [...st.voicing].reverse().find((n) => n % 12 === slot.from);
+    const fifth = (chord.root + degreeSemis(chord, "5")) % 12;
+    if (held === undefined || (held - 1) % 12 !== fifth || held - 1 < lo) return null;
+    const rest = guide.filter((pc) => pc !== fifth);
+    const others = rest.length ? voiceLead(rest, st.voicing.filter((n) => n !== held), lo, hi, center) : [];
+    return [...others, held - 1].sort((a, b) => a - b);
+  }
+  return null;
+}
+
+/** Voice a chord for a comping part: keys-style voice leading, or a guitar grip whose root moves the least. A slot's hint, when the band agreed on one, comes first. */
+function voiceComp(chord: Chord, voicing: CompVoicing, range: [number, number], st: ChordState, slot?: ChordSlot): number[] {
+  const hinted = slot?.voicing ? hintedVoicing(chord, slot, range, st) : null;
+  if (hinted) return (st.voicing = hinted);
   let v: number[];
   if (voicing === "power" || voicing === "grip" || voicing === "shell3") {
     const lo = range[0];
@@ -378,15 +409,15 @@ function voiceComp(chord: Chord, voicing: CompVoicing, range: [number, number], 
   return v;
 }
 
-function voice(chord: Chord, ctx: BarContext, st: ChordState): number[] {
+function voice(chord: Chord, ctx: BarContext, st: ChordState, slot?: ChordSlot): number[] {
   const { voicing, range } = ctx.genre.chords;
-  return voiceComp(chord, voicing, range, st);
+  return voiceComp(chord, voicing, range, st, slot);
 }
 
 const COMP_VEL: Record<string, number> = { X: 100, x: 82, p: 92, g: 34 };
 
 function chordsBar(ctx: BarContext, st: ChordState, rand: Rand, leave?: Window): NoteEvent[] {
-  return compBar(ctx, ctx.genre.chords, "chords", (c) => voice(c, ctx, st), rand, leave);
+  return compBar(ctx, ctx.genre.chords, "chords", (c, slot) => voice(c, ctx, st, slot), rand, leave);
 }
 
 /**
@@ -398,19 +429,20 @@ function chordsBar(ctx: BarContext, st: ChordState, rand: Rand, leave?: Window):
  * where it starts. Every draw and every voicing is made as before, so the rest
  * of the bar, and the voice leading into the next, are what they would have been.
  */
-function compBar(ctx: BarContext, g: { grid: number; levels: Variant<string[]>[][] }, part: Part, voicingFor0: (c: Chord) => number[], rand: Rand, leave?: Window): NoteEvent[] {
+function compBar(ctx: BarContext, g: { grid: number; levels: Variant<string[]>[][] }, part: Part, voicingFor0: (c: Chord, slot?: ChordSlot) => number[], rand: Rand, leave?: Window): NoteEvent[] {
   const { slots, bpb, level } = ctx;
   if (ctx.kind === "count_in") return [];
   const steps: Step[] = placeSteps(choose(g.levels[level], ctx, rand), g.grid, bpb, ctx.feel);
   const out: NoteEvent[] = [];
   const voiced = new Map<string, number[]>();
-  const voicingFor = (c: Chord) => {
-    let v = voiced.get(c.symbol);
-    if (!v) voiced.set(c.symbol, (v = voicingFor0(c)));
+  const voicingFor = (c: Chord, slot?: ChordSlot) => {
+    const key = slot?.voicing ? `${c.symbol}:${slot.voicing}` : c.symbol;
+    let v = voiced.get(key);
+    if (!v) voiced.set(key, (v = voicingFor0(c, slot)));
     return v;
   };
-  const hit = (start: number, dur: number, chord: Chord, v: number) => {
-    const voicing = voicingFor(chord);
+  const hit = (start: number, dur: number, chord: Chord, v: number, slot?: ChordSlot) => {
+    const voicing = voicingFor(chord, slot);
     if (leave && start >= leave.from - EPS && start < leave.to - EPS) return;
     const held = leave && start < leave.from - EPS && start + dur > leave.from + EPS ? Math.max(0.05, leave.from - start) : dur;
     for (const note of voicing) out.push({ start, dur: held, note, vel: vel(v), part });
@@ -420,14 +452,16 @@ function compBar(ctx: BarContext, g: { grid: number; levels: Variant<string[]>[]
     const slot = slotAt(slots, s.start);
     const push = s.token === "p" && s.start + s.dur >= slot.start + slot.dur - EPS;
     const chord = push ? (chordAfter(slots, s.start, ctx.next) ?? slot.chord) : slot.chord;
+    // A hit that pushes the next chord early is voiced like that chord: with its slot's hint in this bar, or leading the b9 down into the next.
+    const target = push ? (slotAfter(slots, s.start) ?? (slot.voicing === "colour" && chord !== slot.chord ? { start: bpb, dur: 0, chord, voicing: "resolve" as const, from: (slot.chord.root + 1) % 12 } : undefined)) : slot;
     if (!push) covered.add(slot);
     const ghost = s.token === "g";
     const v = ghost ? COMP_VEL.g : COMP_VEL[s.token] * LEVEL_GAIN[level] + (rand() - 0.5) * 6;
-    hit(s.start, ghost ? 0.06 : Math.max(0.1, s.dur * 0.9), chord, v);
+    hit(s.start, ghost ? 0.06 : Math.max(0.1, s.dur * 0.9), chord, v, target);
   }
   // A chord that changes mid-bar with no hit gets one, so the harmony is always heard.
   const fillChanges = part === "chords" || steps.length > 0; // a guitar or pad sitting out a bar stays out
-  for (const slot of slots) if (fillChanges && !covered.has(slot) && slot.dur >= 1 && !(ctx.feel === "half_time" && slot.start > 0)) hit(slot.start, Math.min(slot.dur, 1) * 0.9, slot.chord, 70 * LEVEL_GAIN[level]);
+  for (const slot of slots) if (fillChanges && !covered.has(slot) && slot.dur >= 1 && !(ctx.feel === "half_time" && slot.start > 0)) hit(slot.start, Math.min(slot.dur, 1) * 0.9, slot.chord, 70 * LEVEL_GAIN[level], slot);
   if (ctx.ending) hit(bpb, ctx.ending.ringBeats, ctx.ending.tonic, 96);
   return out;
 }
@@ -437,7 +471,7 @@ function compBar(ctx: BarContext, g: { grid: number; levels: Variant<string[]>[]
 function guitarBar(ctx: BarContext, st: ChordState, rand: Rand): NoteEvent[] {
   const g = ctx.genre.guitar;
   if (!g) return [];
-  return compBar(ctx, g, "guitar", (c) => voiceComp(c, g.voicing, g.range, st), rand);
+  return compBar(ctx, g, "guitar", (c, slot) => voiceComp(c, g.voicing, g.range, st, slot), rand);
 }
 
 function padBar(ctx: BarContext, st: ChordState, rand: Rand): NoteEvent[] {
@@ -453,7 +487,7 @@ function padBar(ctx: BarContext, st: ChordState, rand: Rand): NoteEvent[] {
       if (b - a < 0.25 - EPS) continue;
       // Softer than the pattern letters say: a pad swells rather than strikes.
       const v = (COMP_VEL[s.token] ?? 70) * LEVEL_GAIN[ctx.level] * 0.8 + (rand() - 0.5) * 4;
-      for (const note of voiceComp(slot.chord, g.voicing, g.range, st)) out.push({ start: a, dur: (b - a) * 0.97, note, vel: vel(v), part: "pad" });
+      for (const note of voiceComp(slot.chord, g.voicing, g.range, st, slot)) out.push({ start: a, dur: (b - a) * 0.97, note, vel: vel(v), part: "pad" });
     }
   }
   if (ctx.ending) for (const note of voiceComp(ctx.ending.tonic, g.voicing, g.range, st)) out.push({ start: ctx.bpb, dur: ctx.ending.ringBeats, note, vel: 80, part: "pad" });

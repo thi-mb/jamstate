@@ -174,9 +174,18 @@ export interface GenrePack {
   musicians: GenreMusicians;
 }
 
+/** Root changes the musicians can make at a cadence: "tritone" plays a dominant's tritone substitute where it resolves to the tonic. */
+export const SUBSTITUTIONS = ["tritone"] as const;
+export type Substitution = (typeof SUBSTITUTIONS)[number];
+
 export interface GenreMusicians {
   /** Who gets the foreground first when more than one role has a recurring invitation, most wanted first. A role not listed ranks after those that are, all alike. */
   answers: Part[];
+  /**
+   * The substitutions this genre permits, when the player has allowed chord
+   * substitutions. Missing or empty: the band keeps the written roots.
+   */
+  substitutions?: Substitution[];
 }
 
 export interface GenreListening {
@@ -207,16 +216,22 @@ const TOP_KEYS = new Set([
 ]);
 
 function musiciansPack(raw: unknown, errs: string[]): GenreMusicians {
-  if (raw === undefined) return { answers: [] };
-  if (!isObj(raw)) return errs.push("musicians must be an object"), { answers: [] };
-  for (const k of Object.keys(raw)) if (k !== "answers") errs.push(`musicians: unknown field "${k}"`);
+  if (raw === undefined) return { answers: [], substitutions: [] };
+  if (!isObj(raw)) return errs.push("musicians must be an object"), { answers: [], substitutions: [] };
+  for (const k of Object.keys(raw)) if (k !== "answers" && k !== "substitutions") errs.push(`musicians: unknown field "${k}"`);
+  let answers: Part[] = [];
   const a = raw.answers;
-  if (a === undefined) return { answers: [] };
-  if (!Array.isArray(a) || !a.every((p) => (ROLES as readonly string[]).includes(p as string)) || new Set(a).size !== a.length) {
-    errs.push(`musicians.answers must list each role from ${ROLES.join(", ")} at most once`);
-    return { answers: [] };
+  if (a !== undefined) {
+    if (!Array.isArray(a) || !a.every((p) => (ROLES as readonly string[]).includes(p as string)) || new Set(a).size !== a.length) errs.push(`musicians.answers must list each role from ${ROLES.join(", ")} at most once`);
+    else answers = a as Part[];
   }
-  return { answers: a as Part[] };
+  let substitutions: Substitution[] = [];
+  const u = raw.substitutions;
+  if (u !== undefined) {
+    if (!Array.isArray(u) || !u.every((x) => (SUBSTITUTIONS as readonly string[]).includes(x as string)) || new Set(u).size !== u.length) errs.push(`musicians.substitutions must list each substitution from ${SUBSTITUTIONS.join(", ")} at most once`);
+    else substitutions = u as Substitution[];
+  }
+  return { answers, substitutions };
 }
 
 function listeningPack(raw: unknown, errs: string[]): GenreListening {

@@ -155,6 +155,7 @@
     "taste": "Blues rock: build each time round and peak late, at the last solo chorus or the last chorus. Mark the lifts with crashes and risers; keep the shuffle, no feel tricks."
   },
   "musicians": {
-    "answers": ["guitar", "drums", "chords"]
+    "answers": ["guitar", "drums", "chords"],
+    "substitutions": []
   }
 }

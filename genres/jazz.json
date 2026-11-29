@@ -158,6 +158,7 @@
     "taste": "Jazz: stay dynamic and conversational. Answer the soloist with fills, let the piano lay out for a while and come back, take each chorus up or down rather than the same, trade fours with the drums."
   },
   "musicians": {
-    "answers": ["chords", "drums", "guitar"]
+    "answers": ["chords", "drums", "guitar"],
+    "substitutions": ["tritone"]
   }
 }

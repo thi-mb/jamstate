@@ -388,6 +388,10 @@
         "answers": {
           "description": "Who gets the foreground first when more than one role has a recurring invitation, most wanted first. A role not listed ranks after those that are, all alike.",
           "type": "array", "uniqueItems": true, "items": { "enum": ["drums", "bass", "chords", "guitar", "pad", "percussion"] }
+        },
+        "substitutions": {
+          "description": "Root changes the musicians may make at a cadence once the player has allowed chord substitutions: \"tritone\" plays a dominant's tritone substitute where it resolves to the tonic. Missing or empty: the band keeps the written roots.",
+          "type": "array", "uniqueItems": true, "items": { "enum": ["tritone"] }
         }
       }
     }
