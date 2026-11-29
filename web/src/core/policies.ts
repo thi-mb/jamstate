@@ -14,8 +14,6 @@ export function policiesFor(version: number): Policies {
 
 // ---------- the player's figure ----------
 
-/** Sixteenths to a beat: the grid the player's accents are heard on. */
-const STEPS_PER_BEAT = 4;
 /** Passes of a figure, shortest first, in bars. */
 const PERIODS = [1, 2, 4];
 /** A figure needs this many attacks to be a figure and not a note. */
@@ -24,6 +22,26 @@ const MIN_ATTACKS = 3;
 const MIN_RECALL = 2;
 /** Bars the drummer waits after a catch before listening for the next. */
 const COOLDOWN_BARS = 2;
+/** Notes this close together, in beats, are one attack: a chord's notes, a strum. */
+const CHORD_SPREAD = 0.1;
+/**
+ * Two attacks, in two passes, are the same attack when they fall this close
+ * (beats from the bar line): a player's timing, not another rhythm. Passes are
+ * compared by the player's own onsets rather than by a grid, so a constant lag
+ * (nobody compensates the output latency) and swung eighths cancel out between
+ * passes, and a little jitter does not move an attack to another step.
+ */
+const MATCH = 0.125;
+/** An attack this far before a bar line (a rushed downbeat) still belongs to the bar it leads into. */
+const BAR_SLACK = 0.125;
+/**
+ * In the pass under way, an attack the earlier pass played is expected only
+ * once it is this far (a sixteenth) behind the cutoff: a player a little late
+ * has not played it yet, and that is not a different pass.
+ */
+const DUE_LEAD = 0.25;
+/** A note still sounding past this far into the open beat (its midpoint) is not leaving it open. */
+const OPEN_MID = 0.5;
 
 /** A repeated figure of the player's that leaves its last beat open, and the beat it leaves. */
 export interface Figure {
@@ -38,80 +56,113 @@ export interface Figure {
   evidence: string[];
 }
 
-/** The sixteenth steps the player attacked in each bar, a chord's notes together counting once; the observations behind each. */
-function attacksByBar(snap: Snapshot): Map<number, Map<number, string[]>> {
-  const perBar = snap.bpb * STEPS_PER_BEAT;
-  const out = new Map<number, Map<number, string[]>>();
+/** One attack of the player's: a chord's notes together, when they began and when the last of them stopped sounding (beats from the start of bar 0). */
+interface Attack {
+  start: number;
+  end: number;
+  ids: string[];
+}
+
+/** The attacks of each bar, in order, a chord's notes together counting once. A note's length is what has been heard of it by the cutoff. */
+function attacksByBar(snap: Snapshot): Map<number, Attack[]> {
+  const out = new Map<number, Attack[]>();
+  let open: Attack | null = null;
   for (const o of snap.observations) {
-    const at = Math.round(o.onset * STEPS_PER_BEAT);
-    const bar = Math.floor(at / perBar);
-    const steps = out.get(bar) ?? out.set(bar, new Map()).get(bar)!;
-    const ids = steps.get(at - bar * perBar) ?? steps.set(at - bar * perBar, []).get(at - bar * perBar)!;
-    ids.push(o.id);
+    const end = o.onset + o.dur;
+    if (open && o.onset - open.start <= CHORD_SPREAD) {
+      open.end = Math.max(open.end, end);
+      open.ids.push(o.id);
+      continue;
+    }
+    open = { start: o.onset, end, ids: [o.id] };
+    const bar = Math.floor((o.onset + BAR_SLACK) / snap.bpb);
+    (out.get(bar) ?? out.set(bar, []).get(bar)!).push(open);
   }
   return out;
 }
-
-const same = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /**
  * Whether the player is repeating a figure that leaves its last beat open, so
  * that this bar, the last of a pass, is where the next gap comes.
  *
- * The figure is one to four bars of the player's attacks on the sixteenth
- * grid. It counts when the two most recent passes that were fully heard (bars
- * up to the one before the bar before this) played exactly the same attacks,
- * its last bar is silent through the final beat after playing into the two
- * beats before it, and the pass under way so far, up to the cutoff, has
+ * The figure is one to four bars of the player's attacks. It counts when the
+ * two most recent passes that were fully heard (bars up to the one before the
+ * bar before this) played the same attacks, each within a sixteenth's grace of
+ * the other, its last bar is silent through the final beat after playing into
+ * the two beats before it, and the pass under way, up to the cutoff, has
  * played what the figure plays by then. A breath that happens once, a pass
  * that was different, or a bar that was only half heard in time is not a
  * figure, so none of them asks the drummer to answer.
+ *
+ * Silent means silent: a note held, or a chord left ringing, into the second
+ * half of the open beat is a beat left occupied. And a pass the player plays a
+ * little late is the same pass: only the attacks the figure had by a sixteenth
+ * before the cutoff are looked for in the one under way.
  */
 export function findFigure(snap: Snapshot): Figure | null {
   if (snap.cutoff === undefined || !snap.observations.length) return null;
   const { bpb, bar: B } = snap;
-  const openFrom = (bpb - 1) * STEPS_PER_BEAT;
+  const openFrom = bpb - 1;
   const heard = attacksByBar(snap);
-  const stepsIn = (bar: number) => [...(heard.get(bar)?.keys() ?? [])].sort((a, b) => a - b);
+  const attacks = (bar: number) => heard.get(bar) ?? [];
   const first = Math.max(0, B - HISTORY_BARS);
+  const alike = (a: Attack[], aBar: number, b: Attack[], bBar: number) => a.length === b.length && a.every((x, i) => Math.abs(x.start - aBar * bpb - (b[i].start - bBar * bpb)) <= MATCH);
+  // Whether anything the player had sounding is still sounding past the open beat's midpoint, in the bar ending a pass:
+  // a note struck in it or held in from an earlier bar, but not the downbeat of the bar after, which a player may rush.
+  const occupied = (bar: number) => {
+    const mid = bar * bpb + openFrom + OPEN_MID;
+    for (const [at, list] of heard) if (at <= bar) for (const a of list) if (a.end > mid) return true;
+    return false;
+  };
 
   for (const L of PERIODS) {
     // A pass is L bars ending at B - k*L. The first fully heard one ends at or before B - 2: the bar before this was heard only up to the cutoff.
-    const pass = (k: number): number[][] | null => {
+    const pass = (k: number): { bars: Attack[][]; first: number } | null => {
       const last = B - k * L;
       if (last > B - 2 || last - (L - 1) < first) return null;
-      return Array.from({ length: L }, (_, j) => stepsIn(last - (L - 1) + j));
+      return { bars: Array.from({ length: L }, (_, j) => attacks(last - (L - 1) + j)), first: last - (L - 1) };
     };
     const k0 = Math.ceil(2 / L);
-    const figure = pass(k0);
-    if (!figure) continue;
+    const found = pass(k0);
+    if (!found) continue;
+    const figure = found.bars;
     // A pass that is a shorter figure played over and over is that figure, which was already weighed above.
-    if (PERIODS.some((p) => p < L && L % p === 0 && figure.every((bar, j) => same(bar, figure[j % p])))) continue;
+    if (PERIODS.some((p) => p < L && L % p === 0 && figure.every((bar, j) => alike(bar, found.first + j, figure[j % p], found.first + (j % p))))) continue;
     const lastBar = figure[L - 1];
     if (figure.reduce((n, bar) => n + bar.length, 0) < MIN_ATTACKS) continue;
-    if (!lastBar.length || lastBar.some((s) => s >= openFrom) || Math.max(...lastBar) < openFrom - 2 * STEPS_PER_BEAT) continue;
+    const lastIndex = B - k0 * L;
+    if (!lastBar.length || lastBar.some((a) => a.start - lastIndex * bpb >= openFrom) || lastBar[lastBar.length - 1].start - lastIndex * bpb < openFrom - 2) continue;
+    if (occupied(lastIndex)) continue;
     let recurring = 1;
     for (let k = k0 + 1; ; k++) {
       const earlier = pass(k);
-      if (!earlier || !earlier.every((bar, j) => same(bar, figure[j]))) break;
+      if (!earlier || !earlier.bars.every((bar, j) => alike(bar, earlier.first + j, figure[j], found.first + j)) || occupied(B - k * L)) break;
       recurring++;
     }
     if (recurring < MIN_RECURRING) continue;
 
     // The pass under way: its bars that were fully heard play the figure's own, and the bar before this one, heard up to
-    // the cutoff, plays the figure's bar before the last (for a one-bar figure, the same bar).
-    if (!figure.slice(0, L - 2).every((bar, j) => same(stepsIn(B - (L - 1) + j), bar))) continue;
-    const expected = figure[Math.max(0, L - 2)];
+    // the cutoff, plays the figure's bar before the last (for a one-bar figure, the same bar) as far as a sixteenth short of it.
+    if (!figure.slice(0, L - 2).every((bar, j) => alike(attacks(B - (L - 1) + j), B - (L - 1) + j, bar, found.first + j))) continue;
+    const expectedBar = Math.max(0, L - 2);
+    const expected = figure[expectedBar];
     const into = snap.cutoff - (B - 1) * bpb;
-    const due = expected.filter((s) => s / STEPS_PER_BEAT <= into + 1e-9);
-    const got = new Set(stepsIn(B - 1));
-    if (due.length < MIN_RECALL || !due.every((s) => got.has(s))) continue;
+    const due = expected.filter((a) => a.start - (found.first + expectedBar) * bpb <= into - DUE_LEAD + 1e-9);
+    if (due.length < MIN_RECALL) continue;
+    const played = attacks(B - 1);
+    const used = new Set<Attack>();
+    const matched: Attack[] = [];
+    for (const d of due) {
+      const at = d.start - (found.first + expectedBar) * bpb;
+      const m = played.find((g) => !used.has(g) && Math.abs(g.start - (B - 1) * bpb - at) <= MATCH);
+      if (m) (used.add(m), matched.push(m));
+    }
+    if (matched.length < due.length) continue;
 
     const evidence: string[] = [];
-    const lastBarIndex = B - k0;
-    for (let j = 0; j < L; j++) for (const ids of heard.get(lastBarIndex - (L - 1) + j)?.values() ?? []) evidence.push(...ids);
-    for (const s of due) evidence.push(...(heard.get(B - 1)?.get(s) ?? []));
-    return { bars: L, from: bpb - 1, to: bpb, recurring, evidence: [...new Set(evidence)] };
+    for (const bar of figure) for (const a of bar) evidence.push(...a.ids);
+    for (const a of matched) evidence.push(...a.ids);
+    return { bars: L, from: openFrom, to: bpb, recurring, evidence: [...new Set(evidence)] };
   }
   return null;
 }
