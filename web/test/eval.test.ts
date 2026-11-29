@@ -121,6 +121,20 @@ describe("eval scenarios", () => {
     expect(scoreOf(res)).toBe(1);
   });
 
+  it("the musicians listening to the player don't change what the leader sees or says", async () => {
+    // The musicians read the same tracker the conductor does, without taking from it: the per-bar summaries, the leader's turns and the moves are the same.
+    for (const s of SONGS) {
+      for (const { run } of scenariosFor(s, ["E1", "E5"])) {
+        const go = (musicians: boolean) => runScenario({ chart: s.chart, modes: run.modes, bars: run.bars, cues: run.cues, leader: ruleLeader(new RuleLeader()), everyBars: 2, seed: 1, musicians });
+        const [off, on] = [await go(false), await go(true)];
+        expect(on.turns.map((t) => t.ctx)).toEqual(off.turns.map((t) => t.ctx));
+        expect(on.turns.map((t) => t.reply?.moves)).toEqual(off.turns.map((t) => t.reply?.moves));
+        expect(on.plans.map((p) => p.target)).toEqual(off.plans.map((p) => p.target));
+        expect(on.plans.some((p) => p.commit)).toBe(true);
+      }
+    }
+  });
+
   it("checks fail when the band does the wrong thing", async () => {
     // No leader: the band never drops when the player stops.
     const s = SONGS[0];
