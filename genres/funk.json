@@ -172,6 +172,7 @@
   },
   "musicians": {
     "answers": ["drums", "chords", "guitar"],
-    "substitutions": []
+    "substitutions": [],
+    "comping": {"beat": "chords", "eighth": "chords", "sixteenth": "guitar"}
   }
 }

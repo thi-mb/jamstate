@@ -159,6 +159,7 @@
   },
   "musicians": {
     "answers": ["chords", "drums", "guitar"],
-    "substitutions": ["tritone"]
+    "substitutions": ["tritone"],
+    "comping": {"eighth": "chords", "sixteenth": "chords"}
   }
 }
