@@ -11,6 +11,7 @@
 import type { BarPlan } from "./engine";
 import type { Chart } from "./chart";
 import type { GenreListening, KeyScale } from "./genre";
+import { performedChords } from "./harmony";
 import { noteFit, type NoteFit } from "./listening";
 import { noteName, parseChord, parseKey, type Chord } from "./theory";
 
@@ -206,6 +207,9 @@ export function chordView(chart: Chart, plan: BarPlan, beat: number, nextPlan?: 
 
 function slotsOf(chart: Chart, plan: BarPlan) {
   if (plan.kind === "count_in") return [];
+  // The chords the band performed, when it plays by the musicians' policies: in charted play and Follow Me alike.
+  const performed = performedChords(plan.slots);
+  if (performed) return performed;
   if (plan.liveHarmony && plan.chords.length) {
     const dur = chart.beatsPerBar / plan.chords.length;
     return plan.chords.map((sym, k) => ({ start: k * dur, dur, chord: parseChord(sym) }));

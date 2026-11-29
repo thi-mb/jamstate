@@ -1346,6 +1346,12 @@ function makeSink(ctx: AudioContext, synth: Synth): { sink: Sink; midiSink: Midi
 /** Next chord preview for Stage: next slot in this bar, else first chord of the next committed bar. */
 function upcomingChord(c: Chart, plan: BarPlan | undefined, beatInBar: number, nextPlan: BarPlan | undefined): { next: string | null; anticipate: boolean } {
   if (!plan) return { next: null, anticipate: false };
+  // The chords the band performed (musicians' policies), in charted play and Follow Me alike.
+  if (plan.slots?.length) {
+    const idx = plan.slots.findIndex((s) => beatInBar >= s.start - 1e-6 && beatInBar < s.start + s.dur - 1e-6);
+    if (idx >= 0 && idx + 1 < plan.slots.length) return { next: plan.slots[idx + 1].chord, anticipate: plan.slots[idx + 1].start - beatInBar <= 1 };
+    if (nextPlan?.slots?.length) return { next: nextPlan.slots[0].chord, anticipate: c.beatsPerBar - beatInBar <= 1 };
+  }
   if (plan.liveHarmony) {
     const nxt = nextPlan?.chords[0] ?? session?.follow?.status.nextChord ?? plan.chords[0] ?? null;
     return { next: nxt, anticipate: c.beatsPerBar - beatInBar <= 1 };
@@ -1570,12 +1576,13 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     const plan = committedPlans[k];
     fretboard.frame(c, plan, beat - k * c.beatsPerBar, committedPlans[k + 1], getGenre(plan?.genre ?? engine.genre.id).listening);
   };
-  // Chords heard from a guitar lean to the chart's chord (or Follow Me's live chord prior).
+  // Chords heard from a guitar lean to the chords the band performed (musicians' policies), else the chart's chord, or Follow Me's live chord prior.
   audioIn.chordPrior = (t) => {
-    if (followCtrl) return followCtrl.chordPrior();
     const beat = transport.beatAt(t);
     const k = Math.floor(beat / c.beatsPerBar);
     const plan = committedPlans[k];
+    if (plan?.slots) return chordView(c, plan, beat - k * c.beatsPerBar, committedPlans[k + 1]);
+    if (followCtrl) return followCtrl.chordPrior();
     return plan ? chordView(c, plan, beat - k * c.beatsPerBar, committedPlans[k + 1]) : null;
   };
   const ticker = new Ticker(() => {
@@ -1615,7 +1622,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
       beatInBar,
       bpb: c.beatsPerBar,
       kind: plan?.kind ?? "play",
-      currentChord: plan?.chords[0] ?? null,
+      currentChord: (plan?.slots?.find((s) => beatInBar >= s.start - 1e-6 && beatInBar < s.start + s.dur - 1e-6) ?? plan?.slots?.[0])?.chord ?? plan?.chords[0] ?? null,
       nextChord: next,
       anticipate,
       hits: hitLevels,
