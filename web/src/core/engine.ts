@@ -12,6 +12,7 @@ import { GrooveGenerator } from "./groove";
 import { DEFAULT_PERSONALITY, leadingStyle, type LeadingStyle, type Personality } from "./leading";
 import { describeMove, parseMove, type Move } from "./moves";
 import { Ensemble, HISTORY_BARS, MUSICIAN_VERSIONS, MUSICIANS_VERSION, PASS_THROUGH_VERSION, type BreakCue, type CommitRecord, type Draft, type Hearing, type Memories, type Policies } from "./musicians";
+import { policiesFor } from "./policies";
 import { barHash, rngFor } from "./rand";
 import { Soloist, type Solo } from "./solo";
 import { noteName, parseChord, parseKey, type Chord } from "./theory";
@@ -326,6 +327,8 @@ export class Engine {
   /** The policy version the musicians play, when on. */
   private musiciansVersion = MUSICIANS_VERSION;
   private customGenerator: boolean;
+  /** Policies handed in (tests), which stand in for the version's own. */
+  private customPolicies: Policies | undefined;
   /** Where the musicians hear the player (v0.7.1), and the tempo of the bar last prepared. */
   private hearing: Hearing | null = null;
   private lookahead: number;
@@ -358,12 +361,14 @@ export class Engine {
     this.personality = opts.personality ?? null;
     this.sensitivity = opts.sensitivity ?? 1;
     this.soloist = new Soloist(this.seed, chart);
-    this.ensemble = new Ensemble({ policies: opts.policies });
+    this.customPolicies = opts.policies;
+    this.ensemble = new Ensemble();
     if (opts.musicians) {
       requireVersion(opts.musicians.version);
       this.requireOwnGenerator();
       this.musiciansVersion = opts.musicians.version;
       this.musiciansOn = true;
+      this.ensemble.use(this.customPolicies ?? policiesFor(this.musiciansVersion));
     }
     this.applyLeading();
   }
@@ -413,7 +418,10 @@ export class Engine {
       if (on) this.ensemble.adopt(gen.memory);
       else gen.memory = { ...this.ensemble.memory };
     }
-    if (on) this.musiciansVersion = version;
+    if (on) {
+      this.musiciansVersion = version;
+      this.ensemble.use(this.customPolicies ?? policiesFor(version));
+    }
     this.musiciansOn = on;
   }
 

@@ -9,7 +9,7 @@
 
 import type { ChordSlot } from "./chart";
 import type { BarContext, PartGenerator } from "./engine";
-import type { Memories, RoleDirective, RoleMemory } from "./musicians";
+import type { Memories, RoleAction, RoleDirective, RoleMemory } from "./musicians";
 import { drumSteps, placeSteps, type Step } from "./pattern";
 import type { CompPack, CompVoicing, DrumLine, DrumLines, Fill, GenrePack, PercLine, PercLines, Variant } from "./genre";
 import { pickWeighted, rngFor } from "./rand";
@@ -118,7 +118,23 @@ export function riser(bpb: number): NoteEvent[] {
   return ev;
 }
 
-function drumsBar(ctx: BarContext, rand: Rand): NoteEvent[] {
+/** A stretch of the bar, in beats, one role plays into and the others leave open. */
+interface Window {
+  from: number;
+  to: number;
+}
+
+/** The snare hits of a catch, from the start of its window: an accent, a lighter hit on the "and", an accent on the sixteenth after. */
+const CATCH_HITS: [offset: number, token: "X" | "x"][] = [[0, "X"], [0.5, "x"], [0.75, "X"]];
+
+/** The bar's snare and its stick and clap, taken out of the window and replaced by the catch. The rest of the groove stays. */
+function catchIn(ev: NoteEvent[], w: Window, level: number): NoteEvent[] {
+  const kept = ev.filter((e) => !(e.start >= w.from - EPS && e.start < w.to - EPS && (e.note === DRUM.snare || e.note === DRUM.stick || e.note === DRUM.clap)));
+  const hits = CATCH_HITS.filter(([o]) => w.from + o < w.to - EPS).map(([o, token]): NoteEvent => ({ start: w.from + o, dur: 0.1, note: DRUM.snare, vel: vel(CHAR_VEL[token] * LEVEL_GAIN[level]), part: "drums" }));
+  return [...kept, ...hits];
+}
+
+function drumsBar(ctx: BarContext, rand: Rand, catchAt?: Window): NoteEvent[] {
   const g = ctx.genre.drums;
   const { bpb, level } = ctx;
   if (ctx.kind === "count_in") {
@@ -155,8 +171,11 @@ function drumsBar(ctx: BarContext, rand: Rand): NoteEvent[] {
   }
 
   let stingers = ctx.stingers;
-  // A short fill at the end of some phrases, more often at higher intensity.
-  if (!only && !stingers.includes("fill") && phraseEnd && !ctx.lastBarOfSection && rand() < g.phraseFills[level]) stingers = [...stingers, "fill"];
+  // A short fill at the end of some phrases, more often at higher intensity. A catch is the bar's answer: the draw is
+  // still made, so the rest of the bar plays as it would have, but the fill gives way.
+  const phraseFill = !only && !stingers.includes("fill") && phraseEnd && !ctx.lastBarOfSection && rand() < g.phraseFills[level];
+  if (phraseFill && !catchAt) stingers = [...stingers, "fill"];
+  if (catchAt && !only) ev = catchIn(ev, catchAt, level);
   for (const s of stingers) {
     if (s === "fill") {
       const maxBeats = ctx.lastBarOfSection || ctx.kind === "ending" ? 4 : 1;
@@ -366,15 +385,20 @@ function voice(chord: Chord, ctx: BarContext, st: ChordState): number[] {
 
 const COMP_VEL: Record<string, number> = { X: 100, x: 82, p: 92, g: 34 };
 
-function chordsBar(ctx: BarContext, st: ChordState, rand: Rand): NoteEvent[] {
-  return compBar(ctx, ctx.genre.chords, "chords", (c) => voice(c, ctx, st), rand);
+function chordsBar(ctx: BarContext, st: ChordState, rand: Rand, leave?: Window): NoteEvent[] {
+  return compBar(ctx, ctx.genre.chords, "chords", (c) => voice(c, ctx, st), rand, leave);
 }
 
 /**
  * One bar of comping from a pattern row: keys, guitar and pad. `p` pushes the
  * next chord early; a chord change the pattern doesn't hit gets a hit anyway.
+ *
+ * `leave` is a stretch of the bar another role has the foreground in: the
+ * hits that would start there are not played, and a note sounding into it ends
+ * where it starts. Every draw and every voicing is made as before, so the rest
+ * of the bar, and the voice leading into the next, are what they would have been.
  */
-function compBar(ctx: BarContext, g: { grid: number; levels: Variant<string[]>[][] }, part: Part, voicingFor0: (c: Chord) => number[], rand: Rand): NoteEvent[] {
+function compBar(ctx: BarContext, g: { grid: number; levels: Variant<string[]>[][] }, part: Part, voicingFor0: (c: Chord) => number[], rand: Rand, leave?: Window): NoteEvent[] {
   const { slots, bpb, level } = ctx;
   if (ctx.kind === "count_in") return [];
   const steps: Step[] = placeSteps(choose(g.levels[level], ctx, rand), g.grid, bpb, ctx.feel);
@@ -386,7 +410,10 @@ function compBar(ctx: BarContext, g: { grid: number; levels: Variant<string[]>[]
     return v;
   };
   const hit = (start: number, dur: number, chord: Chord, v: number) => {
-    for (const note of voicingFor(chord)) out.push({ start, dur, note, vel: vel(v), part });
+    const voicing = voicingFor(chord);
+    if (leave && start >= leave.from - EPS && start < leave.to - EPS) return;
+    const held = leave && start < leave.from - EPS && start + dur > leave.from + EPS ? Math.max(0.05, leave.from - start) : dur;
+    for (const note of voicing) out.push({ start, dur: held, note, vel: vel(v), part });
   };
   const covered = new Set<ChordSlot>();
   for (const s of steps) {
@@ -467,30 +494,60 @@ export function initialMemory(part: Part): RoleMemory {
  * Nothing is changed in place. A new role in v0.2 registers here; the engine
  * walks the genre's lineup.
  */
-type RoleGen = (ctx: BarContext, rand: Rand, memory: RoleMemory) => { events: NoteEvent[]; nextMemory: RoleMemory };
+type RoleGen = (ctx: BarContext, rand: Rand, memory: RoleMemory, shape: Shape) => { events: NoteEvent[]; nextMemory: RoleMemory };
 
-const stateless = (bar: (ctx: BarContext, rand: Rand) => NoteEvent[]): RoleGen => (ctx, rand, memory) => ({ events: bar(ctx, rand), nextMemory: memory });
+/** What the plan asks of a role's bar beyond its groove: a catch to play, or a stretch to leave to someone else. */
+interface Shape {
+  catchAt?: Window;
+  leave?: Window;
+}
+
+const stateless = (bar: (ctx: BarContext, rand: Rand, shape: Shape) => NoteEvent[]): RoleGen => (ctx, rand, memory, shape) => ({ events: bar(ctx, rand, shape), nextMemory: memory });
 
 const comping =
-  (bar: (ctx: BarContext, st: ChordState, rand: Rand) => NoteEvent[]): RoleGen =>
-  (ctx, rand, memory) => {
+  (bar: (ctx: BarContext, st: ChordState, rand: Rand, shape: Shape) => NoteEvent[]): RoleGen =>
+  (ctx, rand, memory, shape) => {
     const st: ChordState = { voicing: memory.voicing ?? null };
-    const events = bar(ctx, st, rand);
+    const events = bar(ctx, st, rand, shape);
     return { events, nextMemory: { ...memory, voicing: st.voicing } };
   };
 
 const ROLES: Record<Part, RoleGen> = {
-  drums: stateless(drumsBar),
+  drums: stateless((ctx, rand, shape) => drumsBar(ctx, rand, shape.catchAt)),
   bass: (ctx, rand, memory) => {
     const st: BassState = { last: memory.last ?? BASS_START };
     const events = bassBar(ctx, st, rand);
     return { events, nextMemory: { ...memory, last: st.last } };
   },
-  chords: comping(chordsBar),
-  guitar: comping(guitarBar),
-  pad: comping(padBar),
-  percussion: stateless(percussionBar),
+  chords: comping((ctx, st, rand, shape) => chordsBar(ctx, st, rand, shape.leave)),
+  guitar: comping((ctx, st, rand) => guitarBar(ctx, st, rand)),
+  pad: comping((ctx, st, rand) => padBar(ctx, st, rand)),
+  percussion: stateless((ctx, rand) => percussionBar(ctx, rand)),
 };
+
+/** How far from an agreed kick a bass attack can sit and still be moved onto it, in beats: a slip of the hand, not another rhythm. */
+const KICK_SNAP = 0.125;
+
+/** The roles that leave a stretch of the bar to the one who has the foreground there. Guitar and pad join them in a later increment. */
+const LEAVES_SPACE: Part[] = ["chords"];
+
+/** Bass attacks moved onto the kick the drummer agreed to, when they were a slip away from it. Never adds, drops or re-pitches a note. */
+function lockToKick(events: NoteEvent[], kicks: readonly number[]): NoteEvent[] {
+  return events.map((e) => {
+    let near: number | undefined;
+    for (const k of kicks) if (Math.abs(k - e.start) <= KICK_SNAP + EPS && (near === undefined || Math.abs(k - e.start) < Math.abs(near - e.start))) near = k;
+    return near === undefined || near === e.start ? e : { ...e, start: near };
+  });
+}
+
+const same = (a: NoteEvent[], b: NoteEvent[]) => a.length === b.length && a.every((e, i) => e.start === b[i].start && e.dur === b[i].dur && e.note === b[i].note && e.vel === b[i].vel);
+
+/** What a realized bar was: the notes, the memory once they've sounded, and the action it amounted to when that isn't the one asked for. */
+export interface Realized {
+  events: NoteEvent[];
+  nextMemory: RoleMemory;
+  played?: RoleAction;
+}
 
 /**
  * One role's bar from the memory it last committed: the notes on the straight
@@ -503,17 +560,38 @@ const ROLES: Record<Part, RoleGen> = {
  *
  * `directive` is what the ensemble settled for this role: the action, and the
  * plan it belongs to, which carries the parameters (a window left open, an
- * accent to land on). Left out, the role keeps its groove.
+ * accent to land on). Left out, the role keeps its groove. A window the plan
+ * reserved for another role is left open whatever the action, so a fallback
+ * can't play into it; `played` says what the bar amounted to.
  */
-export function realizeRole(part: Part, ctx: BarContext, memory: RoleMemory = initialMemory(part), directive: RoleDirective = {}): { events: NoteEvent[]; nextMemory: RoleMemory } {
+export function realizeRole(part: Part, ctx: BarContext, memory: RoleMemory = initialMemory(part), directive: RoleDirective = {}): Realized {
   if (directive.action === "rest") return { events: [], nextMemory: memory };
-  // Pattern choice is keyed by where we are in the section, so a section keeps its character;
-  // everything else (ghosts, approaches) by the absolute bar.
-  const pick = rngFor(ctx.seed, "pattern", part, ctx.genre.id, ctx.section, ctx.barInSection, ctx.level, ctx.feel);
-  const vary = rngFor(ctx.seed, "vary", part, ctx.bar);
-  let first = true;
-  const rand = () => (first ? ((first = false), pick()) : vary());
-  return ROLES[part](ctx, rand, memory);
+  const { plan } = directive;
+  const make = (shape: Shape) => {
+    // Pattern choice is keyed by where we are in the section, so a section keeps its character;
+    // everything else (ghosts, approaches) by the absolute bar.
+    const pick = rngFor(ctx.seed, "pattern", part, ctx.genre.id, ctx.section, ctx.barInSection, ctx.level, ctx.feel);
+    const vary = rngFor(ctx.seed, "vary", part, ctx.bar);
+    let first = true;
+    const rand = () => (first ? ((first = false), pick()) : vary());
+    return ROLES[part](ctx, rand, memory, shape);
+  };
+
+  const reply = plan?.reply;
+  if (part === "drums" && directive.action === "catch" && reply?.role === "drums") {
+    return { ...make({ catchAt: { from: reply.from, to: reply.to } }), played: "catch" };
+  }
+  if (LEAVES_SPACE.includes(part) && reply && reply.role !== part) {
+    const open = make({ leave: { from: reply.from, to: reply.to } });
+    return same(open.events, make({}).events) ? { ...open, played: "keep" } : { ...open, played: "clear" };
+  }
+  const got = make({});
+  if (part === "bass" && directive.action === "align" && plan?.kick?.length) {
+    const events = lockToKick(got.events, plan.kick);
+    return { ...got, events, played: same(events, got.events) ? "keep" : "align" };
+  }
+  // Asked for more than the groove (a catch with no window of its own, a clear with nothing to clear): the groove it is.
+  return directive.action && directive.action !== "keep" ? { ...got, played: "keep" } : got;
 }
 
 /**

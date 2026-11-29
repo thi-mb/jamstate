@@ -17,18 +17,39 @@
 // that answers late, can hand the coordinator intentions of its own.
 
 import type { BarContext, BarKind } from "./engine";
-import { initialMemory, realizeRole } from "./groove";
+import { DRUM, initialMemory, realizeRole, type Realized } from "./groove";
+import { rngFor } from "./rand";
 import { PARTS, type Feel, type NoteEvent, type Part, type Stinger } from "./types";
 
-/** The policy versions this build plays. 1 keeps every groove (the pass-through); later versions listen. */
+/**
+ * The policy versions this build plays. 1 keeps every groove (the pass-through);
+ * 2 adds the listening policies of drums, bass and keys. A recording names the
+ * version it was made with, and a build plays every version it knows.
+ */
 export const PASS_THROUGH_VERSION = 1;
-export const MUSICIAN_VERSIONS: readonly number[] = [PASS_THROUGH_VERSION];
-/** The policy version a session starts on when it doesn't name one. */
-export const MUSICIANS_VERSION = PASS_THROUGH_VERSION;
+export const LISTENING_VERSION = 2;
+export const MUSICIAN_VERSIONS: readonly number[] = [PASS_THROUGH_VERSION, LISTENING_VERSION];
+/** The policy version a new session starts on. */
+export const MUSICIANS_VERSION = LISTENING_VERSION;
 
-/** What a role does with its bar. Later increments add the listening actions. */
-export const ROLE_ACTIONS = ["keep", "rest"] as const;
+/**
+ * What a role does with its bar: keep its groove, rest, or one of the actions
+ * that play to the plan: catch an accent the player keeps leaving open (drums),
+ * clear the stretch of the bar another role has the foreground in (keys), lock
+ * to the kick the drummer agreed to (bass).
+ */
+export const ROLE_ACTIONS = ["keep", "rest", "catch", "clear", "align"] as const;
 export type RoleAction = (typeof ROLE_ACTIONS)[number];
+
+/** The actions each role can realize. */
+const ACTIONS_OF: Record<Part, readonly RoleAction[]> = {
+  drums: ["keep", "rest", "catch"],
+  bass: ["keep", "rest", "align"],
+  chords: ["keep", "rest", "clear"],
+  guitar: ["keep", "rest"],
+  pad: ["keep", "rest"],
+  percussion: ["keep", "rest"],
+};
 /** What a role actually played: its action, or nothing at all when even its groove failed. */
 export type PlayedAction = RoleAction | "silent";
 
@@ -134,12 +155,17 @@ export interface RoleIntention {
   role: Part;
   bar: number;
   revision: number;
-  /** The preferred action, and a supporting alternative if a shared choice goes to someone else (increment 2). */
+  /**
+   * The preferred action, and a supporting alternative: what the role does
+   * when a shared choice goes to someone else (a catch that isn't granted
+   * falls back to it; a clear is taken when another role has the opening).
+   */
   action: RoleAction;
   alternative?: RoleAction;
-  /** Planned attacks, comping slots, a register, a foreground reply window and a planned fill or break (increments 2 and 3). */
+  /** Planned attacks (beats in the bar), comping slots, a register, a foreground reply window and a planned fill or break. */
   attacks?: number[];
   register?: [number, number];
+  /** A claim on the foreground: the stretch of the bar, and how many times the player's invitation has come round. */
   reply?: { from: number; to: number; recurring?: number };
   planned?: "fill" | "break";
   /** Observation ids behind the choice, and a short reason. */
@@ -237,6 +263,29 @@ export interface DraftInput {
   intentions?: Partial<Record<Part, RoleIntention | null>>;
 }
 
+/** Actions a role takes because of what the plan settled for someone else, not on its own account. */
+const SUPPORTING: readonly RoleAction[] = ["clear", "align"];
+
+/** How many times the player's invitation has to have come round before a role may claim the foreground for it. */
+export const MIN_RECURRING = 2;
+
+const ROLE_LABEL: Record<Part, string> = { drums: "Drums", bass: "Bass", chords: "Keys", guitar: "Guitar", pad: "Pad", percussion: "Percussion" };
+const BEAT_WORD = ["one", "two", "three", "four", "five", "six", "seven", "eight"];
+const beatWord = (beat: number) => BEAT_WORD[Math.floor(beat + 1e-6)] ?? String(Math.floor(beat) + 1);
+
+/** The kick the drummer plays: where the bass can land with it. */
+const kicksOf = (events: readonly NoteEvent[]): number[] => [...new Set(events.filter((e) => e.note === DRUM.kick && e.start >= 0).map((e) => e.start))].sort((a, b) => a - b);
+
+/** One short line for an audible shared choice, or nothing: routine comping needs no announcement. */
+function reasonFor(plan: EnsemblePlan, played: Partial<Record<Part, PlayedAction>>): string | null {
+  const r = plan.reply;
+  if (!r || played[r.role] !== "catch") return null;
+  const beat = beatWord(r.from);
+  const left = PARTS.filter((p) => p !== r.role && played[p] === "clear").map((p) => ROLE_LABEL[p]);
+  if (left.length) return `${left.join(" and ")} left beat ${beat} to the ${ROLE_LABEL[r.role].toLowerCase()}`;
+  return `${ROLE_LABEL[r.role]} caught beat ${beat}`;
+}
+
 /** The roles in a fixed order, so settling and realizing never depend on the order the roles were asked in. */
 const inOrder = (parts: readonly Part[]): Part[] => PARTS.filter((p) => parts.includes(p));
 const sortedByParts = <T>(rec: Partial<Record<Part, T>>): Partial<Record<Part, T>> => {
@@ -262,12 +311,16 @@ function frozenCopy<T>(x: T): T {
   return x;
 }
 
+const validWindow = (r: RoleIntention["reply"], bpb: number): boolean => !!r && Number.isFinite(r.from) && Number.isFinite(r.to) && r.from >= 0 && r.from < r.to && r.to <= bpb;
+
 /** Why an intention can't be used, or null. */
 function unusable(role: Part, snap: Snapshot, got: RoleIntention | null | undefined): FallbackCode | null {
   if (!got) return "no_intention";
   if (got.role !== role || got.bar !== snap.bar || got.revision !== snap.revision) return "stale";
-  const known = (a: unknown) => (ROLE_ACTIONS as readonly unknown[]).includes(a);
-  if (!known(got.action) || (got.alternative !== undefined && !known(got.alternative))) return "invalid_action";
+  const can = (a: unknown) => (ACTIONS_OF[role] as readonly unknown[]).includes(a);
+  if (!can(got.action) || (got.alternative !== undefined && !can(got.alternative))) return "invalid_action";
+  // A catch is a claim on the foreground and needs a stretch of the bar to play in.
+  if ((got.action === "catch" || got.alternative === "catch") && !validWindow(got.reply, snap.bpb)) return "invalid_action";
   return null;
 }
 
@@ -372,36 +425,50 @@ export class Ensemble {
     const fallbacks = { ...proposal.fallbacks };
     const detail = { ...proposal.detail };
     const active = [...snap.active];
+    const plan: EnsemblePlan = { id: `${ctx.bar}.${snap.revision}`, bar: ctx.bar, revision: snap.revision, slots: snap.slots.map((s) => ({ ...s })), active, heard: [...snap.heard], actions: {} };
 
-    // A rest is the role's own call but only on an ordinary bar: the count-in and the final hit belong to the arrangement,
-    // and so do the stingers (a fill or a crash on the drums).
-    const actions: Partial<Record<Part, RoleAction>> = {};
-    for (const role of active) {
-      const want = intentions[role]?.action ?? "keep";
-      const refused = want === "rest" && (ctx.kind !== "play" || (role === "drums" && ctx.stingers.length > 0));
-      actions[role] = refused ? "keep" : want;
+    // 1. Player controls, permitted and heard layers, trade ownership: whether this bar has room for anyone to take the
+    //    foreground at all. A break, a trade, the count-in and the final hit belong to the arrangement and the player.
+    const open = snap.kind === "play" && !snap.trading && snap.trade === null && snap.cue === null;
+    // 2. Harmony: the reference slots stand. (Performed slots come with the harmony options.)
+    // 3. Kick and bass accents, and the drummer's declared fills and breaks. The kick the drummer plays is agreed as the
+    //    drums are realized, below, for the bass to land on. A declared fill, or a stinger's, is the drummer's answer for
+    //    the bar: nobody else claims the foreground against it.
+    const fillDeclared = snap.stingers.includes("fill") || intentions.drums?.planned !== undefined;
+    // 4. Comping slots belong to the guitar and pad increment.
+    // 5. Foreground space: at most one short answer per phrase.
+    const winner = open && !fillDeclared && !snap.answered ? this.foreground(ctx, snap, intentions) : null;
+    if (winner) {
+      plan.reply = { role: winner.role, from: winner.from, to: winner.to };
+      if (intentions[winner.role]?.evidence) plan.evidence = [...intentions[winner.role]!.evidence!];
     }
-    const plan: EnsemblePlan = { id: `${ctx.bar}.${snap.revision}`, bar: ctx.bar, revision: snap.revision, slots: snap.slots.map((s) => ({ ...s })), active, heard: [...snap.heard], actions };
+    const settleActions = (roles: readonly Part[]) => {
+      for (const role of roles) plan.actions[role] = this.accepted(ctx, plan, role, intentions[role]);
+    };
+    settleActions(active);
+    // The one who has the foreground is realized first: if it can't play what it claimed, nobody leaves the space for it.
+    const owner = plan.reply?.role;
+    const order = owner ? [owner, ...active.filter((r) => r !== owner)] : active;
 
     const events: Draft["events"] = {};
     const nextMemory: Memories = {};
     const played: Draft["played"] = {};
-    for (const role of active) {
+    for (const role of order) {
       const memory = this.memoryOf(role);
-      let got: { events: NoteEvent[]; nextMemory: RoleMemory } | null = null;
+      let got: Realized | null = null;
       if (!fallbacks[role]) {
         try {
-          got = realizeRole(role, ctx, memory, { action: actions[role]!, plan });
-          played[role] = actions[role];
+          got = realizeRole(role, ctx, memory, { action: plan.actions[role]!, plan });
         } catch (e) {
           fallbacks[role] = "realization_failed";
           detail[role] = why(e);
         }
       }
-      if (!got) {
+      if (got) played[role] = got.played ?? plan.actions[role];
+      else {
         try {
           got = realizeRole(role, ctx, memory, { action: "keep", plan });
-          played[role] = "keep";
+          played[role] = got.played ?? "keep";
         } catch (e) {
           // Even the groove failed: this role is silent for the bar and remembers nothing new.
           fallbacks[role] ??= "realization_failed";
@@ -413,9 +480,72 @@ export class Ensemble {
       }
       events[role] = got.events;
       nextMemory[role] = got.nextMemory;
+      // The one with the foreground fell back, or played something other than what it claimed: the others take the space back.
+      if (plan.reply?.role === role && (fallbacks[role] || played[role] !== plan.actions[role])) {
+        delete plan.reply;
+        delete plan.evidence;
+        plan.actions[role] = "keep";
+        settleActions(active.filter((r) => r !== role));
+      }
+      if (role === "drums" && played[role] !== "silent") plan.kick = kicksOf(got.events);
+      if (played[role] === "catch") nextMemory[role] = { ...got.nextMemory, repliedAt: ctx.bar };
     }
+    const reason = reasonFor(plan, played);
+    if (reason) plan.reason = reason;
+    if (!plan.kick?.length) delete plan.kick;
     deepFreeze(plan);
-    return { plan, events, nextMemory, played, fallbacks: sortedByParts(fallbacks), detail: sortedByParts(detail), ...(snap.cutoff !== undefined ? { cutoff: snap.cutoff } : {}) };
+    return { plan, events: sortedByParts(events), nextMemory: sortedByParts(nextMemory), played: sortedByParts(played), fallbacks: sortedByParts(fallbacks), detail: sortedByParts(detail), ...(snap.cutoff !== undefined ? { cutoff: snap.cutoff } : {}) };
+  }
+
+  /** The foreground claim that wins, if any is eligible: the genre's preference, then who has waited longest, then a seeded draw. */
+  private foreground(ctx: BarContext, snap: Snapshot, intentions: Proposal["intentions"]): { role: Part; from: number; to: number } | null {
+    const prefer = ctx.genre.musicians?.answers ?? [];
+    const claims = snap.active.filter((role) => {
+      const i = intentions[role];
+      const r = i?.reply;
+      return !!i && !!r && i.action !== "rest" && snap.heard.includes(role) && (r.recurring ?? 0) >= MIN_RECURRING && validWindow(r, snap.bpb);
+    });
+    if (!claims.length) return null;
+    const rank = (role: Part) => {
+      const at = prefer.indexOf(role);
+      const since = snap.bar - (this.memory[role]?.repliedAt ?? -Infinity);
+      return { tier: at < 0 ? prefer.length : at, since, draw: rngFor(ctx.seed, "answer", snap.bar, role)() };
+    };
+    const ranked = claims.map((role) => ({ role, ...rank(role) })).sort((a, b) => a.tier - b.tier || b.since - a.since || a.draw - b.draw || PARTS.indexOf(a.role) - PARTS.indexOf(b.role));
+    const { role } = ranked[0];
+    const r = intentions[role]!.reply!;
+    return { role, from: r.from, to: r.to };
+  }
+
+  /**
+   * The action a role plays, from its intention and what the plan settled. A
+   * role that asked to catch plays its alternative if someone else has the
+   * foreground; a role whose alternative supports the plan (clear the stretch
+   * another role has, lock to the kick) takes it when the plan calls for it.
+   */
+  private accepted(ctx: BarContext, plan: EnsemblePlan, role: Part, intention: RoleIntention | undefined): RoleAction {
+    if (!intention) return "keep";
+    const applicable = (a: RoleAction): boolean => {
+      switch (a) {
+        case "keep":
+          return true;
+        // A rest is the role's own call but only on an ordinary bar: the count-in and the final hit belong to the
+        // arrangement, and so do the stingers (a fill or a crash on the drums).
+        case "rest":
+          return ctx.kind === "play" && !(role === "drums" && ctx.stingers.length > 0);
+        case "catch":
+          return plan.reply?.role === role;
+        case "clear":
+          return !!plan.reply && plan.reply.role !== role;
+        case "align":
+          return plan.active.includes("drums") && plan.actions.drums !== "rest";
+      }
+    };
+    const { action, alternative } = intention;
+    if (action === "rest" && applicable("rest")) return "rest";
+    if (alternative && SUPPORTING.includes(alternative) && applicable(alternative)) return alternative;
+    if (applicable(action)) return action;
+    return alternative && applicable(alternative) ? alternative : "keep";
   }
 
   /**
