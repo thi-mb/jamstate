@@ -9,6 +9,7 @@ import { loadChart, type ChartJSON } from "../src/core/chart";
 import { Conductor } from "../src/core/conductor";
 import { Engine, type BarContext, type BarPlan } from "../src/core/engine";
 import { NoteTracker, type PlayedNote } from "../src/core/features";
+import { FollowMeController, freeJamChart } from "../src/core/follow";
 import { chordView } from "../src/core/fretboard";
 import { getGenre } from "../src/core/genres";
 import { GrooveGenerator } from "../src/core/groove";
@@ -363,4 +364,105 @@ describe("a bar with two chords", () => {
       }
     });
   }
+});
+
+describe("following the player", () => {
+  // The way the page wires Follow Me: when bar b ends the follower hears it, and what it decides first sounds two bars on.
+  const strum = (notes: number[]): PlayedNote[] => [0, 2].flatMap((beat) => notes.map((note, i) => ({ start: beat + i * 0.01, dur: 1.5, note, vel: 95 })));
+  const single = (note: number): PlayedNote[] => [0, 2].map((beat) => ({ start: beat, dur: 0.85, note, vel: 92 }));
+  const A7 = [45, 52, 55, 61];
+  const D7 = [50, 57, 60, 66];
+  const PITCHED: Part[] = ["bass", "chords", "guitar", "pad"];
+  const LINEUP: Part[] = ["drums", ...PITCHED];
+  /** The pitch classes of a chord symbol's tones. */
+  const toneSet = (symbol: string) => {
+    const c = parseChord(symbol);
+    return new Set(c.intervals.map((i) => (c.root + i) % 12));
+  };
+
+  function follow(played: (bar: number) => PlayedNote[], opts: { bars?: number; version?: number; lockAt?: number } = {}) {
+    const genre = getGenre("funk");
+    const engine = new Engine(loadChart(freeJamChart("funk", 112, "A7")), {
+      seed: 9,
+      genre,
+      config: { loop: true },
+      countIn: 0,
+      band: defaultBand(LINEUP),
+      musicians: { version: opts.version ?? HARMONY_VERSION },
+    });
+    const tracker = new NoteTracker();
+    engine.listenTo(tracker);
+    const ctrl = new FollowMeController("funk", 112);
+    const seed = ctrl.observeBar(strum(A7), BPB, -1, 1);
+    engine.setLiveChord(seed.chord!, seed.nextChord, seed.key?.name ?? null);
+    const plans: BarPlan[] = [engine.nextBar()!];
+    const live: string[] = [seed.chord!];
+    for (let b = 0; b < (opts.bars ?? 18); b++) {
+      plans.push(engine.nextBar()!);
+      if (b === opts.lockAt) ctrl.setLocked(true);
+      const notes = played(b);
+      for (const n of notes) {
+        tracker.noteOn(b * BPB + n.start, n.note, 90);
+        tracker.noteOff(b * BPB + n.start + n.dur, n.note);
+      }
+      const st = ctrl.observeBar(notes, BPB, b, engine.upcomingBar - b);
+      if (st.chord) engine.setLiveChord(st.chord, st.nextChord, st.key?.name ?? null);
+      live.push(st.chord ?? live[live.length - 1]);
+    }
+    return { plans, live, engine };
+  }
+
+  /** D7 strummed over a vamp on A7 in bars `from` to `through`. */
+  const turnsTo = (from: number, through: number) => (bar: number) => (bar >= from && bar <= through ? strum(D7) : strum(A7));
+
+  it("has the band's chords be the ones the follower accepted, nothing else", () => {
+    const { plans, live } = follow(turnsTo(10, 11));
+    // What the follower decided when bar k ended first sounds in bar k+2.
+    for (const p of plans) {
+      expect(p.slots!.map((s) => s.chord)).toEqual(p.chords);
+      expect(p.referenceSlots).toBeUndefined();
+      expect(p.commit?.plan.reason).toBeUndefined();
+    }
+    for (let k = 0; k + 2 < plans.length; k++) expect(plans[k + 2].chords[0]).toBe(live[k + 1]);
+  });
+
+  for (const through of [7, 11]) {
+    it(`has every pitched role pivot to D7 together in bar ${through + 2}, two bars after the D7 strums recurred through bar ${through}`, () => {
+      const { plans } = follow(turnsTo(through - 1, through), { bars: through + 6 });
+      const sounds = plans.map((p) => p.chords[0]);
+      expect(sounds.indexOf("D7")).toBe(through + 2);
+      expect(sounds.slice(0, through + 2).every((c) => c === "A7")).toBe(true);
+      for (const role of PITCHED) {
+        const before = part(plans[through + 1], role);
+        const at = part(plans[through + 2], role);
+        expect(before.length).toBeGreaterThan(0);
+        expect(at.length).toBeGreaterThan(0);
+        // A7 up to the bar, D7 from it: its tones and nothing of the other chord's third.
+        for (const e of before.filter((e) => e.start < 3)) expect(toneSet("A7").has(e.note % 12) || [2, 11].includes(e.note % 12)).toBe(true);
+        for (const e of at.filter((e) => e.start < 3)) expect(toneSet("D7").has(e.note % 12) || [4, 11].includes(e.note % 12)).toBe(true);
+      }
+      // The bass is on D the moment the chord is, the keys' third is F sharp.
+      expect(Math.min(...part(plans[through + 2], "bass").filter((e) => e.start < 0.5).map((e) => e.note)) % 12).toBe(2);
+      expect(pcs(before(part(plans[through + 2], "chords"), 3)).has(6)).toBe(true);
+    });
+  }
+
+  it("moves the same bar at policy versions 1, 2 and 3", () => {
+    const chordsOf = (version: number) => follow(turnsTo(10, 11), { version }).plans.map((p) => p.chords[0]);
+    expect(chordsOf(PASS_THROUGH_VERSION)).toEqual(chordsOf(HARMONY_VERSION));
+    expect(chordsOf(LISTENING_VERSION)).toEqual(chordsOf(HARMONY_VERSION));
+  });
+
+  it("keeps the locked loop, whatever the player strums", () => {
+    const { plans } = follow(turnsTo(8, 13), { lockAt: 4 });
+    expect(plans.every((p) => p.chords[0] === "A7")).toBe(true);
+    expect(plans.every((p) => p.slots!.map((s) => s.chord).join() === "A7")).toBe(true);
+    for (const p of plans.slice(8)) expect(part(p, "bass").filter((e) => e.start < 0.5).every((e) => e.note % 12 === 9)).toBe(true);
+  });
+
+  it("keeps A7, and the bass on A, when a single E goes by", () => {
+    const { plans } = follow((bar) => (bar === 10 ? single(64) : strum(A7)));
+    expect(plans.every((p) => p.chords.join() === "A7" && p.slots!.map((s) => s.chord).join() === "A7")).toBe(true);
+    for (const p of plans.slice(10)) expect(Math.min(...part(p, "bass").filter((e) => e.start < 0.5).map((e) => e.note)) % 12).toBe(9);
+  });
 });
