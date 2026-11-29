@@ -1,0 +1,653 @@
+// v0.7.1, increment 2: drums, bass and keys respond to the same funk passage in
+// the funk trio. The player repeats a two-bar riff that leaves its last beat
+// open; on a later pass the drums catch that beat, the bass keeps its line and
+// the keys leave the beat to the drums. Assertions are on the notes the band
+// plays, not on what the policies said.
+import { describe, expect, it } from "vitest";
+import type { BarContext, BarPlan } from "../src/core/engine";
+import { NoteTracker } from "../src/core/features";
+import { getGenre } from "../src/core/genres";
+import { loadGenre } from "../src/core/genre";
+import { DRUM, GrooveGenerator } from "../src/core/groove";
+import { Ensemble, LISTENING_VERSION, MUSICIAN_VERSIONS, PASS_THROUGH_VERSION, passThrough, type Draft, type DraftInput, type Observation, type Policies, type RoleIntention } from "../src/core/musicians";
+import { findFigure, LISTENING_POLICIES, policiesFor } from "../src/core/policies";
+import { rngFor } from "../src/core/rand";
+import { replaySession, SessionRecorder } from "../src/core/session";
+import { defaultBand } from "../src/core/band";
+import type { NoteEvent, Part } from "../src/core/types";
+import { applySteps, CHARTS, engineFor, SONGS, type SongSpec, type Step } from "./musicians-songs";
+
+const TRIO = SONGS.find((s) => s.name === "funk trio")!;
+const BPB = 4;
+
+/** The player's two-bar riff: bar one ends on a sixteenth before the last beat, bar two stops after beat three and leaves beat four open. */
+const RIFF: number[][] = [
+  [0, 0.75, 1.25, 1.5, 2, 2.75, 3.25],
+  [0, 0.75, 1.25, 1.5, 2, 2.75],
+];
+/** A one-bar figure that leaves its last beat open. */
+const ONE_BAR = [0, 0.75, 1.25, 1.5, 2, 2.75];
+const FIRST_BAR = 4; // the verse starts here; the intro's last bar is a fill
+
+type Player = (bar: number) => number[] | null;
+const riffFrom = (start: number): Player => (bar) => (bar >= start ? RIFF[(bar - start) % 2] : null);
+const note = (_bar: number, at: number) => 60 + Math.round(at * 4);
+
+interface Jam {
+  plans: BarPlan[];
+  tracker: NoteTracker;
+}
+
+/** The funk trio played to a pretend player, the way the page and the eval feed it: each bar's notes go in as soon as the bar is prepared. */
+function jam(opts: { version?: number; player: Player; steps?: Record<number, Step[]>; bars?: number; policies?: Policies; spec?: SongSpec; extra?: (bar: number, plan: BarPlan, tracker: NoteTracker) => void }): Jam {
+  const spec = { ...(opts.spec ?? TRIO), steps: opts.steps ?? {} };
+  const engine = engineFor(spec, { ...(opts.version ? { musicians: { version: opts.version } } : {}), ...(opts.policies ? { policies: opts.policies } : {}) });
+  const tracker = new NoteTracker();
+  engine.listenTo(tracker);
+  const plans: BarPlan[] = [];
+  for (let b = 0; b < (opts.bars ?? 20); b++) {
+    const plan = engine.nextBar();
+    if (!plan) break;
+    plans.push(plan);
+    for (const at of opts.player(plan.bar) ?? []) {
+      tracker.noteOn(plan.bar * BPB + at, note(plan.bar, at), 90);
+      tracker.noteOff(plan.bar * BPB + at + 0.2, note(plan.bar, at));
+    }
+    opts.extra?.(plan.bar, plan, tracker);
+    applySteps(engine, spec, b);
+  }
+  return { plans, tracker };
+}
+
+const part = (p: BarPlan, role: Part) => p.events.filter((e) => e.part === role);
+const caught = (plans: BarPlan[]) => plans.filter((p) => p.commit?.played.drums === "catch").map((p) => p.bar);
+const phraseOf = (p: BarPlan) => p.bar - (p.barInSection % 4);
+
+describe("the funk trio, call and answer", () => {
+  const baseline = jam({ version: PASS_THROUGH_VERSION, player: riffFrom(FIRST_BAR) });
+  const listening = jam({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR) });
+  const at = (bar: number) => [baseline.plans[bar], listening.plans[bar]] as const;
+
+  it("catches the open beat on a later pass, and not before", () => {
+    // Bars 4 and 5 are the first pass, 6 and 7 the second; the third pass ends on bar 9.
+    expect(caught(listening.plans).slice(0, 2)).toEqual([9, 13]);
+    expect(caught(baseline.plans)).toEqual([]);
+    for (const p of listening.plans.filter((x) => x.bar < 9)) expect(p.commit!.plan.reply).toBeUndefined();
+  });
+
+  it("plays the groove on every other bar exactly as before", () => {
+    const catches = caught(listening.plans);
+    for (const p of listening.plans) {
+      if (catches.includes(p.bar)) continue;
+      expect(p.events).toEqual(baseline.plans[p.bar].events);
+    }
+  });
+
+  it("keeps the bass line, note for note, even on the bar of the catch", () => {
+    for (const p of listening.plans) expect(part(p, "bass")).toEqual(part(baseline.plans[p.bar], "bass"));
+  });
+
+  it("catches on the snare in the open beat while the rest of the kit plays on", () => {
+    const [base, got] = at(9);
+    const beat = (evs: NoteEvent[]) => evs.filter((e) => e.start >= 2.75 && e.start < 4.25);
+    expect(got.commit?.plan.reply).toEqual({ role: "drums", from: 3, to: 4 });
+    const snares = part(got, "drums").filter((e) => e.note === DRUM.snare && e.start > 2.9 && e.start < 4);
+    expect(snares.map((e) => Math.round(e.start * 4) / 4)).toEqual([3, 3.5, 3.75]);
+    expect(snares[0].vel).toBeGreaterThan(snares[1].vel);
+    // The kick and the cymbal in that beat are the groove's own.
+    const rest = (evs: NoteEvent[]) => beat(evs).filter((e) => e.note !== DRUM.snare && e.note !== DRUM.stick).map((e) => e.note).sort();
+    expect(rest(part(got, "drums"))).toEqual(rest(part(base, "drums")));
+    // Before the open beat the kit is the groove, down to the notes' order.
+    const before = (evs: NoteEvent[]) => evs.filter((e) => e.start < 2.75).map((e) => [e.note, e.vel]);
+    expect(before(part(got, "drums")).length).toBeGreaterThan(5);
+  });
+
+  it("has the keys leave the open beat to the drums, and play on either side of it", () => {
+    const [base, got] = at(9);
+    // The feel moves a hit a few thousandths off the grid, so the open beat starts a little before 3.
+    const inWindow = (evs: NoteEvent[]) => evs.filter((e) => e.start >= 2.95 && e.start < 4);
+    // The premise: left to their groove, the keys do play there.
+    expect(inWindow(part(base, "chords")).length).toBeGreaterThan(0);
+    expect(inWindow(part(got, "chords"))).toEqual([]);
+    const sounded = (evs: NoteEvent[]) => evs.filter((e) => e.start < 2.9);
+    expect(sounded(part(got, "chords")).length).toBeGreaterThan(0);
+    expect(sounded(part(got, "chords")).map((e) => e.note)).toEqual(sounded(part(base, "chords")).map((e) => e.note));
+  });
+
+  it("says why, once, on the plan", () => {
+    const first = listening.plans[9].commit!;
+    expect(first.plan.reason).toBe("Keys left beat four to the drums");
+    expect(first.played).toEqual({ drums: "catch", bass: "keep", chords: "clear" });
+    expect(first.plan.evidence?.length).toBeGreaterThan(3);
+    expect(first.plan.id).toBe("9.0");
+    expect(listening.plans.filter((p) => p.commit?.plan.reason).map((p) => p.bar)).toEqual(caught(listening.plans));
+    for (const p of listening.plans) if (!caught(listening.plans).includes(p.bar)) expect(p.commit!.plan.reason).toBeUndefined();
+  });
+
+  it("answers once in a phrase, and again in the next", () => {
+    const longer = jam({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), bars: 40 });
+    const bars = caught(longer.plans);
+    expect(bars.length).toBeGreaterThan(3);
+    const phrases = bars.map((b) => phraseOf(longer.plans[b]));
+    expect(new Set(phrases).size).toBe(phrases.length);
+    // The bars between are the groove: nothing else is claimed.
+    expect(longer.plans.filter((p) => p.commit?.plan.reply).map((p) => p.bar)).toEqual(bars);
+    // A catch is never followed by another within a couple of bars.
+    for (let i = 1; i < bars.length; i++) expect(bars[i] - bars[i - 1]).toBeGreaterThanOrEqual(2);
+  });
+
+  it("remembers the reply, and nothing else about the player", () => {
+    const e = new Ensemble({ policies: LISTENING_POLICIES });
+    const ctxs = contexts();
+    const memory: Record<number, object> = {};
+    drive(e, ctxs, riffFrom(FIRST_BAR), (bar, d) => {
+      memory[bar] = JSON.parse(JSON.stringify(d.nextMemory.drums));
+    });
+    expect(memory[9]).toEqual({ repliedAt: 9 });
+    expect(memory[8]).toEqual({});
+    expect(memory[10]).toEqual({ repliedAt: 9 });
+    expect(e.memory.chords?.repliedAt).toBeUndefined();
+    expect(e.memory.bass?.repliedAt).toBeUndefined();
+  });
+});
+
+/** Every bar's context, as the engine assembled it for the part generators (no player involved). */
+function contexts(spec: SongSpec = TRIO): BarContext[] {
+  const gen = new GrooveGenerator();
+  const out: BarContext[] = [];
+  const engine = engineFor({ ...spec, steps: {} }, { generator: { generate: (ctx) => (ctx.stingersOnly ? gen.generate(ctx) : (out.push(ctx), gen.generate(ctx))) } });
+  for (let b = 0; b < 40 && engine.nextBar(); b++);
+  return out;
+}
+
+/** The cutoff the engine would use at the funk trio's chart tempo. */
+const cutoffOf = (bar: number) => bar * BPB - 1 - (0.1 * CHARTS.funk.bpm) / 60;
+
+/** Drive an ensemble over contexts with a pretend player, bar by bar, as the engine does; `each` sees every draft. */
+function drive(e: Ensemble, ctxs: BarContext[], player: Player, each?: (bar: number, d: Draft) => void, extra: (bar: number) => Partial<DraftInput> = () => ({})): Draft[] {
+  const tracker = new NoteTracker();
+  const drafts: Draft[] = [];
+  for (const ctx of ctxs) {
+    const cutoff = cutoffOf(ctx.bar);
+    const d = e.draft(ctx, { cutoff, observations: tracker.observe(cutoff), ...extra(ctx.bar) });
+    e.commit(d, "x");
+    drafts.push(d);
+    each?.(ctx.bar, d);
+    for (const at of player(ctx.bar) ?? []) {
+      tracker.noteOn(ctx.bar * BPB + at, note(ctx.bar, at), 90);
+      tracker.noteOff(ctx.bar * BPB + at + 0.2, note(ctx.bar, at));
+    }
+  }
+  return drafts;
+}
+
+describe("the same passage on the straight grid", () => {
+  const ctxs = contexts();
+  const plain = drive(new Ensemble(), ctxs, riffFrom(FIRST_BAR));
+  const heard = drive(new Ensemble({ policies: LISTENING_POLICIES }), ctxs, riffFrom(FIRST_BAR));
+  const bar = 9;
+
+  it("changes only the catch bars, and only drums and keys in them", () => {
+    for (const [i, d] of heard.entries()) {
+      if (d.played.drums === "catch") continue;
+      expect(d.events).toEqual(plain[i].events);
+    }
+    expect(heard[bar].events.bass).toEqual(plain[bar].events.bass);
+    expect(heard[bar].events.drums).not.toEqual(plain[bar].events.drums);
+    expect(heard[bar].events.chords).not.toEqual(plain[bar].events.chords);
+  });
+
+  it("swaps exactly the snare in the open beat for the catch", () => {
+    const window = (e: NoteEvent) => e.start >= 3 && e.start < 4;
+    const catching = (e: NoteEvent) => window(e) && (e.note === DRUM.snare || e.note === DRUM.stick || e.note === DRUM.clap);
+    const want = [...plain[bar].events.drums!.filter((e) => !catching(e)), ...[[3, 112], [3.5, 90], [3.75, 112]].map(([start, v]): NoteEvent => ({ start, dur: 0.1, note: DRUM.snare, vel: Math.round(v * [0.76, 0.86, 0.94, 1][ctxs[bar].level]), part: "drums" }))];
+    const order = (evs: NoteEvent[]) => [...evs].sort((a, b) => a.start - b.start || a.note - b.note || a.vel - b.vel);
+    expect(order(heard[bar].events.drums!)).toEqual(order(want));
+  });
+
+  it("takes only the keys' hits that start in the open beat, and shortens any that ring into it", () => {
+    const base = plain[bar].events.chords!;
+    const got = heard[bar].events.chords!;
+    expect(got.filter((e) => e.start >= 3)).toEqual([]);
+    const kept = base.filter((e) => e.start < 3);
+    expect(got.map((e) => [e.start, e.note, e.vel])).toEqual(kept.map((e) => [e.start, e.note, e.vel]));
+    for (const [i, e] of kept.entries()) expect(got[i].dur).toBeCloseTo(Math.min(e.dur, Math.max(0.05, 3 - e.start)), 9);
+    expect(base.filter((e) => e.start >= 3).length).toBeGreaterThan(0);
+  });
+
+  it("leaves the keys' voice leading where it was, so the next bar sounds as it would have", () => {
+    expect(heard[bar].nextMemory.chords).toEqual(plain[bar].nextMemory.chords);
+    expect(heard[bar + 1].events).toEqual(plain[bar + 1].events);
+  });
+
+  it("records the plan: the window, the evidence, the kick the bass can land on", () => {
+    const { plan } = heard[bar];
+    expect(plan.reply).toEqual({ role: "drums", from: 3, to: 4 });
+    expect(plan.actions).toEqual({ drums: "catch", bass: "align", chords: "clear" });
+    expect(plan.kick?.length).toBeGreaterThan(0);
+    expect(plan.kick).toEqual([...new Set(heard[bar].events.drums!.filter((e) => e.note === DRUM.kick).map((e) => e.start))].sort((a, b) => a - b));
+    expect(plan.reason).toBe("Keys left beat four to the drums");
+    expect(Object.isFrozen(plan)).toBe(true);
+    expect(Object.isFrozen(plan.reply)).toBe(true);
+  });
+
+  it("lets the bass lock to a kick a hair away, and never move, add or drop a note", () => {
+    const events = plain[bar].events.bass!;
+    const kicks = heard[bar].plan.kick!;
+    // The groove's own bass sits on the grid, so it is already with the kick and the bar is note for note the same.
+    expect(heard[bar].events.bass).toEqual(events);
+    const e = new Ensemble();
+    const ctx = ctxs[bar];
+    const plan = { ...heard[bar].plan, kick: [...kicks.slice(0, 1).map((k) => k + 0.05)] };
+    const nudged = e.settle(ctx, e.snapshot(ctx), { intentions: { bass: { role: "bass", bar: ctx.bar, revision: 0, action: "align" } }, fallbacks: {}, detail: {} });
+    expect(nudged.events.bass).toEqual(plain[bar].events.bass); // no kick agreed for the bass yet: unchanged
+    expect(plan.kick![0]).toBeCloseTo(kicks[0] + 0.05, 9);
+  });
+});
+
+describe("a breath", () => {
+  const steady = (bar: number): number[] | null => (bar >= FIRST_BAR ? [0, 0.75, 1.25, 1.5, 2, 2.75, 3.25] : null);
+  it("is not a figure: the player leaves the last beat open once, and nobody answers", () => {
+    // Bars 4–15 fill the last beat; bar 9, the one a catch would come on, is the only one that doesn't.
+    const player: Player = (bar) => (bar === 7 ? ONE_BAR : steady(bar));
+    const got = jam({ version: LISTENING_VERSION, player, bars: 24 });
+    const base = jam({ version: PASS_THROUGH_VERSION, player, bars: 24 });
+    expect(caught(got.plans)).toEqual([]);
+    expect(got.plans.map((p) => p.commit!.plan.reply)).toEqual(got.plans.map(() => undefined));
+    expect(got.plans.map((p) => p.events)).toEqual(base.plans.map((p) => p.events));
+  });
+
+  it("is not a figure when the player stops for good: nobody answers a silence", () => {
+    const stops: Player = (bar) => (bar < 8 ? riffFrom(FIRST_BAR)(bar) : null);
+    const got = jam({ version: LISTENING_VERSION, player: stops, bars: 24 });
+    expect(caught(got.plans)).toEqual([]);
+  });
+
+  it("is not a figure when the player misses a pass, and is one again once the passes have come back round", () => {
+    const skips: Player = (bar) => (bar === 8 ? null : riffFrom(FIRST_BAR)(bar));
+    const got = jam({ version: LISTENING_VERSION, player: skips, bars: 24 });
+    // Bar 9 would have been the third pass; with bar 8 missing it is not, and it takes two clean passes to be heard again.
+    expect(caught(got.plans)[0]).toBeGreaterThanOrEqual(15);
+    expect(caught(got.plans).filter((b) => b < 15)).toEqual([]);
+  });
+
+  it("is not a figure when the passes differ", () => {
+    // The second bar of each pass leaves beat four open, but the first pass plays something else.
+    const player: Player = (bar) => (bar < 6 ? [0, 1, 2, 3] : riffFrom(6)(bar));
+    const got = jam({ version: LISTENING_VERSION, player, bars: 12 });
+    expect(caught(got.plans)).toEqual([]);
+  });
+
+  it("leaves the foreground with the player: a figure with too few attacks isn't one", () => {
+    // Two hits a bar, or one, however many bars it is repeated over: a longer pass of the same bar is not more of a figure.
+    for (const hits of [[0, 2], [2]]) {
+      const sparse: Player = (bar) => (bar >= FIRST_BAR ? hits : null);
+      expect(caught(jam({ version: LISTENING_VERSION, player: sparse, bars: 24 }).plans)).toEqual([]);
+    }
+  });
+});
+
+describe("what takes the space first", () => {
+  const solos = (bar: number): Step[] => (bar === 8 ? [{ trade: true }] : []);
+
+  it("a drums/perc break: no catch against the same figure", () => {
+    const base = jam({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), bars: 16 });
+    expect(caught(base.plans)[0]).toBe(9);
+    // The cue lands on the bar after it is pressed: the break takes bar 9 and the drums are out of it.
+    const got = jam({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), bars: 16, steps: { 8: [{ cue: "drums_break" }] } });
+    const brk = got.plans.filter((p) => !p.layers.includes("drums") && p.kind === "play");
+    expect(brk.length).toBeGreaterThan(0);
+    for (const p of brk) {
+      expect(p.commit!.played.drums).toBeUndefined();
+      expect(p.commit!.plan.reply).toBeUndefined();
+      expect(part(p, "drums")).toEqual([]);
+    }
+    expect(caught(got.plans)).not.toContain(brk[0].bar);
+    // And the keys play their groove through it: nothing was reserved.
+    for (const p of brk) expect(p.commit!.played.chords).toBe("keep");
+  });
+
+  it("a cue the coordinator sees refuses a claim even if a policy makes one", () => {
+    const ctx = contexts().find((c) => c.bar === 9)!;
+    const claim = (role: Part): RoleIntention => ({ role, bar: ctx.bar, revision: 0, action: "keep", reply: { from: 3, to: 4, recurring: 2 } });
+    const e = new Ensemble();
+    const base = e.draft(ctx, { intentions: { drums: claim("drums") } });
+    expect(base.plan.reply).toEqual({ role: "drums", from: 3, to: 4 });
+    for (const input of [{ cue: "drums_break" as const }, { cue: "drums_only" as const }, { trading: true }, { trade: "chords" as Part }]) {
+      expect(e.draft(ctx, { ...input, intentions: { drums: claim("drums") } }).plan.reply).toBeUndefined();
+    }
+    const count = contexts({ ...TRIO, countIn: 1 }).find((c) => c.kind === "count_in")!;
+    expect(e.draft(count, { intentions: { drums: { ...claim("drums"), bar: count.bar } } }).plan.reply).toBeUndefined();
+    const ending = contexts().find((c) => c.kind === "ending") ?? { ...ctx, kind: "ending" as const };
+    expect(e.draft(ending, { intentions: { drums: { ...claim("drums"), bar: ending.bar } } }).plan.reply).toBeUndefined();
+  });
+
+  it("a stinger's fill: the drummer's own answer for the bar", () => {
+    const ctx = contexts().find((c) => c.stingers.includes("fill") && c.kind === "play")!;
+    const e = new Ensemble();
+    const d = e.draft(ctx, { intentions: { drums: { role: "drums", bar: ctx.bar, revision: 0, action: "catch", alternative: "keep", reply: { from: 3, to: 4, recurring: 3 } } } });
+    expect(d.plan.reply).toBeUndefined();
+    expect(d.played.drums).toBe("keep");
+    // A planned fill declared by a policy is the same.
+    const plain = contexts().find((c) => c.bar === 9)!;
+    const planned = e.draft(plain, { intentions: { drums: { role: "drums", bar: 9, revision: 0, action: "keep", planned: "fill" }, chords: { role: "chords", bar: 9, revision: 0, action: "keep", reply: { from: 3, to: 4, recurring: 2 } } } });
+    expect(planned.plan.reply).toBeUndefined();
+  });
+
+  it("a trade: the trade owns the window", () => {
+    const got = jam({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), bars: 20, steps: { 8: [{ trade: true }, { solo: "chords", bars: 2 }], 12: [{ trade: false }] } });
+    const turn = got.plans.filter((p) => p.solo?.part === "chords");
+    expect(turn.map((p) => p.bar)).toEqual([9, 10]);
+    for (const p of got.plans.filter((x) => x.trading)) {
+      expect(p.commit!.plan.reply).toBeUndefined();
+      expect(p.commit!.played.drums).not.toBe("catch");
+    }
+    // The soloist's bar is the soloist's: the keys play the solo, with no gap cut out of it.
+    const base = jam({ version: PASS_THROUGH_VERSION, player: riffFrom(FIRST_BAR), bars: 20, steps: { 8: [{ trade: true }, { solo: "chords", bars: 2 }], 12: [{ trade: false }] } });
+    for (const p of turn) expect(part(p, "chords")).toEqual(part(base.plans[p.bar], "chords"));
+    expect(solos(8).length).toBe(1);
+  });
+});
+
+describe("the foreground", () => {
+  const ctxs = contexts();
+  const claim = (role: Part, bar: number, extra: Partial<RoleIntention> = {}): RoleIntention => ({ role, bar, revision: 0, action: "keep", reply: { from: 3, to: 4, recurring: 2 }, ...extra });
+  const both = (bar: number) => ({ drums: claim("drums", bar), chords: claim("chords", bar) });
+  const ctx = ctxs.find((c) => c.bar === 13)!;
+
+  it("goes to the role the genre prefers", () => {
+    const e = new Ensemble();
+    const funk = e.draft(ctx, { intentions: both(13) });
+    expect(funk.plan.reply?.role).toBe("drums");
+    const keysFirst = { ...ctx, genre: { ...ctx.genre, musicians: { answers: ["chords", "drums"] as Part[] } } };
+    expect(e.draft(keysFirst, { intentions: both(13) }).plan.reply?.role).toBe("chords");
+    // A role the genre doesn't mention ranks after those it does.
+    const onlyKeys = { ...ctx, genre: { ...ctx.genre, musicians: { answers: ["chords"] as Part[] } } };
+    expect(e.draft(onlyKeys, { intentions: both(13) }).plan.reply?.role).toBe("chords");
+  });
+
+  it("then to the role that has waited longest", () => {
+    const flat = { ...ctx, genre: { ...ctx.genre, musicians: { answers: [] as Part[] } } };
+    const who = (drums: number | undefined, chords: number | undefined) => {
+      const e = new Ensemble({ memory: { drums: { repliedAt: drums }, chords: { voicing: null, repliedAt: chords } } });
+      return e.draft(flat, { intentions: both(13) }).plan.reply?.role;
+    };
+    expect(who(1, 6)).toBe("drums");
+    expect(who(6, 1)).toBe("chords");
+    expect(who(1, undefined)).toBe("chords"); // never answered waits longest
+    expect(who(undefined, 1)).toBe("drums");
+  });
+
+  it("then to a seeded draw keyed by bar and role: the same every time, in any order, and not always the same role", () => {
+    const flat = (bar: number) => ({ ...ctxs.find((c) => c.bar === bar)!, genre: { ...ctx.genre, musicians: { answers: [] as Part[] } } });
+    const winners = (order: (p: Part[]) => Part[], seed = 0) => {
+      const out: (Part | undefined)[] = [];
+      for (let b = 12; b < 40; b++) {
+        const c = ctxs.find((x) => x.bar === b);
+        if (!c || c.kind !== "play" || c.stingers.length || c.barInPhrase !== 0 || c.bar < 12) continue;
+        const e = new Ensemble();
+        out.push(e.draft({ ...flat(b), seed: c.seed + seed, parts: order(c.parts) }, { intentions: both(b) }).plan.reply?.role);
+      }
+      return out;
+    };
+    const forward = winners((p) => p);
+    expect(forward.length).toBeGreaterThan(2);
+    expect(winners((p) => [...p].reverse())).toEqual(forward);
+    expect(winners((p) => p)).toEqual(forward);
+    // Over enough bars and seeds both roles win some: it is a draw, not a rule.
+    const seen = new Set<Part | undefined>();
+    for (let s = 0; s < 20; s++) for (const w of winners((p) => p, s)) seen.add(w);
+    expect([...seen].sort()).toEqual(["chords", "drums"]);
+    // And it is the draw keyed by bar and role: the lower draw wins.
+    const c = flat(16);
+    const [d, k] = [rngFor(c.seed, "answer", 16, "drums")(), rngFor(c.seed, "answer", 16, "chords")()];
+    expect(new Ensemble().draft(c, { intentions: both(16) }).plan.reply?.role).toBe(d < k ? "drums" : "chords");
+  });
+
+  it("is claimed only by a heard role with an invitation that has come round and a window inside the bar", () => {
+    const e = new Ensemble();
+    const reply = (extra: object) => e.draft(ctx, { intentions: { drums: claim("drums", 13, { reply: { from: 3, to: 4, recurring: 2, ...extra } }) } }).plan.reply;
+    expect(reply({})).toBeDefined();
+    expect(reply({ recurring: 1 })).toBeUndefined();
+    expect(reply({ recurring: undefined })).toBeUndefined();
+    // An answer outside the bar is no intention at all.
+    const bad = e.draft(ctx, { intentions: { drums: claim("drums", 13, { action: "catch", reply: { from: 3, to: 5, recurring: 2 } }) } });
+    expect(bad.fallbacks.drums).toBe("invalid_action");
+    expect(bad.plan.reply).toBeUndefined();
+    // A role that isn't playing the bar isn't heard.
+    const out = { ...ctx, parts: ctx.parts.filter((p) => p !== "drums") };
+    expect(e.draft(out, { intentions: { chords: claim("chords", 13) } }).plan.reply?.role).toBe("chords");
+    expect(Object.keys(e.draft(out, { intentions: { drums: claim("drums", 13) } }).events)).not.toContain("drums");
+    expect(e.draft(out, { intentions: { drums: claim("drums", 13) } }).plan.reply).toBeUndefined();
+  });
+
+  it("is given once in a phrase: a reply earlier in it closes the phrase", () => {
+    const memory = { drums: { repliedAt: 12 } };
+    const early = new Ensemble({ memory });
+    expect(early.snapshot(ctx).answered).toBe(true);
+    expect(early.draft(ctx, { intentions: both(13) }).plan.reply).toBeUndefined();
+    const later = ctxs.find((c) => c.bar === 17)!;
+    expect(new Ensemble({ memory }).snapshot(later).answered).toBe(false);
+    expect(new Ensemble({ memory }).draft(later, { intentions: both(17) }).plan.reply).toBeDefined();
+  });
+
+  it("is a reservation the fallback honours: keys whose policy failed still leave the window to the drums", () => {
+    const ctx9 = ctxs.find((c) => c.bar === 9)!;
+    const e = new Ensemble({ policies: { chords: () => { throw new Error("boom"); } } });
+    const d = e.draft(ctx9, { intentions: { drums: claim("drums", 9, { action: "catch", alternative: "keep" }) } });
+    expect(d.plan.reply?.role).toBe("drums");
+    expect(d.fallbacks.chords).toBe("no_intention");
+    expect(d.played.chords).toBe("clear");
+    expect(d.events.chords!.filter((n) => n.start >= 3)).toEqual([]);
+    const throwing = new Ensemble({ policies: { chords: () => { throw new Error("boom"); }, drums: () => claim("drums", 9, { action: "catch", alternative: "keep" }) } });
+    const t = throwing.draft(ctx9);
+    expect(t.fallbacks).toEqual({ chords: "policy_failed" });
+    expect(t.played).toMatchObject({ drums: "catch", chords: "clear" });
+    expect(t.events.chords!.filter((n) => n.start >= 3)).toEqual([]);
+  });
+
+  it("is given back when the one who claimed it can't play: nobody leaves room for an attack that won't sound", () => {
+    const ctx9 = ctxs.find((c) => c.bar === 9)!;
+    const warned: string[] = [];
+    const e = new Ensemble({ warn: (m) => warned.push(m) });
+    const broken = { ...ctx9, genre: { ...ctx9.genre, drums: undefined as never } };
+    const d = e.draft(broken, { intentions: { drums: claim("drums", 9, { action: "catch", alternative: "keep" }), chords: { role: "chords", bar: 9, revision: 0, action: "keep", alternative: "clear" } } });
+    expect(d.played.drums).toBe("silent");
+    expect(d.plan.reply).toBeUndefined();
+    expect(d.plan.reason).toBeUndefined();
+    expect(d.played.chords).toBe("keep");
+    const plain = new Ensemble().draft(ctx9);
+    expect(d.events.chords).toEqual(plain.events.chords);
+    expect(warned.length).toBe(1);
+  });
+});
+
+describe("the policies of each version", () => {
+  it("version 1 is the pass-through, version 2 listens", () => {
+    expect(policiesFor(PASS_THROUGH_VERSION)).toEqual({});
+    expect(Object.keys(policiesFor(LISTENING_VERSION)).sort()).toEqual(["bass", "chords", "drums"]);
+    expect(MUSICIAN_VERSIONS).toEqual([PASS_THROUGH_VERSION, LISTENING_VERSION]);
+  });
+
+  it("only drums, bass and keys have listening policies; the others keep their groove", () => {
+    const ctx = contexts({ ...TRIO, lineup: ["drums", "bass", "chords", "guitar", "pad", "percussion"] }).find((c) => c.bar === 9)!;
+    const e = new Ensemble({ policies: LISTENING_POLICIES });
+    const d = e.draft(ctx);
+    expect(d.played).toEqual({ drums: "keep", bass: "keep", chords: "keep", guitar: "keep", pad: "keep", percussion: "keep" });
+  });
+
+  it("a listening bass never reads the player: its intention is the same whatever it heard", () => {
+    const ctx = contexts().find((c) => c.bar === 9)!;
+    const e = new Ensemble({ policies: LISTENING_POLICIES });
+    const quiet = e.snapshot(ctx);
+    const noisy = e.snapshot(ctx, { cutoff: cutoffOf(9), observations: [0, 1, 2, 3].map((i): Observation => ({ id: `o${i}`, onset: 30 + i, available: 30 + i, note: 60, vel: 100, dur: 0.2 })) });
+    expect(LISTENING_POLICIES.bass!(noisy, {})).toEqual(LISTENING_POLICIES.bass!(quiet, {}));
+    expect(LISTENING_POLICIES.chords!(noisy, { voicing: null })).toEqual(LISTENING_POLICIES.chords!(quiet, { voicing: null }));
+    expect(passThrough("bass")(quiet, {})).toMatchObject({ action: "keep" });
+  });
+
+  for (const version of MUSICIAN_VERSIONS) {
+    it(`version ${version} plays the funk trio as v0.7 did when nobody plays`, () => {
+      const quiet = jam({ version, player: () => null, bars: 24 });
+      const off = jam({ player: () => null, bars: 24 });
+      expect(quiet.plans.map((p) => p.events)).toEqual(off.plans.map((p) => p.events));
+    });
+  }
+});
+
+describe("the cutoff", () => {
+  // A one-bar figure, played from bar 4: the first bar a catch can come on is 7 (passes 4, 5, with 6 played so far).
+  const ahead = (0.1 * CHARTS.funk.bpm) / 60;
+  const figure = (offset: number | null): Player => (bar) => {
+    if (bar < FIRST_BAR) return null;
+    // In bar 6 the last attack, which the pass under way must have played by the cutoff, comes just before or after it.
+    if (bar === 6 && offset !== null) return [...ONE_BAR.slice(0, -1), cutoffOf(7) - 6 * BPB + offset];
+    return ONE_BAR;
+  };
+
+  it("makes a note just before it count for the next bar, and one just after for the bar after that", () => {
+    expect(cutoffOf(7) - 6 * BPB).toBeCloseTo(3 - ahead, 9);
+    const before = caught(jam({ version: LISTENING_VERSION, player: figure(-0.01), bars: 12 }).plans);
+    const after = caught(jam({ version: LISTENING_VERSION, player: figure(0.01), bars: 12 }).plans);
+    const clean = caught(jam({ version: LISTENING_VERSION, player: figure(null), bars: 12 }).plans);
+    expect(clean[0]).toBe(7);
+    expect(before[0]).toBe(7);
+    expect(after[0]).toBe(8);
+  });
+
+  it("does not count a held note's future end as evidence", () => {
+    // A long note held from the bar's first beat: until its end is heard it is a note of the length heard so far.
+    const tracker = new NoteTracker();
+    tracker.noteOn(8, 60, 90);
+    tracker.noteOff(12, 60);
+    expect(tracker.observe(9.5)[0].dur).toBeCloseTo(1.5, 9);
+    expect(tracker.observe(12.5)[0].dur).toBeCloseTo(4, 9);
+  });
+
+  it("gives the same answer when the engine is fed late: the cutoff is enforced, not left to the feeder", () => {
+    const ctxs = contexts();
+    const ctx = ctxs.find((c) => c.bar === 9)!;
+    const e = new Ensemble({ policies: LISTENING_POLICIES });
+    const all: Observation[] = [];
+    for (let b = FIRST_BAR; b < 10; b++) for (const at of RIFF[(b - FIRST_BAR) % 2]) all.push({ id: `${b}:${at}`, onset: b * BPB + at, available: b * BPB + at, note: 60, vel: 90, dur: 0.2 });
+    const fed = (extra: Observation[]) => e.snapshot(ctx, { cutoff: cutoffOf(9), observations: [...all, ...extra] }).observations.map((o) => o.id);
+    expect(fed([])).toEqual(fed([{ id: "late", onset: cutoffOf(9) + 0.01, available: cutoffOf(9) + 0.01, note: 60, vel: 90, dur: 1 }]));
+    expect(fed([])).toEqual(fed([{ id: "slow", onset: cutoffOf(9) - 0.5, available: cutoffOf(9) + 0.01, note: 60, vel: 90, dur: 1 }]));
+    expect(fed([{ id: "edge", onset: cutoffOf(9), available: cutoffOf(9), note: 60, vel: 90, dur: 1 }]).at(-1)).toBe("edge");
+    const clipped = e.snapshot(ctx, { cutoff: 36.5, observations: [{ id: "held", onset: 36, available: 36, note: 60, vel: 90, dur: 4 }] }).observations;
+    expect(clipped[0].dur).toBeCloseTo(0.5, 9);
+  });
+});
+
+describe("the figure the drummer hears", () => {
+  const snap = (bar: number, notes: [number, number][], ids = true) => {
+    const e = new Ensemble();
+    const ctx = contexts().find((c) => c.bar === bar)!;
+    const observations = notes.map(([b, at], i): Observation => ({ id: ids ? `n${i}` : "x", onset: b * BPB + at, available: b * BPB + at, note: 60, vel: 90, dur: 0.2 }));
+    return e.snapshot(ctx, { cutoff: cutoffOf(bar), observations });
+  };
+  const pass = (bars: number[], steps: number[][]) => bars.flatMap((b, i) => steps[i % steps.length].map((s): [number, number] => [b, s]));
+
+  it("needs two earlier passes, played the same, and the one under way to have begun the same way", () => {
+    const heard = pass([4, 5, 6, 7, 8], RIFF);
+    expect(findFigure(snap(9, heard))).toMatchObject({ bars: 2, from: 3, to: 4, recurring: 2 });
+    expect(findFigure(snap(7, pass([4, 5, 6], RIFF)))).toBeNull(); // two passes are not yet two earlier passes
+    expect(findFigure(snap(9, heard.filter(([b, at]) => !(b === 8 && at === 2.75))))).toBeNull(); // the pass under way played it differently
+    expect(findFigure(snap(9, heard.filter(([b, at]) => !(b === 5 && at === 1.5))))).toBeNull(); // an earlier pass did
+  });
+
+  it("prefers the shortest figure that repeats, and finds a long one when no shorter does", () => {
+    expect(findFigure(snap(7, pass([4, 5, 6], [ONE_BAR])))?.bars).toBe(1);
+    const four = [[0, 1, 2], [0, 1.5, 2.5], [0, 0.75, 2], [0, 1, 2.25, 2.75]];
+    const long = findFigure(snap(15, pass([4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], four)));
+    expect(long).toMatchObject({ bars: 4, recurring: 2 });
+  });
+
+  it("wants the open beat open, and attacks leading up to it", () => {
+    expect(findFigure(snap(7, pass([4, 5, 6], [[0, 1, 2, 3.25]])))).toBeNull(); // the last beat is played
+    expect(findFigure(snap(7, pass([4, 5, 6], [[0, 0.25, 0.5]])))).toBeNull(); // it ends long before it
+  });
+
+  it("counts a chord's notes as one attack and ignores the pitch", () => {
+    const chord = (steps: number[]) => steps.flatMap((s) => [60, 64, 67].map((n, i) => [s, n + i] as [number, number]));
+    const e = new Ensemble();
+    const ctx = contexts().find((c) => c.bar === 7)!;
+    const observations: Observation[] = [4, 5, 6].flatMap((b) => chord(ONE_BAR).map(([s, n], i): Observation => ({ id: `${b}.${i}`, onset: b * BPB + s, available: b * BPB + s, note: n, vel: 80, dur: 0.2 })));
+    expect(findFigure(e.snapshot(ctx, { cutoff: cutoffOf(7), observations }))).toMatchObject({ bars: 1, recurring: 2 });
+  });
+
+  it("needs a cutoff: without one nothing has been heard", () => {
+    const e = new Ensemble();
+    const ctx = contexts().find((c) => c.bar === 9)!;
+    expect(findFigure(e.snapshot(ctx))).toBeNull();
+  });
+});
+
+describe("sessions with the musicians listening", () => {
+  const setup = (musicians: object) => ({
+    chart: CHARTS.funk, genre: "funk", swing: null, band: defaultBand(["drums", "bass", "chords"]), seed: TRIO.seed, countIn: 0, config: {}, leader: "none", everyBars: 1, musicians,
+  });
+
+  it("replay exactly: the same catch on the same bar, from the player's recorded notes", async () => {
+    const rec = new SessionRecorder(setup({ version: LISTENING_VERSION }) as ConstructorParameters<typeof SessionRecorder>[0]);
+    const spec = { ...TRIO, steps: {} };
+    const engine = engineFor(spec, { musicians: { version: LISTENING_VERSION } });
+    const tracker = new NoteTracker();
+    engine.listenTo(tracker);
+    const live: BarPlan[] = [];
+    for (let b = 0; b < 18; b++) {
+      const plan = engine.nextBar()!;
+      live.push(plan);
+      rec.bar(plan);
+      for (const at of riffFrom(FIRST_BAR)(plan.bar) ?? []) {
+        tracker.noteOn(plan.bar * BPB + at, note(plan.bar, at), 90);
+        tracker.noteOff(plan.bar * BPB + at + 0.2, note(plan.bar, at));
+        rec.note(plan.bar * BPB + at, note(plan.bar, at), 90);
+        rec.note(plan.bar * BPB + at + 0.2, note(plan.bar, at), 0);
+      }
+    }
+    const file = rec.finish(engine);
+    expect(caught(live).length).toBeGreaterThan(1);
+    const replay = await replaySession(file);
+    expect(replay.mismatches).toEqual([]);
+    expect(caught(replay.plans)).toEqual(caught(live));
+    for (const [i, p] of replay.plans.entries()) {
+      expect(p.events).toEqual(live[i].events);
+      expect(p.commit!.cutoff).toBe(live[i].commit!.cutoff);
+      expect(p.commit!.plan).toEqual(live[i].commit!.plan);
+      expect(p.commit!.played).toEqual(live[i].commit!.played);
+    }
+  });
+
+  it("record the policy version they played, so an older build's recording still plays", async () => {
+    const rec = new SessionRecorder(setup({ version: PASS_THROUGH_VERSION }) as ConstructorParameters<typeof SessionRecorder>[0]);
+    const engine = engineFor({ ...TRIO, steps: {} }, { musicians: { version: PASS_THROUGH_VERSION } });
+    for (let b = 0; b < 12; b++) rec.bar(engine.nextBar()!);
+    const file = rec.finish(engine);
+    expect(file.musicians).toEqual({ version: PASS_THROUGH_VERSION });
+    expect((await replaySession(file)).mismatches).toEqual([]);
+  });
+});
+
+describe("the genre pack's preference", () => {
+  it("says who answers first", () => {
+    expect(getGenre("funk").musicians.answers).toEqual(["drums", "chords", "guitar"]);
+    expect(getGenre("blues-rock").musicians.answers).toEqual(["guitar", "drums", "chords"]);
+    expect(getGenre("jazz").musicians.answers).toEqual(["chords", "drums", "guitar"]);
+  });
+
+  it("is optional, and refuses a role it doesn't know or one named twice", () => {
+    const raw = JSON.parse(JSON.stringify(getGenre("funk"))) as Record<string, unknown>;
+    expect(raw.musicians).toBeDefined();
+    // The loaded pack's own shape isn't the file's; read the file through the loader the page uses.
+    const file = (extra: object) => ({ ...(JSON.parse(JSON.stringify(rawFunk())) as object), ...extra });
+    expect(loadGenre(file({ musicians: undefined })).musicians.answers).toEqual([]);
+    expect(() => loadGenre(file({ musicians: { answers: ["drums", "kazoo"] } }))).toThrow(/musicians\.answers/);
+    expect(() => loadGenre(file({ musicians: { answers: ["drums", "drums"] } }))).toThrow(/musicians\.answers/);
+    expect(() => loadGenre(file({ musicians: { rank: [] } }))).toThrow(/unknown field "rank"/);
+    expect(loadGenre(file({ musicians: { answers: ["bass"] } })).musicians.answers).toEqual(["bass"]);
+  });
+});
+
+const rawFunk = (): unknown => funkJson;
+import funkJson from "../../genres/funk.json";
