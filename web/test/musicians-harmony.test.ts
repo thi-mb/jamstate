@@ -11,11 +11,17 @@ import { Engine, type BarContext, type BarPlan } from "../src/core/engine";
 import { NoteTracker, type PlayedNote } from "../src/core/features";
 import { FollowMeController, freeJamChart } from "../src/core/follow";
 import { chordView } from "../src/core/fretboard";
+import { loadGenre } from "../src/core/genre";
 import { getGenre } from "../src/core/genres";
 import { GrooveGenerator } from "../src/core/groove";
-import { HARMONY_VERSION, LISTENING_VERSION, PASS_THROUGH_VERSION } from "../src/core/musicians";
-import { parseChord } from "../src/core/theory";
+import { performedChords, performedContext, proposeHarmony, settleHarmony, type Resolving } from "../src/core/harmony";
+import { HARMONY_VERSION, LISTENING_VERSION, PASS_THROUGH_VERSION, type HarmonyChoice, type RoleIntention, type SlotSpan, type Snapshot } from "../src/core/musicians";
+import { replaySession, SessionRecorder } from "../src/core/session";
+import { chordScale, displayChord, flat9Symbol, guideTones, isPlainDominant, parseChord, resolvesTo, stackVoicing, tritoneSymbol } from "../src/core/theory";
 import type { NoteEvent, Part } from "../src/core/types";
+import funkJson from "../../genres/funk.json";
+import schemaJson from "../../schema/genre.schema.json";
+import { playSong, SONGS } from "./musicians-songs";
 
 /** A four-bar cadence in C, looped: the dominant is in the second bar of every pass. */
 const CADENCE: ChartJSON = {
@@ -464,5 +470,300 @@ describe("following the player", () => {
     const { plans } = follow((bar) => (bar === 10 ? single(64) : strum(A7)));
     expect(plans.every((p) => p.chords.join() === "A7" && p.slots!.map((s) => s.chord).join() === "A7")).toBe(true);
     for (const p of plans.slice(10)) expect(Math.min(...part(p, "bass").filter((e) => e.start < 0.5).map((e) => e.note)) % 12).toBe(9);
+  });
+});
+
+describe("the theory the harmony stands on", () => {
+  const c = parseChord;
+
+  it("plays a dominant's b9 on its scale only where the band can play it: half-whole in jazz, mixolydian b9 elsewhere, the old scale with no genre", () => {
+    expect(chordScale(c("G7b9"), "jazz")).toEqual([0, 1, 3, 4, 6, 7, 9, 10]);
+    expect(chordScale(c("G7b9"), "funk")).toEqual([0, 1, 4, 5, 7, 9, 10]);
+    expect(chordScale(c("G7b9"), "blues-rock")).toEqual([0, 1, 4, 5, 7, 9, 10]);
+    // Without a genre it is the mixolydian every band before the performed harmony played, a natural 9 in it.
+    expect(chordScale(c("G7b9"))).toEqual([0, 2, 4, 5, 7, 9, 10]);
+    // No scale has the natural 9 of G7b9 (A) in it, and none of the others change.
+    for (const g of ["jazz", "funk", "blues-rock"]) expect(chordScale(c("G7b9"), g).includes(2)).toBe(false);
+    for (const symbol of ["G7", "G9", "Dm7", "Cmaj7", "F#m7b5", "Db7"]) for (const g of ["jazz", "funk"]) expect(chordScale(c(symbol), g)).toEqual(chordScale(c(symbol)));
+  });
+
+  it("finds the third and seventh a chord is known by, and shares them with the dominant a tritone away", () => {
+    const sorted = (symbol: string) => [...guideTones(c(symbol))].sort((a, b) => a - b);
+    expect(sorted("G7")).toEqual([5, 11]);
+    expect(sorted("Db7")).toEqual([5, 11]);
+    expect(sorted("G7b9")).toEqual([5, 11]);
+    expect(sorted("Dm7")).toEqual([0, 5]);
+    expect(sorted("Cmaj7")).toEqual([4, 11]);
+    // A plain major chord's sixth stands for its seventh, a plain minor chord's b7 does.
+    expect(sorted("C")).toEqual([4, 9]);
+    expect(sorted("Am")).toEqual([0, 7]);
+  });
+
+  it("knows a plain dominant, and not one with a b9, a suspension, a slash bass or a different quality", () => {
+    for (const yes of ["G7", "G9", "G13", "Db7"]) expect(isPlainDominant(c(yes))).toBe(true);
+    for (const no of ["G7b9", "G7#9", "G7sus4", "G7/B", "Gm7", "Gmaj7", "G", "Dm7"]) expect(isPlainDominant(c(no))).toBe(false);
+  });
+
+  it("knows what a dominant resolves to: a major chord a fourth up", () => {
+    expect(resolvesTo(c("G7"), c("C"))).toBe(true);
+    expect(resolvesTo(c("G7"), c("Cmaj7"))).toBe(true);
+    for (const no of ["Cm7", "C7", "F", "Gmaj7", "Csus4"]) expect(resolvesTo(c("G7"), c(no))).toBe(false);
+  });
+
+  it("names the colour and the substitute", () => {
+    expect(flat9Symbol(c("G7"))).toBe("G7b9");
+    expect(flat9Symbol(c("Bb9"))).toBe("Bb7b9");
+    expect(tritoneSymbol(c("G7"))).toBe("Db7");
+    expect(tritoneSymbol(c("Db7"))).toBe("G7");
+    // The data stays ASCII and parses back.
+    expect(c(flat9Symbol(c("G7"))).intervals).toContain(13);
+    expect(c(tritoneSymbol(c("G7"))).root).toBe(1);
+  });
+
+  it("shows b and # as flat and sharp signs, in the root, the quality and the slash bass, and changes nothing else", () => {
+    expect(displayChord("G7b9")).toBe("G7♭9");
+    expect(displayChord("Db7")).toBe("D♭7");
+    expect(displayChord("C#7#9")).toBe("C♯7♯9");
+    expect(displayChord("Ebmaj7/Bb")).toBe("E♭maj7/B♭");
+    expect(displayChord("F#m7b5")).toBe("F♯m7♭5");
+    for (const plain of ["G7", "Cmaj7", "Dm7", "B", "Bm"]) expect(displayChord(plain)).toBe(plain);
+  });
+
+  it("stacks a voicing's pitch classes bottom up, near the last voicing, or says it doesn't fit", () => {
+    const voicing = stackVoicing([4, 10, 1, 6], null, 48, 72, 60)!;
+    expect(voicing.map((n) => n % 12)).toEqual([4, 10, 1, 6]);
+    expect([...voicing].sort((a, b) => a - b)).toEqual(voicing);
+    expect(voicing.every((n) => n >= 48 && n <= 72)).toBe(true);
+    // Led from the last voicing: not further than it has to go.
+    expect(stackVoicing([4, 10, 1, 6], voicing.map((n) => n + 12), 36, 84, 72)!.every((n, i) => Math.abs(n - (voicing[i] + 12)) <= 12)).toBe(true);
+    expect(stackVoicing([4, 10, 1, 6], null, 48, 55, 60)).toBeNull();
+  });
+});
+
+describe("the genre pack's chord substitutions", () => {
+  const file = (extra: object) => ({ ...(JSON.parse(JSON.stringify(funkJson)) as object), ...extra });
+
+  it("says which roots the band may change: tritone substitutes in jazz, none in funk and blues rock", () => {
+    expect(getGenre("jazz").musicians.substitutions).toEqual(["tritone"]);
+    expect(getGenre("funk").musicians.substitutions).toEqual([]);
+    expect(getGenre("blues-rock").musicians.substitutions).toEqual([]);
+  });
+
+  it("is optional, and refuses a substitution it doesn't know or one listed twice", () => {
+    expect(loadGenre(file({ musicians: undefined })).musicians.substitutions).toEqual([]);
+    expect(loadGenre(file({ musicians: { answers: ["bass"] } })).musicians.substitutions).toEqual([]);
+    expect(loadGenre(file({ musicians: { substitutions: ["tritone"] } })).musicians.substitutions).toEqual(["tritone"]);
+    expect(() => loadGenre(file({ musicians: { substitutions: ["relative"] } }))).toThrow(/musicians\.substitutions/);
+    expect(() => loadGenre(file({ musicians: { substitutions: ["tritone", "tritone"] } }))).toThrow(/musicians\.substitutions/);
+    expect(() => loadGenre(file({ musicians: { substitutions: "tritone" } }))).toThrow(/musicians\.substitutions/);
+  });
+
+  it("is in the pack's schema, with the same names", () => {
+    const musicians = (schemaJson as unknown as { properties: { musicians: { properties: Record<string, { items?: { enum?: string[] } }> } } }).properties.musicians;
+    expect(musicians.properties.substitutions.items?.enum).toEqual(["tritone"]);
+  });
+});
+
+describe("settling the band's chords", () => {
+  const span = (start: number, dur: number, chord: string): SlotSpan => ({ start, dur, chord });
+  const choice = (slot: number, kind: HarmonyChoice["kind"], chord: string): HarmonyChoice => ({ slot, kind, chord, reason: "", evidence: ["n1"] });
+  const intention = (role: Part, harmony?: HarmonyChoice[]) => ({ role, harmony }) as unknown as RoleIntention;
+  const snap = (slots: SlotSpan[], over: Partial<Record<keyof Snapshot, unknown>> = {}) =>
+    ({ bar: 9, slots, referenceSlots: slots, next: "Cmaj7", active: ["drums", "bass", "chords"], substitutions: ["tritone"], live: false, harmony: true, ...over }) as unknown as Snapshot;
+  const DOM = [span(0, 4, "G7")];
+  const both = (kind: HarmonyChoice["kind"], chord: string) => ({ bass: intention("bass", [choice(0, kind, chord)]), chords: intention("chords", [choice(0, kind, chord)]) });
+
+  it("keeps the written chords when nothing is proposed, and leaves the reference as it was", () => {
+    const s = snap(DOM);
+    const d = settleHarmony(s, {}, null);
+    expect(d.slots).toEqual(DOM);
+    expect(d.differs).toBe(false);
+    expect(d.reason).toBeUndefined();
+    expect(d.slots).not.toBe(s.referenceSlots);
+  });
+
+  it("colours a dominant when the bass and the keys both propose it, and says so", () => {
+    const s = snap(DOM);
+    const d = settleHarmony(s, both("colour", "G7b9"), null);
+    expect(d.slots).toEqual([{ start: 0, dur: 4, chord: "G7b9", voicing: "colour" }]);
+    expect(d.differs).toBe(true);
+    expect(d.rootChange).toBe(false);
+    expect(d.reason).toBe("Band coloured G7 as G7♭9");
+    // The written chord is where it was.
+    expect(s.referenceSlots).toEqual(DOM);
+  });
+
+  it("takes a proposal from the roles that sound the chords, whatever order they arrive in", () => {
+    const a = settleHarmony(snap(DOM), both("colour", "G7b9"), null);
+    const { bass, chords } = both("colour", "G7b9");
+    expect(settleHarmony(snap(DOM), { chords, bass }, null)).toEqual(a);
+    // The pad, the guitar and the drums aren't asked.
+    expect(settleHarmony(snap(DOM), { ...both("colour", "G7b9"), guitar: intention("guitar", [choice(0, "tritone", "Db7")]) }, null)).toEqual(a);
+  });
+
+  it("keeps the written chord when the voters disagree or one of them has nothing to say", () => {
+    const split = { bass: intention("bass", [choice(0, "colour", "G7b9")]), chords: intention("chords", [choice(0, "tritone", "Db7")]) };
+    expect(settleHarmony(snap(DOM), split, null).slots).toEqual(DOM);
+    const quiet = { bass: intention("bass", [choice(0, "colour", "G7b9")]), chords: intention("chords") };
+    expect(settleHarmony(snap(DOM), quiet, null).slots).toEqual(DOM);
+    // A voter that isn't playing the bar doesn't hold the others up.
+    expect(settleHarmony(snap(DOM, { active: ["drums", "chords"] }), { chords: intention("chords", [choice(0, "colour", "G7b9")]) }, null).slots[0].chord).toBe("G7b9");
+  });
+
+  it("checks a proposal against the written chord, whoever made it", () => {
+    for (const [kind, chord] of [["colour", "A7b9"], ["colour", "G7"], ["tritone", "Eb7"], ["guide", "G9"]] as const) expect(settleHarmony(snap(DOM), both(kind, chord), null).slots).toEqual(DOM);
+  });
+
+  it("changes a root only when the player allowed it and the genre permits it, and every pitched role has proposed it", () => {
+    const sub = both("tritone", "Db7");
+    const d = settleHarmony(snap(DOM), sub, null);
+    expect(d.slots[0]).toEqual({ start: 0, dur: 4, chord: "Db7" });
+    expect(d.rootChange).toBe(true);
+    expect(d.reason).toBe("Band took G7 as D♭7");
+    // Not permitted (the setting is off, or the genre doesn't allow it): the written chord.
+    expect(settleHarmony(snap(DOM, { substitutions: [] }), sub, null).slots).toEqual(DOM);
+    // A voter that isn't in the intentions (it failed, or fell back) has not proposed it.
+    expect(settleHarmony(snap(DOM), { bass: sub.bass }, null).slots).toEqual(DOM);
+    // The coordinator refuses it when a pitched role can't play it.
+    expect(settleHarmony(snap(DOM), sub, null, { rootChange: false }).slots).toEqual(DOM);
+  });
+
+  it("keeps the guide tones' chord as it was written, so the keys play only what both chords share", () => {
+    const d = settleHarmony(snap(DOM, { substitutions: [] }), both("guide", "G7"), null);
+    expect(d.slots).toEqual([{ start: 0, dur: 4, chord: "G7", voicing: "guide" }]);
+    expect(d.differs).toBe(false);
+    expect(d.rootChange).toBe(false);
+    expect(d.reason).toBe("Keys kept to the guide tones of G7");
+  });
+
+  it("leaves a written slash bass, and anything that isn't a dominant going to a major tonic, alone", () => {
+    expect(settleHarmony(snap([span(0, 4, "G7/B")]), both("colour", "G7b9"), null).slots[0].chord).toBe("G7/B");
+    expect(settleHarmony(snap(DOM, { next: "Cm7" }), both("colour", "G7b9"), null).slots[0].chord).toBe("G7");
+    expect(settleHarmony(snap([span(0, 4, "Dm7")], { next: "G7" }), both("colour", "Dm7b9"), null).slots[0].chord).toBe("Dm7");
+    expect(settleHarmony(snap([span(0, 4, "G7b9")]), both("colour", "G7b9"), null).slots[0].voicing).toBeUndefined();
+  });
+
+  it("changes nothing while the follower owns the harmony", () => {
+    const s = snap(DOM, { live: true });
+    expect(settleHarmony(s, both("colour", "G7b9"), null).slots).toEqual(DOM);
+    expect(proposeHarmony(s)).toBeUndefined();
+    expect(proposeHarmony(snap(DOM, { harmony: false, past: [] }))).toBeUndefined();
+  });
+
+  it("leads a b9 down into the tonic: in the same bar when it follows, else in the next bar", () => {
+    const within = settleHarmony(snap([span(0, 2, "G7"), span(2, 2, "Cmaj7")]), both("colour", "G7b9"), null);
+    expect(within.slots.map((x) => [x.chord, x.voicing, x.from])).toEqual([["G7b9", "colour", undefined], ["Cmaj7", "resolve", 8]]);
+    expect(within.resolving).toBeNull();
+    const across = settleHarmony(snap(DOM), both("colour", "G7b9"), null);
+    expect(across.resolving).toEqual({ bar: 10, from: 8, tonic: "Cmaj7" });
+    // The next bar takes it up when it is the tonic it was led into, and only then.
+    const pending: Resolving = across.resolving!;
+    const tonic = snap([span(0, 4, "Cmaj7")], { bar: 10, next: "Cmaj7" });
+    expect(settleHarmony(tonic, {}, pending).slots[0]).toEqual({ start: 0, dur: 4, chord: "Cmaj7", voicing: "resolve", from: 8 });
+    expect(settleHarmony(snap([span(0, 4, "Fmaj7")], { bar: 10 }), {}, pending).slots[0].voicing).toBeUndefined();
+    expect(settleHarmony(snap([span(0, 4, "Cmaj7")], { bar: 11 }), {}, pending).slots[0].voicing).toBeUndefined();
+  });
+
+  it("is a bar's chords, parsed, for whoever plays or reads them", () => {
+    expect(performedChords(undefined)).toBeNull();
+    expect(performedChords([])).toBeNull();
+    const chords = performedChords([span(0, 2, "Db7"), span(2, 2, "Cmaj7")])!;
+    expect(chords.map((x) => [x.start, x.dur, x.chord.symbol])).toEqual([[0, 2, "Db7"], [2, 2, "Cmaj7"]]);
+    const ctx = { bar: 3, harmony: false, slots: [{ start: 0, dur: 4, chord: parseChord("G7") }] } as unknown as BarContext;
+    const same = performedContext(ctx, [{ start: 0, dur: 4, chord: "G7" }]);
+    expect(same.harmony).toBe(true);
+    expect(same.slots[0].chord).toBe(ctx.slots[0].chord);
+    const played = performedContext(ctx, [{ start: 0, dur: 4, chord: "G7b9", voicing: "colour" }, ]);
+    expect(played.slots[0]).toMatchObject({ chord: { symbol: "G7b9" }, voicing: "colour" });
+    expect(played.slots[0].from).toBeUndefined();
+    expect(ctx.harmony).toBe(false);
+  });
+});
+
+describe("what the older versions do not have", () => {
+  it("gives no slots to a plan of the pass-through or listening musicians, or with the musicians off", () => {
+    const spec = SONGS.find((x) => x.genre === "jazz")!;
+    for (const musicians of [undefined, { version: PASS_THROUGH_VERSION }, { version: LISTENING_VERSION }]) {
+      const { plans } = playSong(spec, musicians ? { musicians } : {}, 24);
+      expect(plans.length).toBeGreaterThan(8);
+      for (const p of plans) {
+        expect(p.slots).toBeUndefined();
+        expect(p.referenceSlots).toBeUndefined();
+      }
+    }
+    // From version 3 every bar with chords has them as slots (the count-in has none to play).
+    const v3 = playSong(spec, { musicians: { version: HARMONY_VERSION } }, 24).plans;
+    for (const p of v3) {
+      if (p.chords.length) expect(p.slots!.map((x) => x.chord)).toEqual(p.chords);
+      else expect(p.slots).toBeUndefined();
+    }
+    expect(v3.filter((p) => p.slots).length).toBeGreaterThan(8);
+  });
+});
+
+describe("Allow chord substitutions, recorded", () => {
+  const BAND: Part[] = ["drums", "bass", "chords"];
+  const setup = {
+    chart: CADENCE, genre: "jazz", swing: null, band: defaultBand(BAND), seed: 5, countIn: 0, config: { loop: true }, leader: "none", everyBars: 1, musicians: { version: HARMONY_VERSION },
+  } as ConstructorParameters<typeof SessionRecorder>[0];
+
+  it("lands on the bar after it was set, comes off the same way, and plays back from the session exactly", async () => {
+    const rec = new SessionRecorder(setup);
+    const engine = new Engine(loadChart(CADENCE), { seed: 5, genre: getGenre("jazz"), config: { loop: true }, countIn: 0, band: defaultBand(BAND), musicians: { version: HARMONY_VERSION } });
+    const tracker = new NoteTracker();
+    engine.listenTo(tracker);
+    const live: BarPlan[] = [];
+    for (let b = 0; b < 26; b++) {
+      const plan = engine.nextBar()!;
+      live.push(plan);
+      rec.bar(plan);
+      for (const n of voiced(plan.bar)) {
+        tracker.noteOn(plan.bar * BPB + n.at, n.note, 90);
+        tracker.noteOff(plan.bar * BPB + n.at + n.dur, n.note);
+        rec.note(plan.bar * BPB + n.at, n.note, 90);
+        rec.note(plan.bar * BPB + n.at + n.dur, n.note, 0);
+      }
+      if (b === 3) engine.setSubstitutions(true);
+      if (b === 15) engine.setSubstitutions(false);
+    }
+    const file = rec.finish(engine);
+    expect(engine.controls.filter((c) => c.kind === "substitutions")).toEqual([{ at: expect.any(Number), kind: "substitutions", on: true }, { at: expect.any(Number), kind: "substitutions", on: false }]);
+    expect(file.controls.filter((c) => c.kind === "substitutions").map((c) => (c as { on: boolean }).on)).toEqual([true, false]);
+    // On from the next bar, off from the next: Db7 in the passes between, the written chord and the guide tones after.
+    const taken = live.filter((p) => symbols(p).includes("Db7")).map((p) => p.bar);
+    expect(taken).toEqual([9, 13]);
+    expect(symbols(live[17])).toEqual(["G7"]);
+    expect(live[17].slots![0].voicing).toBe("guide");
+
+    const replay = await replaySession(file);
+    expect(replay.mismatches).toEqual([]);
+    for (const [i, p] of replay.plans.entries()) {
+      expect(p.slots).toEqual(live[i].slots);
+      expect(p.referenceSlots).toEqual(live[i].referenceSlots);
+      expect(p.events).toEqual(live[i].events);
+      expect(p.commit!.plan).toEqual(live[i].commit!.plan);
+    }
+  });
+
+  it("plays the written roots when the setting is never touched, and a session from before it still plays", async () => {
+    const rec = new SessionRecorder(setup);
+    const engine = new Engine(loadChart(CADENCE), { seed: 5, genre: getGenre("jazz"), config: { loop: true }, countIn: 0, band: defaultBand(BAND), musicians: { version: HARMONY_VERSION } });
+    const tracker = new NoteTracker();
+    engine.listenTo(tracker);
+    const live: BarPlan[] = [];
+    for (let b = 0; b < 18; b++) {
+      const plan = engine.nextBar()!;
+      live.push(plan);
+      rec.bar(plan);
+      for (const n of voiced(plan.bar)) {
+        tracker.noteOn(plan.bar * BPB + n.at, n.note, 90);
+        tracker.noteOff(plan.bar * BPB + n.at + n.dur, n.note);
+        rec.note(plan.bar * BPB + n.at, n.note, 90);
+        rec.note(plan.bar * BPB + n.at + n.dur, n.note, 0);
+      }
+    }
+    expect(engine.controls.some((c) => c.kind === "substitutions")).toBe(false);
+    expect(live.some((p) => symbols(p).includes("Db7"))).toBe(false);
+    expect((await replaySession(rec.finish(engine))).mismatches).toEqual([]);
   });
 });
