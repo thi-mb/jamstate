@@ -171,6 +171,7 @@
     "taste": "Funk: lock the groove and keep it. Change texture (a part in or out, a breakdown to drums and bass, a hit) rather than level or feel, and change little."
   },
   "musicians": {
-    "answers": ["drums", "chords", "guitar"]
+    "answers": ["drums", "chords", "guitar"],
+    "substitutions": []
   }
 }
