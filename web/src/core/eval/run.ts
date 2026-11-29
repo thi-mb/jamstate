@@ -12,6 +12,7 @@ import { NoteTracker } from "../features";
 import { getGenre } from "../genres";
 import { DEFAULT_PERSONALITY, type Personality } from "../leading";
 import { DEFAULT_LISTENING, type Listening } from "../listening";
+import { MUSICIANS_VERSION } from "../musicians";
 import { Trader } from "../trade";
 import type { LeaderContext } from "../rules";
 import { SimPlayer, type SimMode } from "../simplayer";
@@ -44,6 +45,8 @@ export interface RunSpec {
   audio?: boolean;
   /** A recorded jam plays instead of the pretend player (v0.5): its notes bar by bar, whatever the band does. */
   jam?: SessionFile;
+  /** The band plays through musician policies (v0.7.1) instead of the v0.7 generators. */
+  musicians?: boolean;
 }
 
 export interface Turn {
@@ -81,7 +84,7 @@ function recording(leader: Leader, turns: Turn[]): Leader {
 
 export async function runScenario(spec: RunSpec): Promise<RunResult> {
   const chart = loadChart(spec.chart);
-  const engine = new Engine(chart, { seed: spec.seed, genre: getGenre(spec.genre ?? chart.genre), config: { loop: true }, countIn: 0, personality: spec.personality ?? DEFAULT_PERSONALITY });
+  const engine = new Engine(chart, { seed: spec.seed, genre: getGenre(spec.genre ?? chart.genre), config: { loop: true }, countIn: 0, personality: spec.personality ?? DEFAULT_PERSONALITY, ...(spec.musicians ? { musicians: { version: MUSICIANS_VERSION } } : {}) });
   if (spec.trade) engine.setTrading(true);
   const turns: Turn[] = [];
   let pending: Promise<unknown> | null = null;

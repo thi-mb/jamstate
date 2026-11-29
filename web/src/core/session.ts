@@ -20,8 +20,8 @@ import { getGenre } from "./genres";
 import type { Personality } from "./leading";
 import { NO_LISTENING, parseListening } from "./listening";
 import type { Calibration } from "./audio/listener";
-import { hash } from "./rand";
-import { V01_PARTS, type NoteEvent } from "./types";
+import { barHash } from "./rand";
+import { V01_PARTS } from "./types";
 
 export const SESSION_FORMAT = "jamstate-session/0.1";
 
@@ -97,6 +97,12 @@ export interface SessionFile {
   personality?: Personality;
   /** How much the player's energy counted at the start (v0.7); changes are in the controls. Missing: 1. */
   sensitivity?: number;
+  /**
+   * Musician policies (v0.7.1), playing from the first bar: the policy version.
+   * A later switch is a "musicians" control and lands on the bar after its `at`.
+   * Missing (every older file): the v0.7 generators.
+   */
+  musicians?: { version: number };
   /** How the player played (v0.5); missing: MIDI or keys. */
   input?: SessionInput;
   /** The player's rating of a blind-test jam (see brain/blind.ts). */
@@ -119,17 +125,15 @@ export interface SessionSetup {
   personality?: Personality;
   /** How much the player's energy counts at the start (v0.7); 1 when left out. */
   sensitivity?: number;
+  /** Musician policies from the first bar (v0.7.1). */
+  musicians?: { version: number };
   /** Audio input (v0.5). */
   input?: SessionInput;
 }
 
 const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
 
-/** A stable hash of a bar's notes (order-independent, rounded to 0.1 ms at 60 bpm). */
-export function barHash(events: NoteEvent[]): string {
-  const rows = events.map((e) => `${e.part}:${e.note}:${e.vel}:${r4(e.start)}:${r4(e.dur)}`).sort();
-  return hash(...rows).toString(16).padStart(8, "0");
-}
+export { barHash };
 
 export function summarizeBar(plan: BarPlan): SessionBar {
   return {
@@ -206,6 +210,7 @@ export class SessionRecorder {
       ...(this.listeningLog.length ? { listening: [...this.listeningLog] } : {}),
       ...(s.personality ? { personality: s.personality } : {}),
       ...(s.sensitivity !== undefined && s.sensitivity !== 1 ? { sensitivity: s.sensitivity } : {}),
+      ...(s.musicians ? { musicians: s.musicians } : {}),
       ...(s.input ? { input: this.audio ? { ...s.input, audio: this.audio } : s.input } : {}),
     };
   }
@@ -241,6 +246,7 @@ export function sessionEngine(f: SessionFile, controls: Control[]): Engine {
     script: controls,
     personality: f.personality,
     sensitivity: f.sensitivity,
+    musicians: f.musicians,
   });
 }
 

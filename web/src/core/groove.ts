@@ -9,6 +9,7 @@
 
 import type { ChordSlot } from "./chart";
 import type { BarContext, PartGenerator } from "./engine";
+import type { Memories, RoleAction, RoleMemory } from "./musicians";
 import { drumSteps, placeSteps, type Step } from "./pattern";
 import type { CompPack, CompVoicing, DrumLine, DrumLines, Fill, GenrePack, PercLine, PercLines, Variant } from "./genre";
 import { pickWeighted, rngFor } from "./rand";
@@ -210,9 +211,13 @@ export function approachNote(target: number, from: number, mode: GenrePack["bass
   return fold(from < target || (from === target && rand() < 0.5) ? target - 1 : target + 1);
 }
 
+/** A bass line's working state within one bar; across bars it is the role's memory. */
 interface BassState {
   last: number;
 }
+
+/** The bass's first note before any bar has sounded. */
+const BASS_START = 38;
 
 function parseBassToken(t: string): { deg: string; octave: number; accent: boolean } {
   let s = t;
@@ -320,6 +325,7 @@ function bassBar(ctx: BarContext, st: BassState, rand: Rand): NoteEvent[] {
 
 // ---------- comping ----------
 
+/** A comping part's working state within one bar; across bars it is the role's memory. */
 interface ChordState {
   voicing: number[] | null;
 }
@@ -448,33 +454,79 @@ function percussionBar(ctx: BarContext, rand: Rand): NoteEvent[] {
 
 // ---------- the generator ----------
 
-/** Role → bar generator. A new role in v0.2 registers here; the engine walks the genre's lineup. */
-type RoleGen = (ctx: BarContext, rand: Rand) => NoteEvent[];
+/** What a role remembers before its first bar. */
+export function initialMemory(part: Part): RoleMemory {
+  if (part === "bass") return { last: BASS_START };
+  if (part === "chords" || part === "guitar" || part === "pad") return { voicing: null };
+  return {};
+}
 
-export class GrooveGenerator implements PartGenerator {
-  private bass: BassState = { last: 38 };
-  private chords: ChordState = { voicing: null };
-  private guitar: ChordState = { voicing: null };
-  private pad: ChordState = { voicing: null };
-  private roles: Record<Part, RoleGen> = {
-    drums: (ctx, r) => drumsBar(ctx, r),
-    bass: (ctx, r) => bassBar(ctx, this.bass, r),
-    chords: (ctx, r) => chordsBar(ctx, this.chords, r),
-    guitar: (ctx, r) => guitarBar(ctx, this.guitar, r),
-    pad: (ctx, r) => padBar(ctx, this.pad, r),
-    percussion: (ctx, r) => percussionBar(ctx, r),
+/**
+ * Role → bar generator. A role reads the memory its last sounded bar left and
+ * returns its notes with the memory it will have once these have sounded.
+ * Nothing is changed in place. A new role in v0.2 registers here; the engine
+ * walks the genre's lineup.
+ */
+type RoleGen = (ctx: BarContext, rand: Rand, memory: RoleMemory) => { events: NoteEvent[]; nextMemory: RoleMemory };
+
+const stateless = (bar: (ctx: BarContext, rand: Rand) => NoteEvent[]): RoleGen => (ctx, rand, memory) => ({ events: bar(ctx, rand), nextMemory: memory });
+
+const comping =
+  (bar: (ctx: BarContext, st: ChordState, rand: Rand) => NoteEvent[]): RoleGen =>
+  (ctx, rand, memory) => {
+    const st: ChordState = { voicing: memory.voicing ?? null };
+    const events = bar(ctx, st, rand);
+    return { events, nextMemory: { ...memory, voicing: st.voicing } };
   };
+
+const ROLES: Record<Part, RoleGen> = {
+  drums: stateless(drumsBar),
+  bass: (ctx, rand, memory) => {
+    const st: BassState = { last: memory.last ?? BASS_START };
+    const events = bassBar(ctx, st, rand);
+    return { events, nextMemory: { ...memory, last: st.last } };
+  },
+  chords: comping(chordsBar),
+  guitar: comping(guitarBar),
+  pad: comping(padBar),
+  percussion: stateless(percussionBar),
+};
+
+/**
+ * One role's bar from the memory it last committed: the notes on the straight
+ * grid, and the memory once they have sounded. Pure, so a draft can be dropped,
+ * a fallback prepared or a bar retried without changing what the next bar
+ * plays; the caller stores `nextMemory` when the bar is published.
+ *
+ * An intentional rest is an empty bar. It skips the pattern altogether, and
+ * with it compBar's hit on a chord change the pattern left empty.
+ */
+export function realizeRole(part: Part, ctx: BarContext, memory: RoleMemory = initialMemory(part), action: RoleAction = "keep"): { events: NoteEvent[]; nextMemory: RoleMemory } {
+  if (action === "rest") return { events: [], nextMemory: memory };
+  // Pattern choice is keyed by where we are in the section, so a section keeps its character;
+  // everything else (ghosts, approaches) by the absolute bar.
+  const pick = rngFor(ctx.seed, "pattern", part, ctx.genre.id, ctx.section, ctx.barInSection, ctx.level, ctx.feel);
+  const vary = rngFor(ctx.seed, "vary", part, ctx.bar);
+  let first = true;
+  const rand = () => (first ? ((first = false), pick()) : vary());
+  return ROLES[part](ctx, rand, memory);
+}
+
+/**
+ * The v0.7 path: every call to generate() commits the memory straight away,
+ * since a PartGenerator has no later point to publish at. The musicians
+ * (musicians.ts) call realizeRole() themselves and commit once the bar is out.
+ */
+export class GrooveGenerator implements PartGenerator {
+  /** Each role's committed memory; the musicians take it over when they come on, and give it back when they go. */
+  memory: Memories = {};
 
   generate(ctx: BarContext): Partial<Record<Part, NoteEvent[]>> {
     const out: Partial<Record<Part, NoteEvent[]>> = {};
     for (const p of ctx.parts) {
-      // Pattern choice is keyed by where we are in the section, so a section keeps its character;
-      // everything else (ghosts, approaches) by the absolute bar.
-      const pick = rngFor(ctx.seed, "pattern", p, ctx.genre.id, ctx.section, ctx.barInSection, ctx.level, ctx.feel);
-      const vary = rngFor(ctx.seed, "vary", p, ctx.bar);
-      let first = true;
-      const rand = () => (first ? ((first = false), pick()) : vary());
-      out[p] = this.roles[p](ctx, rand);
+      const { events, nextMemory } = realizeRole(p, ctx, this.memory[p]);
+      this.memory[p] = nextMemory;
+      out[p] = events;
     }
     return out;
   }

@@ -11,7 +11,8 @@ import { getGenre } from "./genres";
 import { GrooveGenerator } from "./groove";
 import { DEFAULT_PERSONALITY, leadingStyle, type LeadingStyle, type Personality } from "./leading";
 import { describeMove, parseMove, type Move } from "./moves";
-import { rngFor } from "./rand";
+import { Ensemble, MUSICIANS_VERSION, type CommitRecord, type Draft, type Memories, type Policies } from "./musicians";
+import { barHash, rngFor } from "./rand";
 import { Soloist, type Solo } from "./solo";
 import { noteName, parseChord, parseKey, type Chord } from "./theory";
 import { clamp, levelFor, type Feel, type NoteEvent, type Part, type Stinger } from "./types";
@@ -116,6 +117,12 @@ export interface BarContext {
  */
 export interface PartGenerator {
   generate(ctx: BarContext): Partial<Record<Part, NoteEvent[] | null>>;
+  /**
+   * What each role remembers between bars, if the generator keeps it where the
+   * engine can see. The musicians take it over when they come on mid-song and
+   * give it back when they go, so the switch doesn't change the next bar.
+   */
+  memory?: Memories;
 }
 
 export interface BarPlan {
@@ -152,6 +159,8 @@ export interface BarPlan {
   key?: string;
   /** True when bar chords came from live Follow Me harmony instead of the static chart. */
   liveHarmony?: boolean;
+  /** What the musicians left behind when this bar was published (v0.7.1); missing when they're off. */
+  commit?: CommitRecord;
 }
 
 /**
@@ -170,6 +179,7 @@ export type Control =
   | { at: number; kind: "sensitivity"; sensitivity: number }
   | { at: number; kind: "trade"; on: boolean }
   | { at: number; kind: "solo"; solo: Solo | null }
+  | { at: number; kind: "musicians"; on: boolean }
   | { at: number; kind: "chord"; chord: string; next?: string | null; key?: string | null };
 
 /**
@@ -219,6 +229,14 @@ export interface EngineOptions {
   personality?: Personality;
   /** How much the player's energy counts for the bandleader (1 = as played; v0.7). */
   sensitivity?: number;
+  /**
+   * Musician policies (v0.7.1) from the first bar: each role plays through its
+   * own policy and keeps its own memory. Left out (every session before
+   * v0.7.1): the v0.7 generators. Later changes are recorded as controls.
+   */
+  musicians?: { version: number };
+  /** Policies to use in place of the pass-through, by role (tests; the musicians' own policies come later). */
+  policies?: Policies;
 }
 
 interface Queued {
@@ -286,6 +304,9 @@ export class Engine {
   /** The band's turn while trading, from its first bar to its last. */
   private solo: Solo | null = null;
   private soloist: Soloist;
+  /** The musicians (v0.7.1): on, every role is drafted and published through the ensemble instead of the generator. */
+  private ensemble: Ensemble;
+  private musiciansOn = false;
   /** Follow Me mode (v0.7): live chord override for upcoming bars, plus predicted next chord and key. */
   private liveChord: string | null = null;
   private liveNextChord: string | null = null;
@@ -312,7 +333,33 @@ export class Engine {
     this.personality = opts.personality ?? null;
     this.sensitivity = opts.sensitivity ?? 1;
     this.soloist = new Soloist(this.seed, chart);
+    this.ensemble = new Ensemble({ policies: opts.policies });
+    if (opts.musicians) {
+      if (opts.musicians.version !== MUSICIANS_VERSION) throw new Error(`unknown musician policy version ${opts.musicians.version} (this build plays ${MUSICIANS_VERSION})`);
+      this.musiciansOn = true;
+    }
     this.applyLeading();
+  }
+
+  /** The musicians (v0.7.1) are playing, instead of the part generators. */
+  get musicians(): boolean {
+    return this.musiciansOn;
+  }
+
+  /**
+   * The musicians on or off from the next bar on (the control's `at` plus one
+   * is the bar it lands on). Role memory goes with the switch, so the next bar
+   * plays on from where the last one left off.
+   */
+  setMusicians(on: boolean): void {
+    if (on === this.musiciansOn) return;
+    this.controls.push({ at: this.bar, kind: "musicians", on });
+    const gen = this.generator;
+    if (gen.memory) {
+      if (on) this.ensemble.adopt(gen.memory);
+      else gen.memory = { ...this.ensemble.memory };
+    }
+    this.musiciansOn = on;
   }
 
   /** The genre's leading taste with the personality applied (supportive when none is set). */
@@ -709,6 +756,7 @@ export class Engine {
       else if (c.kind === "sensitivity") this.setSensitivity(c.sensitivity);
       else if (c.kind === "trade") this.setTrading(c.on);
       else if (c.kind === "solo") this.setSolo(c.solo);
+      else if (c.kind === "musicians") this.setMusicians(c.on);
       else if (c.kind === "chord") this.setLiveChord(c.chord, c.next, c.key);
       else this.setSwing(c.swing);
     }
@@ -747,6 +795,24 @@ export class Engine {
     };
   }
 
+  /**
+   * One bar for the parts in `ctx.parts`: from the generator, or from the
+   * musicians, who store nothing until the bar is published (v0.7.1). They
+   * never miss: a role that can't deliver plays its fallback groove, so a
+   * policy bar has no repeated part.
+   */
+  private generate(ctx: BarContext, trade: Part | null = null): { notes: Partial<Record<Part, NoteEvent[] | null>>; draft: Draft | null } {
+    if (!this.musiciansOn) return { notes: this.generator.generate(ctx), draft: null };
+    const draft = this.ensemble.draft(ctx, { trade });
+    return { notes: { ...draft.events }, draft };
+  }
+
+  /** Publish the musicians' bar: their memory is stored here, once, with the bar's output hash. */
+  private publish(draft: Draft | null, events: NoteEvent[]): { commit?: CommitRecord } {
+    const commit = draft && this.ensemble.commit(draft, barHash(events));
+    return commit ? { commit } : {};
+  }
+
   private countInBar(resolved: MoveRecord[]): BarPlan {
     this.bar++;
     const i = this.countInTotal - this.countInLeft;
@@ -759,14 +825,16 @@ export class Engine {
       lastBarOfSection: isLast, level: 1, feel: "normal", parts: isLast ? parts : ["drums"], slots: this.sectionAt(0).barChords(0),
       next: this.sectionAt(0).barChords(0)[0].chord, stingers: [], cymbal: "hat", ending: null,
     });
-    const gen = this.generator.generate(ctx);
+    const { notes: gen, draft } = this.generate(ctx);
     const byPart: Partial<Record<Part, NoteEvent[]>> = {};
     for (const p of ctx.parts) byPart[p] = gen[p] ?? [];
+    const events = this.feelBar(byPart, this.bar, this.swingFor(this.chart.form[0]), false);
     return {
       bar: this.bar, bpm: this.bpm, kind: "count_in", section: "count-in", formPos: 0, barInSection: i, sectionBars: this.countInTotal, chords: [],
       intensity: this.intensity, target: this.target ?? this.intensity, level: 1, layers: [], lineup: this.lineup, band: this.band, feel: this.feel, genre: this.genre.id,
-      swing: this.swingFor(this.chart.form[0]), events: this.feelBar(byPart, this.bar, this.swingFor(this.chart.form[0]), false),
+      swing: this.swingFor(this.chart.form[0]), events,
       stingers: [], moves: resolved, repeated: [],
+      ...this.publish(draft, events),
     };
   }
 
@@ -904,7 +972,7 @@ export class Engine {
       ending: tonic ? { tonic, ringBeats: this.genre.ending.ringBeats } : null,
     });
     const soloing = solo && this.lineup.includes(solo.part) ? solo : null;
-    const generated = this.generator.generate(soloing ? { ...ctx, parts: parts.filter((p) => p !== soloing.part) } : ctx);
+    const { notes: generated, draft } = this.generate(soloing ? { ...ctx, parts: parts.filter((p) => p !== soloing.part) } : ctx, soloing?.part ?? null);
     if (soloing) generated[soloing.part] = this.soloist.bar(ctx, soloing, this.bar - soloing.from);
     const repeated: Part[] = [];
     const byPart: Partial<Record<Part, NoteEvent[]>> = {};
@@ -919,7 +987,7 @@ export class Engine {
     }
     // Drums out but a stinger (or the final hit) asked for: drums play just that.
     if (!parts.includes("drums") && this.lineup.includes("drums") && (stingers.length || ending) && brk !== "drums_break") {
-      const only = this.generator.generate({ ...ctx, parts: ["drums"], stingersOnly: true }).drums;
+      const only = this.musiciansOn ? this.ensemble.stingersOnly(ctx) : this.generator.generate({ ...ctx, parts: ["drums"], stingersOnly: true }).drums;
       if (only) byPart.drums = only;
     }
 
@@ -952,6 +1020,7 @@ export class Engine {
       solo: soloing ? { part: soloing.part, bar: this.bar - soloing.from, of: soloing.bars } : null,
       ...(this.liveKey ? { key: this.liveKey } : {}),
       ...(this.liveChord ? { liveHarmony: true } : {}),
+      ...this.publish(draft, events),
     };
   }
 }
