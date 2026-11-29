@@ -1,0 +1,655 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Jamstate · How the band plays the next bar</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper: var(--background, light-dark(#faf9f6, #171918));
+  --ink: var(--foreground, light-dark(#212725, #f4f3ed));
+  --dim: var(--muted-foreground, light-dark(#535d58, #b6bdb6));
+  --panel: var(--card, light-dark(#f3f4ed, #212622));
+  --line: var(--border, light-dark(#ccd2c9, #454e47));
+  --accent-ink: light-dark(#216552, #a3d6b4);
+  --accent-fill: light-dark(#42856f, #9fcdb0);
+  --player-ink: light-dark(#924820, #efb184);
+  --player-fill: light-dark(#bd7449, #e9aa80);
+  --quiet: color-mix(in srgb, var(--ink) 16%, transparent);
+  --wash: color-mix(in srgb, var(--accent-fill) 11%, var(--panel));
+  --serif: 'Instrument Serif', 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+  --sans: var(--font-sans, 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+  --mono: var(--font-mono, 'IBM Plex Mono', ui-monospace, SFMono-Regular, Consolas, monospace);
+}
+* { box-sizing: border-box }
+html { color: var(--ink); font-family: var(--sans); -webkit-text-size-adjust: 100% }
+body { margin: 0; line-height: 1.5 }
+main { max-width: 54rem; margin: 0 auto; min-width: 0 }
+.local-file main { width:calc(100% - 2rem); margin-block:.5rem 2rem }
+h1,h2,h3,p,figure,dl,dd,fieldset { margin: 0 }
+h1,h2,h3 { text-wrap: balance; font-weight: 500 }
+button,select,input { font: inherit }
+button,select,summary { cursor: pointer }
+button,select { color: var(--ink) }
+button { touch-action: manipulation }
+button:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px }
+[hidden] { display: none !important }
+a { color: var(--accent-ink); text-underline-offset: .18em }
+.eyebrow,.tag,.bar-label,.role,.wire-caption,.meta { font-family: var(--mono); font-size: .72rem; letter-spacing: .055em }
+.eyebrow,.tag,.role,.wire-caption { text-transform: uppercase }
+.eyebrow,.tag,.meta,.bar-label,.wire-caption { color: var(--dim) }
+.mast { display:flex; align-items:center; gap:.65rem; padding-top:.75rem }
+.wordmark { font-weight: 750; font-size:.97rem; letter-spacing:-.04em }
+.brand-bars { display:inline-flex; gap:2px; align-items:center; height:18px }
+.brand-bars b { display:block; width:3px; background:var(--accent-ink); height:8px }
+.brand-bars b:nth-child(2) { height:15px } .brand-bars b:nth-child(3) { height:11px }
+.mast .eyebrow { border-left:1px solid var(--line); padding-left:.65rem }
+h1 { font-family:var(--serif); font-size:clamp(2.28rem,6vw,3.65rem); line-height:1.02; letter-spacing:-.048em; margin:.95rem 0 .55rem }
+h1 em { font-weight:400; color:var(--accent-ink) }
+.dek { color:var(--dim); font-size:1.02rem; line-height:1.48; max-width:64ch }
+nav { display:flex; gap:1.25rem; margin-top:1.15rem; border-bottom:1px solid var(--line) }
+nav button { position:relative; background:none; border:0; color:var(--dim); min-height:45px; padding:.5rem .07rem; font-weight:600; font-size:.91rem }
+nav button[aria-selected="true"] { color:var(--ink) }
+nav button[aria-selected="true"]::after { content:""; position:absolute; inset:auto 0 -1px; height:3px; background:var(--accent-ink) }
+.pane { padding-block:1.2rem 1rem }
+.passage-head,.score-head,.detail-head,.read-head { display:flex; align-items:center; justify-content:space-between; gap:.7rem; flex-wrap:wrap }
+.passage-select { display:flex; align-items:center; gap:.75rem; flex-wrap:wrap }
+select { max-width:100%; border:1px solid var(--line); background:var(--panel); border-radius:6px; padding:.4rem .6rem; min-height:44px; font-size:1rem; font-weight:550 }
+.meta { letter-spacing:0 }
+.inputs { border:0; padding:0; margin:.7rem 0 1rem; min-width:0 }
+.inputs legend { margin-bottom:.35rem; padding:0 }
+.choices { display:flex; flex-wrap:wrap; gap:.35rem }
+.choice,.jump { background:transparent; border:1px solid var(--line); border-radius:6px; padding:.46rem .76rem; font-size:.89rem; min-height:44px }
+.choice[aria-pressed="true"] { color:var(--paper); background:var(--ink); border-color:var(--ink) }
+.permission { display:flex; gap:.55rem; align-items:center; font-size:.89rem; min-height:44px; margin-top:.25rem }
+.permission input { accent-color:var(--accent-ink); width:1.1rem; height:1.1rem }
+.score { --rail:3.95rem; border-radius:var(--radius,10px); background:var(--panel); padding:16px }
+.score-head { margin-bottom:.8rem }
+.score-head h2 { font:500 1.35rem/1.1 var(--serif); letter-spacing:-.02em }
+.play { display:inline-flex; align-items:center; gap:.46rem; min-height:44px; border:1px solid var(--line); border-radius:2rem; padding:.35rem .85rem; background:var(--ink); color:var(--paper); font-weight:600; font-size:.85rem }
+.play-icon { width:.7rem; height:.7rem; background:currentColor; clip-path:polygon(15% 0,100% 50%,15% 100%) }
+.play.is-playing .play-icon { clip-path:none; border-radius:1px }
+.score-grid { display:grid; grid-template-columns:var(--rail) repeat(3,minmax(0,1fr)); position:relative; isolation:isolate }
+.bar-head,.cell { border-left:1px solid var(--line) }
+.bar-head { padding:.42rem .42rem .45rem }
+.bar-label { display:block; letter-spacing:0; font-size:.72rem; white-space:nowrap }
+.chord { display:block; font-family:var(--serif); font-size:clamp(1.2rem,4.4vw,2.05rem); line-height:1.25; letter-spacing:-.04em }
+.target { background:var(--wash) }
+.bar-head.target { box-shadow:inset 0 2px var(--accent-fill) }
+.bar-head.target .chord { color:var(--accent-ink) }
+.role { display:flex; align-items:center; letter-spacing:0; font-size:.71rem; color:var(--dim) }
+.role.human { color:var(--player-ink) }
+.cell { position:relative; height:33px; border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent); background-image:repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px),var(--quiet) calc(25% - 1px) 25%) }
+.cell svg { width:100%; height:100%; display:block; overflow:hidden; color:var(--accent-fill) }
+.cell.human svg { color:var(--player-fill) }
+.cell.drums svg { color:var(--dim) }
+.playhead { position:absolute; z-index:2; pointer-events:none; width:2px; background:var(--ink); top:0; bottom:0; left:calc(var(--rail) + (100% - var(--rail)) * var(--progress,0)) }
+.phase-row { display:grid; grid-template-columns:var(--rail) repeat(3,minmax(0,1fr)); font-family:var(--mono); font-size:.71rem; color:var(--dim); margin-top:.3rem }
+.phase-row span { padding-left:.45rem }
+.score figcaption { margin-top:.65rem; font-size:.82rem; color:var(--dim) }
+.decision { margin:1.1rem 0 .5rem }
+h2 { font-family:var(--serif); font-size:clamp(1.55rem,3.8vw,2.08rem); letter-spacing:-.03em; line-height:1.16 }
+.decision h2,.detail-head h3 { margin:.16rem 0 .45rem }
+.decision dl,.inspector dl { display:grid; grid-template-columns:5.1rem minmax(0,1fr); gap:.38rem .65rem; font-size:.92rem }
+dt { color:var(--dim) }
+.jump { margin-top:.75rem; border-color:transparent; padding-inline:0; font-weight:600; color:var(--accent-ink) }
+.section-intro { margin:.32rem 0 1.05rem; color:var(--dim); max-width:68ch; font-size:.97rem }
+.map-wrap { display:grid; grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr); gap:1.25rem; align-items:start }
+.map { display:flex; flex-direction:column; align-items:center; min-width:0; padding:3px 5px 0 }
+.pair { display:flex; gap:.65rem; width:100% }
+.node { width:78%; min-height:48px; padding:.36rem .3rem; background:var(--panel); border:1px solid var(--line); border-radius:6px; font-size:.93rem; line-height:1.2; font-weight:600 }
+.node[aria-pressed="true"] { background:var(--wash); border:2px solid var(--accent-ink); color:var(--accent-ink) }
+.node small { display:block; font:400 .72rem/1.4 var(--mono); color:var(--dim) }
+.pair .node { width:50% }
+.merge { width:51%; height:12px; border:1px solid var(--line); border-top:0 }
+.wire { height:16px; width:1px; background:var(--line); position:relative }
+.wire::after { content:''; position:absolute; bottom:1px; left:-2px; width:4px; height:4px; border:solid var(--dim); border-width:0 1px 1px 0; transform:rotate(45deg) }
+.exchange { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:0 .7rem; min-height:29px; font:400 .76rem/1.35 var(--mono); color:var(--dim) }
+.wire-caption { margin-top:.6rem; text-align:center; text-transform:none; letter-spacing:0 }
+.inspector { padding:16px; background:var(--panel); border-radius:var(--radius,10px); min-width:0 }
+h3 { font:500 1.45rem/1.2 var(--serif); letter-spacing:-.025em }
+.inspector p { font-size:.93rem; margin:.4rem 0 .75rem }
+.inspector dl { grid-template-columns:max-content minmax(0,1fr); font-size:.86rem }
+details { border-bottom:1px solid var(--line); padding:.16rem 0 }
+summary { min-height:45px; display:flex; align-items:center; justify-content:space-between; gap:1rem; font-size:.94rem; font-weight:600; list-style:none }
+summary::-webkit-details-marker { display:none }
+summary::after { content:'+'; font:400 1.1rem var(--mono); color:var(--dim) }
+details[open]>summary::after { content:'−' }
+details p,details ul { font-size:.93rem; margin:0 0 .8rem }
+details ul { padding-left:1.2rem } details li+li { margin-top:.4rem }
+.fold-group { margin-top:1.05rem }
+code,pre { font-family:var(--mono); font-size:.85em }
+code { overflow-wrap:anywhere }
+pre { background:var(--panel); border-radius:6px; padding:.8rem; white-space:pre-wrap; overflow-wrap:anywhere; margin:.4rem 0 .85rem }
+.phase { display:grid; grid-template-columns:5.5rem minmax(0,1fr); gap:1rem; padding:1rem 0; border-top:1px solid var(--line) }
+.phase .tag { padding-top:.22rem; color:var(--accent-ink) }
+.phase h3 { margin-bottom:.33rem }
+.phase p { font-size:.94rem }
+.gate { margin-top:.45rem; color:var(--dim) }
+.gate strong { color:var(--ink); font-weight:600 }
+.refs a { display:inline-block; padding-block:.13rem }
+.reader-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; clip-path:inset(50%); overflow:hidden; white-space:nowrap }
+@media (max-width:560px) {
+  .map-wrap { grid-template-columns:minmax(0,1fr); gap:.9rem }
+  .map { width:100%; max-width:25rem; margin-inline:auto }
+  .score { --rail:2.55rem }
+  .bar-head { padding-inline:.25rem }
+  .phase-row span { padding-left:.25rem }
+  nav { gap:1.1rem }
+  .passage-head { align-items:start }
+  .passage-head>.meta { width:100% }
+  .phase { grid-template-columns:minmax(0,1fr); gap:.25rem }
+  .choices { gap:.3rem }
+  .choice { padding-inline:.6rem }
+}
+@media (max-width:380px) {
+  .choice { flex:1 1 29%; font-size:.84rem; padding:.35rem .2rem }
+  .decision dl { grid-template-columns:4.3rem minmax(0,1fr); column-gap:.4rem }
+}
+@media (forced-colors:active) {
+  .choice[aria-pressed="true"], .node[aria-pressed="true"], nav button[aria-selected="true"] { outline:2px solid Highlight; outline-offset:-2px }
+  .cell svg { forced-color-adjust:none }
+}
+@media print { nav,.inputs,.play,.jump,.passage-select,summary::after { display:none } .pane[hidden] { display:block!important } .pane { break-inside:auto } }
+</style>
+</head>
+<body>
+<main id="band-brain">
+<header>
+  <div class="mast"><span class="brand-bars" aria-hidden="true"><b></b><b></b><b></b></span><span class="wordmark">jamstate</span><span class="eyebrow">Architecture proposal</span></div>
+  <h1>How the band plays <em>the next bar</em></h1>
+  <p class="dek">Let the band agree on the harmony, the groove and who has room to answer. Then let each musician decide what to play.</p>
+</header>
+<nav aria-label="Proposal views" role="tablist">
+  <button id="tab-rehearsal" type="button" role="tab" aria-controls="rehearsal" aria-selected="true">Rehearsal</button>
+  <button id="tab-architecture" type="button" role="tab" aria-controls="architecture" aria-selected="false" tabindex="-1">Signal flow</button>
+  <button id="tab-rollout" type="button" role="tab" aria-controls="rollout" aria-selected="false" tabindex="-1">Build plan</button>
+</nav>
+<section id="rehearsal" class="pane" role="tabpanel" aria-labelledby="tab-rehearsal">
+  <div class="passage-head">
+    <label class="passage-select"><span class="tag">Passage</span>
+      <select id="passage"><option value="jazz">Jazz turnaround in C</option><option value="funk">Funk vamp in F minor</option><option value="follow">Follow Me blues in A</option></select>
+    </label>
+    <span id="tempo" class="meta"></span>
+  </div>
+  <fieldset class="inputs"><legend class="tag">Your part</legend><div id="choices" class="choices"></div>
+    <label class="permission" id="sub-permission" hidden><input type="checkbox" id="allow-sub">Allow substitutions in this chart (off by default)</label>
+  </fieldset>
+  <figure class="score" aria-labelledby="score-title">
+    <div class="score-head"><h2 id="score-title">Three-bar rehearsal</h2><button id="play" class="play" type="button"><span class="play-icon" aria-hidden="true"></span><span id="play-label">Play 3 bars</span></button></div>
+    <div class="score-grid" id="score-grid" aria-hidden="true"></div>
+    <div class="phase-row" aria-hidden="true"><i></i><span>Listen</span><span>Respond</span><span>Land</span></div>
+    <figcaption id="score-caption"></figcaption>
+  </figure>
+  <div class="decision" aria-live="polite" aria-atomic="true">
+    <span class="tag" id="plan-label"></span><h2 id="outcome"></h2>
+    <dl><dt>Heard</dt><dd id="heard"></dd><dt>Decision</dt><dd id="decision"></dd><dt>Parts</dt><dd id="parts"></dd></dl>
+  </div>
+  <button type="button" id="trace" class="jump">Trace this decision through the brain <span aria-hidden="true">→</span></button>
+  <div class="reader-only" id="audio-status" role="status"></div>
+</section>
+<section id="architecture" class="pane" role="tabpanel" aria-labelledby="tab-architecture" hidden>
+  <h2>Who decides what?</h2>
+  <p class="section-intro">The listener reports what happened. The leader can suggest where a phrase is going. A local coordinator settles the next playable bar. Select a component to follow this rehearsal through it.</p>
+  <div class="map-wrap">
+    <div class="map" role="group" aria-label="Components in decision order">
+      <div class="pair">
+        <button class="node" type="button" data-node="ear" aria-pressed="false">Listener<small>note · beat</small></button>
+        <button class="node" type="button" data-node="leader" aria-pressed="false">Phrase leader<small>phrase · chorus</small></button>
+      </div>
+      <div class="merge" aria-hidden="true"></div><div class="wire" aria-hidden="true"></div>
+      <button class="node" type="button" data-node="plan" aria-pressed="true">Bar coordinator<small>one plan per bar</small></button>
+      <div class="exchange"><span>↑ role intentions</span><span>↓ agreed plan</span></div>
+      <button class="node" type="button" data-node="roles" aria-pressed="false">Instrument roles<small>one part per role</small></button>
+      <div class="wire" aria-hidden="true"></div>
+      <button class="node" type="button" data-node="clock" aria-pressed="false">Transport<small>one local clock</small></button>
+      <span class="wire-caption">↓ &nbsp;Audio / MIDI out</span>
+    </div>
+    <article class="inspector" aria-live="polite" aria-atomic="true">
+      <div class="detail-head"><div><span id="node-tag" class="tag"></span><h3 id="node-title"></h3></div></div>
+      <p id="node-purpose"></p>
+      <dl><dt>Reads</dt><dd id="node-reads"></dd><dt>Writes</dt><dd id="node-writes"></dd><dt>This take</dt><dd id="node-take"></dd></dl>
+    </article>
+  </div>
+  <div class="fold-group">
+    <details open><summary>How the band settles a disagreement</summary>
+      <p>Start with the chart’s beat-level chord slots or Follow Me’s rolling prediction. Bass and comping roles can nominate a pedal, a different voicing or a substitute from the genre pack. Each proposal names its target beat, supporting evidence and where it will resolve. Keeping the reference is always a candidate.</p>
+      <p>Apply player cues, loop locks and chart permissions first. Among legal candidates, favor sustained or recurring evidence, bass and melody fit, smooth voice leading and an intelligible return to the form. Require a margin over the current choice and persistence for a root change. On a tie, hold. A single altered note can color a dominant while the bass stays put.</p>
+      <p>Each active role reads the same snapshot and submits its intended attacks, register and any request to answer. In one bounded pass the coordinator picks compatible intentions, reserves the bass register and gives at most one part a foreground reply. Seeded tie-breaking makes the result replayable. Roles then voice their own notes from the same accepted plan.</p>
+    </details>
+    <details><summary>Starting with a chart or an empty stage</summary>
+      <p>In charted play the upcoming slots are already known, including changes within a bar. Keep their written roots by default. Chord color, a bass inversion, and replacing a chord are separate permissions. The first rehearsals can use one allowed substitution at a named cadence.</p>
+      <p>In Follow Me, begin with the player alone. Once the pulse settles, drums can enter softly while pitched roles wait for a stable home or a convincing strummed chord. Repeated comping supports a loop. A single-note lead draws on the home key and the genre’s form. If pitch evidence disappears, keep the last stable plan and let its confidence decay. A player lock fixes that progression until release.</p>
+    </details>
+    <details><summary>Phrase direction, musical cues and memory</summary>
+      <p>Let an explicit “one more” reserve the next phrase and protect it with the existing cue lockout. A familiar head or ending lick earns a tentative cue only after it recurs in the right place. It may prepare a pickup. Ending the song requires the player’s explicit cue. A short breath leaves the player in front. Trade mode grants a time-limited turn and hands it back on the first eligible bar after re-entry.</p>
+      <p>The leader proposes a destination, a landing bar and an advance signal. Stage can show “Bridge in 4” while the drummer saves the fill for the last bar. A new player cue can cancel future signals. Track energy and tension separately across a chorus. The band can hold a quiet pedal under moving chords, then release it at the same volume.</p>
+      <p>Keep recent player motifs, the band’s sounding parts and the response history in a bounded local ring. A reply spends the phrase’s opportunity to answer. Repeated invitations can increase that allowance within the chosen personality. Starting another jam clears this working memory. Bookmarked phrases can later enter the optional cross-session library.</p>
+    </details>
+    <details><summary>What crosses the bar deadline?</summary>
+      <p>Timestamp observations with the local beat and the latest beat actually observed. Today the conductor summarizes a bar after it finishes. That summary can shape the first still-open bar. The proposed listener also exposes a partial-bar snapshot so an early cue in bar 7 can shape bar 8.</p>
+      <p>Prepare a deterministic groove for the candidate plan ahead of the deadline. Local refinements and optional model replies must match its bar and revision. A fresh player cue invalidates speculative work. At freeze, atomically publish a legal plan with a complete set of parts. A late role uses the prepared groove voiced for the accepted chords. A late form suggestion waits for a legal boundary and expires if stale.</p>
+      <p>In 4/4 at 120 BPM, the last beat begins 1.50 s after the bar starts. With the default 100 ms lookahead, bar 8 freezes 1.40 s into bar 7. A note heard at 1.60 s can first influence bar 9. Timing and articulation adjustments apply to future events before freeze. Playback always reads committed notes.</p>
+    </details>
+    <details><summary>Proposed data contracts and replay</summary>
+      <pre><code>Observation   { source, beat, observedThrough, confidence, kind }
+PhraseIntent  { source, landingBar, expiresBar, energy, tension, cue }
+RoleIntent    { role, bar, revision, attacks, register, reply, harmony? }
+EnsemblePlan  { bar, revision, slots, bassTargets, accents, replyRole,
+                activeRoles, cueLocks, reason, evidenceIds }
+BarPlan       { …existing fields, events, ensemblePlanId }</code></pre>
+      <p>The coordinator is the sole writer of the shared plan. Publish its reference chords alongside its performed slots so the chart editor can preserve the tune and a recap can explain the take. Follow Me can export the accepted progression explicitly. Stamp each decision with input cutoff, policy version, seed and rejected alternatives.</p>
+      <p>Keep legacy replay on its recorded engine policy. For new sessions, record committed note events from nondeterministic generators plus plan revisions and bar hashes. Exact replay needs neither a running model nor retrieval. Counterfactual replay feeds the same player evidence through a different policy.</p>
+    </details>
+  </div>
+</section>
+<section id="rollout" class="pane" role="tabpanel" aria-labelledby="tab-rollout" hidden>
+  <h2>Build it from the groove outward</h2>
+  <p class="section-intro">This checkout already has charted play, Follow Me, Stage, trading and seeded parts. Start with a change a musician can hear in one chorus.</p>
+  <article class="phase"><span class="tag">First slice</span><div><h3>Share the plan between bass and keys</h3>
+    <p>Insert a local coordinator where <code>Engine.nextBar()</code> assembles chord slots for <code>BarContext</code>. First wrap the current slots unchanged. Then enable hold, chord color and one jazz substitution behind a session option. Use the existing genre voicings, approaches, swing and groove generator.</p>
+    <p class="gate"><strong>Pass when</strong> the adapter alone reproduces existing bar hashes. With negotiation enabled, a passing A♭ keeps G7, a recurring A♭ can color it, and a forbidden D♭ root never reaches bass or keys. Listen blind to the same take with each policy.</p>
+  </div></article>
+  <article class="phase"><span class="tag">Next</span><div><h3>Give each instrument something to listen for</h3>
+    <p>Publish beat-stamped partial observations beside the conductor’s full-bar summaries. Let bass read the planned kick accents and keys read phrase gaps and the bass register. Feed Follow Me’s sticky home key, loop and lock into the same plan. Route advance cues to Stage, and reserve solo turns through the existing trader.</p>
+    <p class="gate"><strong>Pass when</strong> a single breath keeps the groove, an explicit break wins over a build, and the band hands a trade back on the first eligible bar. Replay identical funky, blues and jazz inputs. Count uninvited replies and root changes, then ask players whether they could anticipate the next entrance.</p>
+  </div></article>
+  <article class="phase"><span class="tag">v0.8 plan</span><div><h3>Let memory offer musical material</h3>
+    <p>Retrieve key-relative phrases, turnarounds and bookmarked responses. The pre-jam LangGraph workflow can draft charts. During a jam, a slow provider can nominate a phrase or destination with an expiry. Afterward, the coach can index a take. A local genre pack supplies the vocabulary offline.</p>
+    <p class="gate"><strong>Pass when</strong> the same motif transposes into two keys and survives the harmony checks. Run the existing leader scenarios with rules and the companion. Inject a late reply and a disconnect during a chorus and verify the committed bars play through.</p>
+  </div></article>
+  <article class="phase"><span class="tag">v0.9 plan</span><div><h3>Audition a neural musician one role at a time</h3>
+    <p>Start the symbolic model on trading fours, where a phrase gives it time to prepare. Next try one-bar comping or fills. A next-chord model may rank Follow Me candidates. Each output carries the target bar and plan revision and respects the same chord slots, turn and range.</p>
+    <p class="gate"><strong>Pass when</strong> players prefer its replies in randomized, level-matched listening, p95 generation fits the measured device budget, injected misses produce zero late notes, and exact replay matches the recorded hashes.</p>
+  </div></article>
+  <div class="fold-group">
+    <details><summary>How to judge whether it feels like a band</summary>
+      <p>Use the current rules leader and GrooveGenerator as the baseline. Compare the same player take, genre, tempo, seed and mix. Ask separately “Did the band leave you room?” and “Could you hear the change coming?” Include players who prefer steady backing and players who want an active exchange.</p>
+      <p>Keep existing cue, tempo, deadline and replay regressions. Add cases at both sides of the cutoff, a held note over moving chords, repeated pivots, a locked loop and an empty response budget. The existing busy-player check rewards full instrumentation. Score groove stability and space separately for the proposed policy, and report that behavioral change alongside the old score.</p>
+    </details>
+    <details class="refs"><summary>Musicians and research behind the design</summary>
+      <ul>
+        <li>Givan distinguishes small timing adjustments, large changes in feel and audible exchanges of motifs. His accounts of soloists who value steady accompaniment motivate making “hold” a first-class decision. <a href="https://www.mtosmt.org/issues/mto.16.22.3/mto.16.22.3.givan.php" target="_blank" rel="noopener">Rethinking Interaction in Jazz Improvisation</a></li>
+        <li>Monson studies how rhythm-section players construct a performance together. That motivates sharing bass direction, rhythmic accents and space for a reply across roles. <a href="https://doi.org/10.7208/chicago/9780226534794.001.0001" target="_blank" rel="noopener">Saying Something</a></li>
+        <li>Keller’s account of anticipation, attention and adaptation informs the advance cue and the distinction between prediction and commitment. <a href="https://www.cambridge.org/core/books/shared-representations/musical-ensemble-performance/978E9564B036564C63F07C9033AD4155" target="_blank" rel="noopener">Musical Ensemble Performance</a></li>
+      </ul>
+      <p>These studies motivate design choices. The passages and decision rules here are authored examples to test with musicians across genres.</p>
+    </details>
+    <details class="refs"><summary>Where this fits in Jamstate</summary>
+      <ul id="repo-links"></ul>
+      <p>A later phone shell can reuse the same local coordinator and measure speaker latency and mic bleed. Singing mode can contribute melody evidence, with longer persistence for an implied chord than a strummed voicing. Both can use the same performed-plan trace on Stage.</p>
+    </details>
+  </div>
+</section>
+<noscript>This proposal includes interactive scores and component details. Open it in a browser with JavaScript enabled to explore the rehearsals.</noscript>
+</main>
+<script>
+(() => {
+  "use strict";
+  const root = document.getElementById("band-brain");
+  if (location.protocol === "file:" && window.self === window.top) document.documentElement.classList.add("local-file");
+  const byId = id => root.querySelector("#" + id);
+  const passages = {
+    jazz: {
+      bpm:120, mode:"Charted", bars:[7,8,9], chords:["G7","G7","Cmaj7"], initial:"held",
+      choices:[["passing","Passing A♭"],["held","Held A♭"],["voicing","D♭7 voicing"]]
+    },
+    funk: {
+      bpm:104, mode:"Charted", bars:[3,4,5], chords:["Fm7","Fm7","Fm7"], initial:"busy",
+      choices:[["busy","Busy riff"],["breath","Short breath"],["break","Drum break cue"]]
+    },
+    follow: {
+      bpm:96, mode:"Chartless", bars:[11,12,13], chords:["A7","A7","A7"], initial:"strum",
+      choices:[["melody","Single E"],["strum","Repeat D7"],["locked","Lock A7 loop"]]
+    }
+  };
+
+  // Each fixture holds the response to an observable intervention in one musical setting.
+  const takes = {
+    passing: {
+      title:"Keep the G7 under the passing note.",
+      heard:"A♭ lasts an eighth note, then resolves to G. The chart already gives the band a destination in C.",
+      decision:"Keep the dominant for bar 8. A quick chromatic neighbor is weak evidence for a new chord.",
+      parts:"Bass walks on G. Keys keep B and F. The drummer carries the same ride pattern across the change.",
+      stage:"Cmaj7 on bar 9.", ear:"Short A♭ resolving to G over the written dominant.", leader:"Keep the cadence aimed at C on bar 9.", plan:"G7 for bar 8. The passing A♭ lacks weight for a change."
+    },
+    held: {
+      title:"Keep G in the bass. Give the A♭ a place.",
+      heard:"You hold A♭ over G7 early in bar 7. You leaned on the same note here on the last pass.",
+      decision:"Interpret A♭ as the flat ninth. The bass can stay on G and the band can still resolve to C on bar 9.",
+      parts:"Keys add A♭ above B and F in the gap, then let it fall to G over Cmaj7. Bass and ride keep moving at the same level.",
+      target:"G7♭9", stage:"G7♭9, resolving to Cmaj7.", ear:"Sustained A♭ plus a matching accent at this point in the previous chorus.", leader:"Keep bar 9 as the arrival. Tension may rise at the same volume.", plan:"Bar 8 • G7♭9 • G bass • keys carry the color • Cmaj7 next."
+    },
+    voicing: {
+      title:"Let the bass join the substitution.",
+      heard:"You repeat the D♭–F–A♭–C♭ voicing you used before this same cadence on the last pass.",
+      decision:"The jazz pack allows D♭7 here. Its F and C♭ share G7’s guide tones, and its bass can fall a semitone into C.",
+      parts:"Bass takes D♭. Keys voice the substitute above it. Drums keep time so the harmonic turn stays easy to hear.",
+      target:"D♭7", stage:"D♭7, resolving to Cmaj7.", ear:"A repeated four-note voicing at the same point in the cadence.", leader:"The chorus still lands on C.", plan:"The player permits a substitute. Commit D♭7 for the whole rhythm section."
+    },
+    guarded: {
+      title:"Keep the chart’s bass movement.",
+      heard:"The same repeated D♭7 voicing supplies strong evidence, and the player has reserved the chart’s roots.",
+      decision:"Keep G7. The common guide tones B (spelled C♭ in D♭7) and F support the player’s sound without a new root.",
+      parts:"Bass stays on G. Keys play a sparse B–F shell. Both move to Cmaj7 on the written downbeat.",
+      stage:"Written G7, then Cmaj7.", ear:"Exactly the same D♭7 voicing as in the permitted substitution.", leader:"The player’s chart permission governs this cadence.", plan:"Reject the D♭ bass target. Commit G7 and its two guide tones."
+    },
+    busy: {
+      title:"Give the riff a gap in the keys.",
+      heard:"Your syncopated sixteenth-note figure returns for another bar in the keyboard’s register.",
+      decision:"Reserve that register for you. Thin the next comping pattern while the backbeat and the F bass figure carry on.",
+      parts:"Keys leave beat 1 free and play a single short stab near the end of bar 4. Bass and drums repeat their pocket.",
+      stage:"Fm7 vamp continues.", ear:"A recurring, busy upper-register riff occupies the next call.", leader:"Hold the current level through the vamp.", plan:"Fm7 • player foreground • one late keys attack • kick and bass accents reserved."
+    },
+    breath: {
+      title:"Let the breath be a breath.",
+      heard:"You leave a short gap inside a familiar riff. Trading is off, and the phrase is still under way.",
+      decision:"Keep the vamp and leave the foreground open. One rest gives the band little reason to start a solo or change sections.",
+      parts:"Bass and drum accents repeat. Keys continue their two short offbeats while you come back in.",
+      stage:"Fm7 vamp continues.", ear:"A short rest inside a repeating phrase. Trade mode is off.", leader:"Keep the vamp in place.", plan:"No foreground reply. Preserve the current groove and harmony."
+    },
+    break: {
+      title:"Give the drums one bar out.",
+      heard:"You issue the explicit drums-break cue early in bar 3, before the freeze for bar 4.",
+      decision:"Apply the cue to bar 4, the last bar of this phrase. The cue lockout blocks a conflicting leader build.",
+      parts:"Bass keeps the Fm7 riff, keys keep comping, and drums sit out the whole bar. A crash marks their return on bar 5.",
+      stage:"Drums back on 5.", ear:"An explicit drums-break control, with a beat stamp before the cutoff.", leader:"A proposed build loses to the player’s break.", plan:"Bar 4 excludes drums and stingers. Restore drums on the following phrase."
+    },
+    melody: {
+      title:"Keep the A7 vamp under E.",
+      heard:"A four-bar A7 vamp is established. Your one held E fits its fifth and could also fit several other chords.",
+      decision:"Hold the rolling A7 prediction. The melody offers too little evidence to pick a new root.",
+      parts:"Bass anchors A and keys keep C♯ and G in the voicing. The backbeat carries the phrase into bar 13.",
+      stage:"A7 vamp continues.", ear:"One strong E in a chartless jam whose recent home is A.", leader:"Leave the player’s established vamp in place.", plan:"A7 has the stronger continuity prior. No pivot."
+    },
+    strum: {
+      title:"Follow the player to D7.",
+      heard:"You strummed D–F♯–A–C several times against the predicted A7 vamp, through bar 10. The follower accepts it when bar 10 ends. Bar 11 is already committed, so it still plays A7.",
+      decision:"The repeated root and guide tones outweigh the rolling A7 prediction. Adopt the local IV chord and keep A as the tonal center.",
+      parts:"Bass lands on D and keys take F♯ and C together. The band holds D7 into bar 13 while it listens for the next change.",
+      target:"D7", landing:"D7", stage:"D7 for the next bar.", ear:"Repeated, rooted D7 voicings. The established A7 loop is open.", leader:"Keep time through the pivot. No form jump is needed.", plan:"Publish D7 to every pitched part at bar 12, the first bar not yet committed when bar 10 ended, and renew it for bar 13."
+    },
+    locked: {
+      title:"Honor the loop the player locked.",
+      heard:"You play the same D7 voicings, this time over an A7 loop you explicitly locked.",
+      decision:"Retain the performed A7 loop. Keep the D7 observation available when you release the lock.",
+      parts:"Bass continues on A. Keys keep the original A7 voicing. The drummer carries the same backbeat.",
+      stage:"A7 loop locked.", ear:"The D7 evidence matches the unlocked take.", leader:"The player owns the loop until they unlock it.", plan:"Loop lock wins over a plausible pivot. Commit A7 for bars 12 and 13."
+    }
+  };
+  const components = {
+    ear:{label:"Listener", tag:"Local · observed beats", purpose:"Separate the player’s playing from the band’s own output. Timestamp MIDI or bleed-gated pitch and onsets, keep uncertain chord candidates, and remember which beat the evidence reaches.",
+      reads:"Player input, explicit controls, recent sounding parts and chart or loop position.", writes:"Confidence-weighted observations and a short motif history. Silence and detector uncertainty have distinct meanings."},
+    leader:{label:"Phrase leader", tag:"Advisory · ahead of the phrase", purpose:"Shape the arc over several bars. Local rules or a model can propose a build, a break or a destination early enough to signal it to the player. The governor arbitrates form moves and player cue lockouts.",
+      reads:"Completed phrase summaries, genre, recent moves, player cues and the form ahead.", writes:"An expiring phrase intention and a proposed musical or Stage cue. An absent provider leaves local rules in charge."},
+    plan:{label:"Bar coordinator", tag:"Local · before the deadline", purpose:"Resolve harmony, accents and the foreground turn together. Every sounding part receives the same chord slots and resolution target, even when the player bends the tune.",
+      reads:"Chart or rolling loop, player permissions, observations, approved phrase direction and role intentions.", writes:"One versioned ensemble plan for the earliest open bar, with an audible reason for the choice."},
+    roles:{label:"Instrument roles", tag:"Local default · one bar ahead", purpose:"Bass listens for kick attacks and the next bass target. Keys and guitar share register and holes in the player’s line. Drums preserve the pulse and signal a boundary. Each role remembers its last phrase for continuity.",
+      reads:"Shared plan, planned peer accents, recent player and band events, genre vocabulary and per-role seed.", writes:"Beat-stamped notes per active role. A compatible fallback is prepared for the same plan and lineup."},
+    clock:{label:"Transport", tag:"Local · committed events", purpose:"Freeze the complete next bar on the existing audio clock. Apply the genre’s swing and bounded articulation during preparation. Audio and MIDI sinks receive the same timed performance.",
+      reads:"Complete parts for a single plan revision, local tempo and scheduler lookahead.", writes:"Timed output and a replay record. A missing provider cannot stall the downbeat."}
+  };
+
+  const roles = ["player","keys","bass","drums"];
+  const roleNames = {player:"You",keys:"Keys",bass:"Bass",drums:"Drums"};
+  const voicings = {"G7":[59,65,67],"G7♭9":[59,65,68],"D♭7":[59,65,68],"Cmaj7":[59,64,67],"Fm7":[56,60,63,67],"A7":[55,61,64],"D7":[54,60,62]};
+  const bassRoots = {"G7":43,"G7♭9":43,"D♭7":37,"Cmaj7":36,"Fm7":41,"A7":45,"D7":38};
+  const state = {passage:"jazz", picks:{jazz:"held",funk:"busy",follow:"strum"}, node:"plan", view:"rehearsal"};
+  let notes = [];
+  let audioContext, playback = null, playRequest = 0;
+  const takeKey = () => {
+    const pick = state.picks[state.passage];
+    return pick === "voicing" && !byId("allow-sub").checked ? "guarded" : pick;
+  };
+  const current = () => takes[takeKey()];
+
+  function makeScore(config, take, pick) {
+    const chords = [config.chords[0],take.target || config.chords[1],take.landing || config.chords[2]];
+    const events = [];
+    const add = (part, bar, beat, duration, pitches, level=1) => {
+      for (const pitch of [].concat(pitches)) events.push({part,bar,beat,duration,pitch,level});
+    };
+    const jazz = state.passage === "jazz";
+    const funk = state.passage === "funk";
+    chords.forEach((symbol, bar) => {
+      const rootNote = bassRoots[symbol];
+      const chord = pick === "voicing" && take === takes.guarded && bar === 1 ? [59,65] : voicings[symbol];
+      if (jazz) {
+        // The first bar is already sounding when the player supplies new evidence.
+        const nextRoot = bassRoots[bar === 0 ? config.chords[1] : chords[bar + 1] || symbol];
+        [rootNote,rootNote + 4,rootNote + 7,nextRoot + 1].forEach((p,i) => add("bass",bar,i,.82,p));
+        const hits = bar === 0 ? [.66,2.66] : bar === 1 ? [0,2.66] : [0,2];
+        hits.forEach((b,i) => add("keys",bar,b,i ? .65 : .85,chord,.84));
+        [0,1,1.66,2,3,3.66].forEach(b => add("drums",bar,b,.1,51,b%1 ? .45 : .7));
+        [1,3].forEach(b => add("drums",bar,b,.08,44,.65));
+        add("drums",bar,0,.12,36,.55);
+      } else {
+        const bassBeats = funk ? [0,.75,1.5,2.5,3.25] : [0,1,2,3];
+        const offsets = funk ? [0,0,7,10,7] : [0,7,9,7];
+        bassBeats.forEach((b,i) => add("bass",bar,b,funk ? .42 : .74,rootNote + offsets[i]));
+        const attacks = funk && pick === "busy" && bar === 1 ? [3.5] : funk ? [.5,2.5] : [.66,2.66];
+        attacks.forEach(b => add("keys",bar,b,funk ? .23 : .62,chord,.83));
+        if (!(pick === "break" && bar === 1)) {
+          [0,2].forEach(b => add("drums",bar,b,.13,36));
+          [1,3].forEach(b => add("drums",bar,b,.1,38));
+          if (funk) add("drums",bar,.75,.12,36,.75);
+          for (let i=0;i<8;i++) add("drums",bar,i*.5,.07,42,i%2 ? .58 : .75);
+          if (pick === "break" && bar === 2) add("drums",bar,0,.48,49,.8);
+        }
+      }
+    });
+    if (jazz) {
+      if (pick === "passing") {
+        add("player",0,0,.48,80); add("player",0,.5,.8,79);
+      } else if (pick === "voicing") {
+        add("player",0,0,.82,[61,65,68,71]); add("player",0,1.5,.7,[61,65,68,71]);
+      } else {
+        add("player",0,0,2.5,80);
+      }
+      add("player",2,1.66,.58,76); add("player",2,2.66,.85,79);
+    } else if (funk) {
+      for (const bar of [0,1,2]) {
+        const pattern = pick === "busy" ? [[0,72],[.75,75],[1.25,77],[1.5,75],[2,72],[2.75,70],[3.25,72]] :
+          pick === "breath" && bar === 0 ? [[0,72],[.75,75],[3.25,72]] : [[0,72],[.75,75],[2,72],[3.25,72]];
+        pattern.forEach(([b,p]) => add("player",bar,b,.22,p));
+      }
+    } else if (pick === "melody") {
+      add("player",0,0,2.4,76); add("player",2,1,.8,73); add("player",2,2.66,.9,69);
+    } else {
+      [0,1].forEach(bar => [0,1.5].forEach(b => add("player",bar,b,.67,[62,66,69,72],.78)));
+    }
+    return {chords,events};
+  }
+  const svgNS = "http://www.w3.org/2000/svg";
+  function scoreCell(part, events, index) {
+    const cell = document.createElement("div");
+    cell.className = ["cell",part,part==="player"?"human":"",index===1?"target":""].join(" ");
+    const svg = document.createElementNS(svgNS,"svg");
+    svg.setAttribute("viewBox","0 0 160 32"); svg.setAttribute("preserveAspectRatio","none");
+    const ranges = {player:[58,82],keys:[53,70],bass:[35,58],drums:[35,53]};
+    const [lo,hi] = ranges[part];
+    for (const e of events) {
+      const mark = document.createElementNS(svgNS,"rect");
+      mark.setAttribute("x",String(1+e.beat*40));
+      mark.setAttribute("y",String(25-20*Math.max(0,Math.min(1,(e.pitch-lo)/(hi-lo)))));
+      mark.setAttribute("width",String(Math.max(part==="drums"?3:2,e.duration*39)));
+      mark.setAttribute("height",part==="drums"?"3.4":"3");
+      mark.setAttribute("rx","1"); mark.setAttribute("fill","currentColor");
+      mark.setAttribute("opacity",String(Math.max(.6,e.level)));
+      svg.append(mark);
+    }
+    cell.append(svg); return cell;
+  }
+  function drawScore(chords, config) {
+    const grid = byId("score-grid");
+    grid.replaceChildren(document.createElement("div"));
+    chords.forEach((symbol,i) => {
+      const col = document.createElement("div");
+      col.className = "bar-head" + (i===1 ? " target":"");
+      const label = document.createElement("span");
+      label.className="bar-label"; label.textContent="Bar "+config.bars[i];
+      const chord = document.createElement("span");
+      chord.className="chord"; chord.textContent=symbol;
+      col.append(label,chord); grid.append(col);
+    });
+    for (const part of roles) {
+      const label = document.createElement("span");
+      label.className = "role" + (part==="player"?" human":""); label.textContent=roleNames[part];
+      grid.append(label);
+      for (let i=0;i<3;i++) grid.append(scoreCell(part,notes.filter(e=>e.part===part && e.bar===i),i));
+    }
+    const cursor = document.createElement("span");
+    cursor.className="playhead"; cursor.id="cursor"; cursor.hidden=true; grid.append(cursor);
+  }
+  function renderInspector() {
+    const node = components[state.node];
+    const take = current();
+    root.querySelectorAll("[data-node]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.node===state.node)));
+    byId("node-tag").textContent=node.tag; byId("node-title").textContent=node.label;
+    byId("node-purpose").textContent=node.purpose; byId("node-reads").textContent=node.reads; byId("node-writes").textContent=node.writes;
+    const config = passages[state.passage];
+    const example = state.node==="roles"?take.parts:state.node==="clock"?
+      "Freeze bar "+config.bars[1]+" on the local clock and play its "+(take.target||config.chords[1])+" events. Stage shows “"+take.stage+"”":take[state.node];
+    byId("node-take").textContent=example;
+  }
+  function makeChoices() {
+    const group=byId("choices"); group.replaceChildren();
+    for (const [key,label] of passages[state.passage].choices) {
+      const button=document.createElement("button"); button.type="button"; button.className="choice"; button.dataset.choice=key; button.textContent=label;
+      button.addEventListener("click",()=>{state.picks[state.passage]=key; renderTake();});
+      group.append(button);
+    }
+  }
+  function renderTake() {
+    stop();
+    const config=passages[state.passage], pick=state.picks[state.passage], take=current();
+    byId("tempo").textContent=config.mode+" · 4/4 · "+config.bpm+" bpm";
+    byId("sub-permission").hidden=pick!=="voicing";
+    root.querySelectorAll("[data-choice]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.choice===pick)));
+    const score=makeScore(config,take,pick); notes=score.events;
+    drawScore(score.chords,config);
+    byId("score-caption").textContent="Illustrative score and audio. "+score.chords.join(" → ")+".";
+    byId("plan-label").textContent="Decision for bar "+config.bars[1];
+    byId("outcome").textContent=take.title;
+    for (const key of ["heard","decision","parts"]) byId(key).textContent=take[key];
+    renderInspector();
+  }
+  function stop(message="") {
+    playRequest++;
+    if (playback) {
+      cancelAnimationFrame(playback.frame);
+      for (const source of playback.sources) { try { source.stop(); } catch {} }
+      playback.output.disconnect();
+      playback=null;
+    }
+    const cursor=byId("cursor"); if(cursor) cursor.hidden=true;
+    byId("play-label").textContent="Play 3 bars"; byId("play").classList.remove("is-playing");
+    byId("audio-status").textContent=message;
+  }
+  function sound(e, when, beatTime, session) {
+    const ctx=audioContext, drum=e.part==="drums", kick=drum && e.pitch===36;
+    const noise=drum && !kick;
+    const src=noise ? ctx.createBufferSource():ctx.createOscillator();
+    const env=ctx.createGain();
+    const duration=e.duration*beatTime+(noise?.04:.02);
+    if (noise) {
+      src.buffer=session.noise;
+      const filter=ctx.createBiquadFilter();
+      filter.type="highpass"; filter.frequency.value=e.pitch===38?1000:e.pitch===49?3600:6200;
+      src.connect(filter).connect(env);
+    } else {
+      src.type=kick?"sine":e.part==="player"?"triangle":e.part==="keys"?"triangle":"sine";
+      src.frequency.setValueAtTime(kick?124:440*Math.pow(2,(e.pitch-69)/12),when);
+      if(kick) src.frequency.exponentialRampToValueAtTime(44,when+duration);
+      src.connect(env);
+    }
+    const gain=(drum?(kick?.26:e.pitch===38?.18:.12):e.part==="bass"?.23:e.part==="player"?.12:.087)*e.level;
+    const rise=Math.min(duration/4,drum?.004:.014);
+    env.gain.setValueAtTime(.0001,when);
+    env.gain.exponentialRampToValueAtTime(gain,when+rise);
+    env.gain.exponentialRampToValueAtTime(Math.max(.0002,gain*(drum?.04:.53)),when+duration*.8);
+    env.gain.exponentialRampToValueAtTime(.0001,when+duration);
+    env.connect(session.output); session.sources.push(src); src.start(when); src.stop(when+duration+.015);
+  }
+  async function play() {
+    if(playback || byId("play").classList.contains("is-playing")) {stop("Playback stopped.");return;}
+    const request=++playRequest;
+    byId("play").classList.add("is-playing"); byId("play-label").textContent="Stop";
+    try {
+      const Context=window.AudioContext||window.webkitAudioContext;
+      if(!Context) throw new Error("unavailable");
+      audioContext ||= new Context();
+      await audioContext.resume();
+      if(request!==playRequest) return;
+      const ctx=audioContext, beat=60/passages[state.passage].bpm, start=ctx.currentTime+.07;
+      const output=ctx.createGain(); output.gain.value=.58; output.connect(ctx.destination);
+      const noise=ctx.createBuffer(1,Math.ceil(ctx.sampleRate*.65),ctx.sampleRate);
+      const wave=noise.getChannelData(0); let seed=31;
+      for(let i=0;i<wave.length;i++){seed=(1664525*seed+1013904223)>>>0; wave[i]=seed/2147483648-1;}
+      const session={sources:[],output,noise,frame:0}; playback=session;
+      notes.forEach(e=>sound(e,start+(4*e.bar+e.beat)*beat,beat,session));
+      byId("audio-status").textContent="Playing the three-bar rehearsal.";
+      const cursor=byId("cursor");
+      const reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      cursor.hidden=reduced;
+      function tick() {
+        if(playback!==session) return;
+        const progress=(ctx.currentTime-start)/(12*beat);
+        if(progress>=1){stop("Rehearsal finished.");return;}
+        if(!reduced) cursor.style.setProperty("--progress",Math.max(0,progress));
+        session.frame=requestAnimationFrame(tick);
+      }
+      tick();
+    } catch {
+      if(request!==playRequest) return;
+      stop("Audio unavailable. The score shows the full take.");
+      byId("score-caption").textContent+=" Audio unavailable in this browser.";
+    }
+  }
+  function setView(view,focus=false) {
+    if(view!==state.view) stop();
+    state.view=view;
+    for(const tab of root.querySelectorAll('[role="tab"]')) {
+      const selected=tab.getAttribute("aria-controls")===view;
+      tab.setAttribute("aria-selected",String(selected));tab.tabIndex=selected?0:-1;
+      if(selected && focus) tab.focus();
+    }
+    for(const pane of root.querySelectorAll('[role="tabpanel"]')) pane.hidden=pane.id!==view;
+  }
+  const tabs=Array.from(root.querySelectorAll('[role="tab"]'));
+  tabs.forEach((tab,index)=>{
+    tab.addEventListener("click",()=>setView(tab.getAttribute("aria-controls")));
+    tab.addEventListener("keydown",event=>{
+      const keys={ArrowLeft:(index+2)%3,ArrowRight:(index+1)%3,Home:0,End:2};
+      if(!(event.key in keys)) return;
+      event.preventDefault(); setView(tabs[keys[event.key]].getAttribute("aria-controls"),true);
+    });
+  });
+  root.querySelectorAll("[data-node]").forEach(b=>b.addEventListener("click",()=>{state.node=b.dataset.node;renderInspector();}));
+  byId("trace").addEventListener("click",()=>{state.node="plan";renderInspector();setView("architecture",true);byId("tab-architecture").scrollIntoView({block:"nearest"});});
+  byId("passage").addEventListener("change",event=>{state.passage=event.target.value; makeChoices();renderTake();});
+  byId("allow-sub").addEventListener("change",renderTake);
+  byId("play").addEventListener("click",play);
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)stop();});
+  window.addEventListener("pagehide",()=>stop());
+  const sources=[
+    ["Current generator and harmony handoff","web/src/core/engine.ts"],
+    ["Follow Me’s chartless harmony and loop lock","web/src/core/follow.ts"],
+    ["Scheduler and commit deadline","web/src/core/transport.ts"],
+    ["Explicit cue precedence","docs/decisions/0020-cues-and-lockout.md"],
+    ["Player-controlled trading","docs/decisions/0022-trading-fours.md"],
+    ["Existing leader evaluation scenarios","docs/eval/scenarios.md"],
+    ["Musical memory, neural generation and later shells","docs/roadmap.md"]
+  ];
+  for(const [label,path] of sources) {
+    const li=document.createElement("li"), a=document.createElement("a");
+    a.href="https://github.com/thi-mb/jamstate/blob/9dfb961f56943005299e2c95e3b3bc804449c885/"+path;
+    a.textContent=label; a.target="_blank"; a.rel="noopener"; li.append(a); byId("repo-links").append(li);
+  }
+  makeChoices(); renderTake();
+})();
+</script>
+</body>
+</html>
