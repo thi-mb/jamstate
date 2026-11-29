@@ -157,6 +157,128 @@ export function inferKey(pcWeights: ArrayLike<number>): KeyEstimate | null {
   };
 }
 
+// ---------- 2b. Home key: sticky, pentatonic-aware ----------
+//
+// Krumhansl-Schmuckler alone can't tell A minor pentatonic from C major
+// pentatonic (the same five notes), so a solo drifts between every key that
+// holds them. A player hears a home note: where phrases start and land, what's
+// held, what's on the downbeat, what's lowest. HomeTracker scores each tonic
+// by how well the notes fit its scale family plus how much that note (and its
+// fifth) is emphasised, and only moves home when another key keeps winning.
+
+/** How each pitch, relative to the tonic, fits a family: core tones 1, colour tones less, outside tones count against. */
+const MINOR_FIT = [1, -1, 0.6, 1, -1, 1, 0.5, 1, 0.4, 0.4, 1, -0.6];
+const MAJOR_FIT = [1, -1, 1, 0.3, 1, 0.6, -1, 1, -1, 1, 0.5, 0.5];
+/** Per bar, how much of the past the histograms keep. */
+const HOME_DECAY = 0.9;
+/** Bars with notes before home gets sticky: until then it's whatever leads. */
+const HOME_SETTLE = 4;
+/** Bars another key must keep winning before home moves... */
+const HOME_STREAK = 4;
+/** ...unless it wins by this much (a clear modulation). */
+const HOME_JUMP = 0.25;
+
+export class HomeTracker {
+  private hist = new Float64Array(12);
+  private emph = new Float64Array(12);
+  private streak = 0;
+  private challenger: string | null = null;
+  /** Bars heard with notes in them. */
+  private heard = 0;
+
+  get barsHeard(): number {
+    return this.heard;
+  }
+  home: KeyEstimate | null = null;
+
+  constructor(private genre = "") {}
+
+  /** One bar of notes; returns home after it. */
+  observe(notes: PlayedNote[], bpb: number): KeyEstimate | null {
+    for (let i = 0; i < 12; i++) {
+      this.hist[i] *= HOME_DECAY;
+      this.emph[i] *= HOME_DECAY;
+    }
+    const pitched = notes.filter((n) => isPitched(n) && n.start >= 0 && n.start < bpb).sort((a, b) => a.start - b.start);
+    if (!pitched.length) return this.home;
+    this.heard++;
+    const lowest = Math.min(...pitched.map((n) => n.note));
+    pitched.forEach((n, i) => {
+      const pc = ((n.note % 12) + 12) % 12;
+      this.hist[pc] += Math.max(0.2, n.dur) * Math.max(0.25, n.vel / 127);
+      // Emphasis: downbeat, held, where a phrase lands (a gap or the bar's end after it), lowest.
+      const next = pitched[i + 1];
+      const lands = !next ? n.start + n.dur >= bpb - 1 : next.start - (n.start + n.dur) >= 0.75;
+      let e = 0;
+      if (Math.abs(n.start) < 0.15) e += 1;
+      if (n.dur >= 0.9) e += 1;
+      if (lands) e += 1;
+      if (n.note === lowest) e += 0.5;
+      this.emph[pc] += e;
+    });
+    const scores = this.score();
+    const best = scores[0];
+    const id = (k: { tonic: number; minor: boolean }) => `${k.tonic}${k.minor ? "m" : ""}`;
+    const cur = this.home ? scores.find((k) => id(k) === id(this.home!)) : undefined;
+    if (!this.home || !cur || this.heard <= HOME_SETTLE) {
+      this.home = this.estimate(best, scores[1]);
+      return this.home;
+    }
+    if (id(best) === id(cur)) {
+      this.streak = 0;
+      this.challenger = null;
+      this.home = this.estimate(cur, scores[1]);
+      return this.home;
+    }
+    // Another key leads: count the bars it keeps leading.
+    this.streak = this.challenger === id(best) ? this.streak + 1 : 1;
+    this.challenger = id(best);
+    if (this.streak >= HOME_STREAK || best.score - cur.score >= HOME_JUMP) {
+      this.streak = 0;
+      this.challenger = null;
+      this.home = this.estimate(best, cur);
+    } else {
+      this.home = this.estimate(cur, best);
+    }
+    return this.home;
+  }
+
+  private score(): { tonic: number; minor: boolean; score: number }[] {
+    let total = 0;
+    let totalEmph = 0;
+    for (let i = 0; i < 12; i++) {
+      total += this.hist[i];
+      totalEmph += this.emph[i];
+    }
+    const out: { tonic: number; minor: boolean; score: number }[] = [];
+    for (let tonic = 0; tonic < 12; tonic++) {
+      for (const minor of [true, false]) {
+        const fitTable = minor ? MINOR_FIT : MAJOR_FIT;
+        let fit = 0;
+        for (let pc = 0; pc < 12; pc++) fit += this.hist[pc] * fitTable[(pc - tonic + 12) % 12];
+        fit /= total || 1;
+        const emphasis = totalEmph ? (this.emph[tonic] + 0.4 * this.emph[(tonic + 7) % 12]) / totalEmph : 0;
+        // Guitar soloing in blues and funk is mostly minor pentatonic: a small lean that way.
+        const prior = minor && (this.genre === "blues-rock" || this.genre === "funk") ? 0.03 : 0;
+        // Holding home a little stickier than any challenger.
+        const stay = this.home && this.home.tonic === tonic && this.home.minor === minor ? 0.06 : 0;
+        out.push({ tonic, minor, score: fit + 0.45 * emphasis + prior + stay });
+      }
+    }
+    return out.sort((a, b) => b.score - a.score);
+  }
+
+  private estimate(k: { tonic: number; minor: boolean; score: number }, other?: { score: number }): KeyEstimate {
+    const margin = other ? Math.max(0, k.score - other.score) : 0.2;
+    return {
+      tonic: k.tonic,
+      minor: k.minor,
+      name: `${noteName(k.tonic)} ${k.minor ? "minor" : "major"}`,
+      confidence: Math.round(clamp(0.4 + 2.5 * margin + 0.3 * Math.max(0, k.score - 0.6), 0, 1) * 100) / 100,
+    };
+  }
+}
+
 // ---------- 3. Genre-aware Markov harmonic transitions ----------
 
 interface DegreeSpec {
@@ -593,6 +715,68 @@ export function inferBarChord(
   };
 }
 
+// ---------- 4b. Backing a solo: a song form in the home key ----------
+//
+// Over single notes the band doesn't re-harmonise every bar, and it doesn't
+// change chords whenever a phrase leans somewhere: it plays a form the way a
+// band backs a soloist. Blues over A minor pentatonic is a 12-bar in A (A7,
+// D7, E7, changes on bars 5, 7, 9, 10, 11, 12), so the changes land where
+// the player expects them and the form repeats until the player stops soloing.
+
+interface FormSpec {
+  name: string;
+  minor: string[];
+  major: string[];
+}
+
+const TWELVE_BAR = ["I7", "I7", "I7", "I7", "IV7", "IV7", "I7", "I7", "V7", "IV7", "I7", "V7"];
+
+const FORMS: Record<string, FormSpec> = {
+  "blues-rock": { name: "12-bar blues", minor: TWELVE_BAR, major: TWELVE_BAR },
+  funk: {
+    name: "8-bar vamp",
+    minor: ["i7", "i7", "i7", "i7", "IV7", "IV7", "i7", "i7"],
+    major: ["I7", "I7", "I7", "I7", "IV7", "IV7", "I7", "I7"],
+  },
+  jazz: {
+    name: "12-bar jazz blues",
+    minor: ["i7", "i7", "i7", "i7", "iv7", "iv7", "i7", "i7", "bVI7", "V7", "i7", "V7"],
+    major: ["I7", "IV7", "I7", "I7", "IV7", "IV7", "I7", "VI7", "ii7", "V7", "I7", "V7"],
+  },
+  default: {
+    name: "8-bar",
+    minor: ["i", "i", "iv", "iv", "i", "i", "V7", "V7"],
+    major: ["I", "I", "IV", "IV", "I", "I", "V", "V"],
+  },
+};
+/** Degrees the forms use that the Markov degree tables don't name (dominants over a minor home, and so on). */
+const FORM_DEGREES: Record<string, DegreeSpec> = {
+  I7: { semi: 0, quality: "7" },
+  IV7: { semi: 5, quality: "7" },
+  V7: { semi: 7, quality: "7" },
+  VI7: { semi: 9, quality: "7" },
+  bVI7: { semi: 8, quality: "7" },
+};
+/** Forms start on a phrase boundary: a multiple of this many bars. */
+const FORM_PHRASE = 4;
+/** Bars of notes heard before a home key is worth building a form on. */
+const FORM_MIN_HEARD = 2;
+/** Strummed bars in a row that end the form and go back to following chords. */
+const FORM_DROP = 2;
+
+/** The genre's form for a home key: one chord per bar, home chord first. */
+export function formChords(home: KeyEstimate, genre: string): string[] {
+  const f = FORMS[genre] ?? FORMS.default;
+  return (home.minor ? f.minor : f.major).map((deg) => {
+    const spec = FORM_DEGREES[deg] ?? (home.minor ? MINOR_DEGREES : MAJOR_DEGREES)[deg];
+    return noteName((home.tonic + spec.semi) % 12) + spec.quality;
+  });
+}
+
+export function formName(genre: string): string {
+  return (FORMS[genre] ?? FORMS.default).name;
+}
+
 // ---------- 5. Loop detection + 3-stage Follow Me state machine ----------
 
 /** Detect a repeating chord cycle of length 2, 4 or 8 at the tail of `history`. */
@@ -620,14 +804,25 @@ export interface FollowStatus {
   confidence: number;
   style: PlayStyle;
   loop: string[] | null;
+  /** The song form the band is playing under a solo, and where in it `chord` falls (-1 before it starts). */
+  form: { name: string; chords: string[]; pos: number } | null;
   locked: boolean;
   /** True when the player just pivoted away from the predicted chord. */
   pivoted: boolean;
   barsHeard: number;
 }
 
+interface ActiveForm {
+  name: string;
+  chords: string[];
+  /** Key it was built for. */
+  key: string;
+  /** Absolute bar where its first chord falls. */
+  start: number;
+}
+
 export class FollowMeController {
-  private pcAccum = new Float64Array(12);
+  private homeTracker: HomeTracker;
   private history: string[] = [];
   private detectedLoop: string[] | null = null;
   private loopPos = 0;
@@ -638,16 +833,23 @@ export class FollowMeController {
   private key: KeyEstimate | null = null;
   private lastStyle: PlayStyle = "comping";
   private lastConfidence = 0;
+  private form: ActiveForm | null = null;
+  private formPos = -1;
+  private compStreak = 0;
+  /** Bars observed so far (the default bar number for the next one). */
+  private count = 0;
 
   constructor(
     public genre: string,
     public bpm: number,
-  ) {}
+  ) {
+    this.homeTracker = new HomeTracker(genre);
+  }
 
   reset(genre = this.genre, bpm = this.bpm): void {
     this.genre = genre;
     this.bpm = bpm;
-    this.pcAccum.fill(0);
+    this.homeTracker = new HomeTracker(genre);
     this.history = [];
     this.detectedLoop = null;
     this.loopPos = 0;
@@ -658,6 +860,10 @@ export class FollowMeController {
     this.key = null;
     this.lastStyle = "comping";
     this.lastConfidence = 0;
+    this.form = null;
+    this.formPos = -1;
+    this.compStreak = 0;
+    this.count = 0;
   }
 
   get status(): FollowStatus {
@@ -669,6 +875,7 @@ export class FollowMeController {
       confidence: this.lastConfidence,
       style: this.lastStyle,
       loop: this.detectedLoop ? [...this.detectedLoop] : null,
+      form: this.form ? { name: this.form.name, chords: [...this.form.chords], pos: this.formPos } : null,
       locked: this.locked,
       pivoted: false,
       barsHeard: this.history.length,
@@ -692,12 +899,12 @@ export class FollowMeController {
   /** Lock or unlock the detected progression so the player can solo freely over it. */
   setLocked(on: boolean): FollowStatus {
     if (on) {
-      if (!this.detectedLoop && this.history.length >= 2) {
+      if (!this.form && !this.detectedLoop && this.history.length >= 2) {
         const len = this.history.length >= 4 ? 4 : 2;
         this.detectedLoop = this.history.slice(-len);
         this.loopPos = 0;
       }
-      if (this.detectedLoop) {
+      if (this.detectedLoop || this.form) {
         this.locked = true;
         this.phase = "locked";
       }
@@ -713,42 +920,51 @@ export class FollowMeController {
   }
 
   /**
-   * Observe one finished bar of player notes and compute the live chord + next
-   * chord prediction for the upcoming bar.
+   * Observe one finished bar of player notes and return the chord for the
+   * bar `ahead` bars after it, plus the one after that.
+   *
+   * `bar` numbers the bar heard; `ahead` is how far ahead the band commits
+   * (2 in the browser: when bar k ends, bar k+1 is already scheduled, so a
+   * chord set now first sounds in bar k+2). With `ahead` 0 the chord is the
+   * one heard in `bar`.
    */
-  observeBar(notes: PlayedNote[], bpb: number): FollowStatus {
-    // Accumulate decaying pitch-class histogram for key inference.
-    for (let i = 0; i < 12; i++) this.pcAccum[i] *= 0.88;
-    for (const n of notes) {
-      if (!isPitched(n)) continue;
-      const pc = ((n.note % 12) + 12) % 12;
-      this.pcAccum[pc] += Math.max(0.2, n.dur) * Math.max(0.25, n.vel / 127);
-    }
-    const nextKey = inferKey(this.pcAccum);
-    if (nextKey && (!this.key || nextKey.confidence >= 0.3)) this.key = nextKey;
+  observeBar(notes: PlayedNote[], bpb: number, bar = this.count, ahead = 0): FollowStatus {
+    this.count = bar + 1;
+    const target = bar + ahead;
+    // Home key: sticky, and it hears which note the phrases revolve around.
+    this.key = this.homeTracker.observe(notes, bpb);
 
     // Locked loop: walk the locked chords deterministically while the player solos.
-    if (this.locked && this.detectedLoop?.length) {
-      const sym = this.detectedLoop[this.loopPos % this.detectedLoop.length];
-      const nxt = this.detectedLoop[(this.loopPos + 1) % this.detectedLoop.length];
-      this.loopPos = (this.loopPos + 1) % this.detectedLoop.length;
-      this.currentChord = parseChord(sym);
-      this.predictedNext = nxt;
-      this.history.push(sym);
-      return { ...this.status, pivoted: false };
+    if (this.locked && !this.form && this.detectedLoop?.length) {
+      this.walkLoop();
+      this.history.push(this.currentChord!.symbol);
+      return this.projected(ahead);
     }
 
     const guess = inferBarChord(notes, bpb, { key: this.key, prevChord: this.currentChord, genre: this.genre });
-    if (!guess) {
-      // Player rested this bar: keep the current/predicted groove cycling smoothly.
-      if (this.detectedLoop?.length) {
-        const sym = this.detectedLoop[this.loopPos % this.detectedLoop.length];
-        const nxt = this.detectedLoop[(this.loopPos + 1) % this.detectedLoop.length];
-        this.loopPos = (this.loopPos + 1) % this.detectedLoop.length;
-        this.currentChord = parseChord(sym);
-        this.predictedNext = nxt;
+    if (guess) this.compStreak = guess.style === "comping" ? this.compStreak + 1 : 0;
+
+    // Soloing: the player's own progression if they've played one, else the genre's form.
+    const soloing = guess ? guess.style === "melody" : !!this.form;
+    if (this.form && !this.locked && this.compStreak >= FORM_DROP) {
+      // Strumming again: follow the chords, starting fresh.
+      this.form = null;
+      this.formPos = -1;
+      this.history = [];
+    } else if (this.form && this.locked) {
+      return this.formBar(target, guess);
+    } else if (soloing && this.key && this.homeTracker.barsHeard >= FORM_MIN_HEARD && !this.detectedLoop) {
+      return this.formBar(target, guess);
+    }
+
+    if (!guess || guess.style === "melody") {
+      // Rested, or soloing over the player's progression: keep it cycling.
+      if (this.detectedLoop?.length) this.walkLoop();
+      if (guess) {
+        this.lastStyle = guess.style;
+        this.lastConfidence = guess.confidence;
       }
-      return { ...this.status, pivoted: false };
+      return this.projected(ahead);
     }
 
     this.lastStyle = guess.style;
@@ -784,7 +1000,61 @@ export class FollowMeController {
       this.predictedNext = predictNextChord(this.currentChord, this.key, this.genre);
     }
 
-    return { ...this.status, pivoted };
+    return { ...this.projected(ahead), pivoted };
+  }
+
+  /** Advance the detected loop one bar. */
+  private walkLoop(): void {
+    const loop = this.detectedLoop!;
+    this.currentChord = parseChord(loop[this.loopPos % loop.length]);
+    this.loopPos = (this.loopPos + 1) % loop.length;
+    this.predictedNext = loop[this.loopPos];
+  }
+
+  /**
+   * Status with the chord for `ahead` bars on: a known loop is read forward;
+   * anything else can't be known yet, so it's the latest chord.
+   */
+  private projected(ahead: number): FollowStatus {
+    const st = this.status;
+    const loop = this.detectedLoop;
+    if (ahead <= 0 || !loop?.length) return st;
+    const at = (k: number) => loop[(((this.loopPos + k) % loop.length) + loop.length) % loop.length];
+    return { ...st, chord: at(ahead - 1), nextChord: at(ahead) };
+  }
+
+  /** The form chord for an absolute bar (home before the form starts). */
+  private formAt(bar: number): string {
+    const f = this.form!;
+    const pos = bar - f.start;
+    return pos < 0 ? f.chords[0] : f.chords[pos % f.chords.length];
+  }
+
+  /** Under a solo: the form's chord for the target bar, (re)building the form for the home key. */
+  private formBar(target: number, guess: BarChordGuess | null): FollowStatus {
+    const key = this.key!;
+    if (!this.form || (!this.locked && this.form.key !== key.name)) {
+      // A new form (or a new home) starts on the next phrase boundary; home until then.
+      this.form = {
+        name: formName(this.genre),
+        chords: formChords(key, this.genre),
+        key: key.name,
+        start: Math.ceil(target / FORM_PHRASE) * FORM_PHRASE,
+      };
+      this.detectedLoop = null;
+    }
+    const sym = this.formAt(target);
+    this.formPos = target < this.form.start ? -1 : (target - this.form.start) % this.form.chords.length;
+    this.currentChord = parseChord(sym);
+    this.predictedNext = this.formAt(target + 1);
+    this.history.push(sym);
+    if (this.history.length > 64) this.history.shift();
+    this.phase = this.locked ? "locked" : "following";
+    if (guess) {
+      this.lastStyle = guess.style;
+      this.lastConfidence = guess.confidence;
+    }
+    return this.status;
   }
 
   /** Export the improvised jam into a clean, schema-valid ChartJSON. */
@@ -794,7 +1064,10 @@ export class FollowMeController {
     const sections: SectionJSON[] = [];
     const form: string[] = [];
 
-    if (this.detectedLoop?.length) {
+    if (this.form) {
+      sections.push({ name: "form", bars: this.form.chords.length, chords: [...this.form.chords], intensity: 0.55 });
+      form.push("form", "form");
+    } else if (this.detectedLoop?.length) {
       sections.push({ name: "groove", bars: Math.max(4, this.detectedLoop.length * 2), chords: [...this.detectedLoop], intensity: 0.55 });
       form.push("groove", "groove");
     } else if (this.history.length >= 2) {

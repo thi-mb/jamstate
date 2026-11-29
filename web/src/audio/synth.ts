@@ -23,6 +23,8 @@ export class Synth implements Sink {
   /** The player's own sound. */
   playerInstrument = defaultInstrument("player");
   readonly muted = new Set<Voice>();
+  /** The band's volume as a gain (the Stage's band knob); the player's sound isn't affected. */
+  private bandLevel = 1;
 
   constructor(
     readonly ctx: BaseAudioContext,
@@ -39,6 +41,13 @@ export class Synth implements Sink {
     this.mixer = new Mixer(this.ctx);
     for (const p of PARTS) this.mixer.setAmp(p, ampFor(this.active[p]));
     this.mixer.apply(this.mix, this.band, true);
+    this.mixer.setBandLevel(this.bandLevel, false);
+  }
+
+  /** The band's volume (a gain, 0–1), without touching the player's own sound. */
+  setBandLevel(gain: number): void {
+    this.bandLevel = gain;
+    this.mixer.setBandLevel(gain);
   }
 
   /** What goes to the speakers (the bleed gate's reference). */

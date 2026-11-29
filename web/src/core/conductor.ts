@@ -26,7 +26,9 @@ export interface Leader {
 }
 
 export interface ConductorEvents {
-  onFeatures?(bar: number, f: BarFeatures): void;
+  onFeatures?(bar: number, f: BarFeatures, notes: PlayedNote[]): void;
+  /** At each leader turn: the summary it reads and the bars it was made from (for the player debug view). */
+  onSummary?(bar: number, summary: PlayerSummary, window: BarFeatures[]): void;
   onDecision?(reply: LeaderReply, requestedBar: number): void;
   onSkip?(bar: number): void;
   /** Everything the listening layer heard after a bar, whichever groups are on (for the overlay). */
@@ -76,10 +78,14 @@ export class Conductor {
     if (this.follower) this.engine.setTempo(this.follower.next(this.engine.bpm, this.recent.map((b) => b.notes), this.engine.chart.beatsPerBar));
     this.arc.observe(plan);
     this.trader?.barFinished(plan, notes);
-    this.events.onFeatures?.(plan.bar, f);
+    this.events.onFeatures?.(plan.bar, f, notes);
     this.events.onHeard?.(plan.bar, this.heard(plan));
     this.bars++;
-    if (this.leader && this.bars % this.everyBars === 0) this.ask(plan, summarize(this.window));
+    if (this.bars % this.everyBars === 0) {
+      const summary = summarize(this.window, this.engine.sensitivity);
+      this.events.onSummary?.(plan.bar, summary, [...this.window]);
+      if (this.leader) this.ask(plan, summary);
+    }
     return f;
   }
 
@@ -108,7 +114,7 @@ export class Conductor {
       rhythm: rhythmOf(bars.map((b) => b.notes), chart.beatsPerBar, plan.bpm),
       harmony: harmonyOf(bars, chart.beatsPerBar, this.chordAt, getGenre(plan.genre).listening),
       phrasing: phrasingOf(this.recent.map((b) => b.notes), chart.beatsPerBar),
-      dynamics: dynamicsOf(bars.map((b) => b.notes), chart.beatsPerBar),
+      dynamics: dynamicsOf(bars.map((b) => b.notes), chart.beatsPerBar, this.engine.sensitivity),
     };
   }
 
