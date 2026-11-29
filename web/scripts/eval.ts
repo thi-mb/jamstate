@@ -199,7 +199,7 @@ const stretchOf = (rs: RunRecord[]) => {
 };
 
 const L: string[] = [];
-L.push(`# Leader eval`, ``, `${new Date().toISOString().slice(0, 16)}Z · ${records.length} runs · ${seeds} seeds · listening: ${listeningKey(listening)} · input: ${input} · measured from: ${host}`, ``);
+L.push(`# Leader eval`, ``, `${new Date().toISOString().slice(0, 16)}Z · ${records.length} runs · ${seeds} seeds · listening: ${listeningKey(listening)} · input: ${input} · musicians: ${musicians ? "on" : "off"} · measured from: ${host}`, ``);
 L.push(`Score: checks passed / checks over every run (stretch checks left out), mean over runs. Scenarios: [scenarios.md](../../scenarios.md).`, ``);
 // The v0.3 set, the leading scenarios v0.4 added, and the sparse ones (the bar agreed for Qwen in v0.4).
 const SPARSE = ["E1", "E2", "E7", "E8"];
@@ -270,5 +270,5 @@ if (errs.length) L.push(``, `## Errors`, ``, ...errs.slice(0, 20).map((e) => `- 
 
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, "summary.md"), L.join("\n") + "\n");
-writeFileSync(join(out, "results.json"), JSON.stringify({ host, listening: listeningKey(listening), input, created: new Date().toISOString(), seeds, brains: contenders.map((c) => c.name), runs: records }));
+writeFileSync(join(out, "results.json"), JSON.stringify({ host, listening: listeningKey(listening), input, musicians, created: new Date().toISOString(), seeds, brains: contenders.map((c) => c.name), runs: records }));
 console.log(`\n${L.slice(0, 16 + 2 * contenders.length).join("\n")}\n\nwrote ${out}/summary.md and results.json`);

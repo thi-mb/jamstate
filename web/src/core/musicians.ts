@@ -6,27 +6,38 @@
 //
 // One bar goes through four steps:
 //   1. snapshot: what every role may know about the bar (immutable);
-//   2. intentions: each role's policy reads the snapshot and the memory it
-//      last committed, and says what it wants to do;
-//   3. plan: the coordinator settles the intentions into one plan;
+//   2. propose: each role's policy reads the snapshot and the memory it last
+//      committed, and says what it wants to do;
+//   3. settle: the coordinator turns the intentions into one plan;
 //   4. realize and publish: each role plays the plan from its committed
 //      memory, giving back notes and the memory it will have once they sound.
 // Memory is stored only when the bar is published (commit), so a draft can be
 // dropped, a fallback prepared or a bar retried without changing the next bar.
-//
-// Increment 1: every policy is the pass-through (keep the groove), so the band
-// plays the same notes as without musicians. Listening comes in later
-// increments and fills in the optional fields below.
+// Steps 2 and 3 are separate calls (propose, settle) so a test, or a provider
+// that answers late, can hand the coordinator intentions of its own.
 
 import type { BarContext, BarKind } from "./engine";
 import { initialMemory, realizeRole } from "./groove";
-import { PARTS, type Feel, type NoteEvent, type Part } from "./types";
+import { PARTS, type Feel, type NoteEvent, type Part, type Stinger } from "./types";
 
-/** The policy version a session records; the engine refuses one it doesn't know. */
-export const MUSICIANS_VERSION = 1;
+/** The policy versions this build plays. 1 keeps every groove (the pass-through); later versions listen. */
+export const PASS_THROUGH_VERSION = 1;
+export const MUSICIAN_VERSIONS: readonly number[] = [PASS_THROUGH_VERSION];
+/** The policy version a session starts on when it doesn't name one. */
+export const MUSICIANS_VERSION = PASS_THROUGH_VERSION;
 
 /** What a role does with its bar. Later increments add the listening actions. */
-export type RoleAction = "keep" | "rest";
+export const ROLE_ACTIONS = ["keep", "rest"] as const;
+export type RoleAction = (typeof ROLE_ACTIONS)[number];
+/** What a role actually played: its action, or nothing at all when even its groove failed. */
+export type PlayedAction = RoleAction | "silent";
+
+/**
+ * Why a role played its fallback groove. A stable code, so records compare;
+ * the detail (an error's text) is for people and is ignored by comparisons.
+ */
+export const FALLBACK_CODES = ["policy_failed", "no_intention", "stale", "invalid_action", "realization_failed"] as const;
+export type FallbackCode = (typeof FALLBACK_CODES)[number];
 
 /**
  * What a role carries from one committed bar to the next. Plain data, never
@@ -37,7 +48,11 @@ export interface RoleMemory {
   last?: number;
   /** Keys, guitar, pad: the last voicing, which the next chord is voice-led from. */
   voicing?: number[] | null;
-  /** The bar of the role's last foreground reply (increment 2). */
+  /**
+   * The bar of the role's last foreground reply (increment 2). The one record
+   * of reply history: the coordinator reads it to ration replies and rank
+   * claims, and no other field repeats it.
+   */
   repliedAt?: number;
 }
 
@@ -61,27 +76,45 @@ export interface Observation {
   dur: number;
 }
 
-/** Observation snapshot: everything every role may know about the target bar. Immutable. */
+/** A break the player cued, which holds the drums and percussion out or alone. */
+export type BreakCue = "drums_break" | "drums_only";
+
+/** Observation snapshot: everything every role may know about the target bar. Immutable, all the way down. */
 export interface Snapshot {
   readonly bar: number;
   readonly revision: number;
   readonly kind: BarKind;
+  readonly section: string;
   readonly bpb: number;
   readonly genre: string;
   readonly level: number;
   readonly feel: Feel;
   readonly barInPhrase: number;
   readonly phraseBars: number;
-  /** The bar's chords (the performed slots, once musicians can change them). */
+  readonly lastBarOfSection: boolean;
+  /** The bar's chords (the performed slots, once musicians can change them) and the written ones. */
   readonly slots: readonly SlotSpan[];
+  readonly referenceSlots: readonly SlotSpan[];
+  /** The chord the next bar starts on (the tonic on an ending bar), null at the end of the form. */
+  readonly next: string | null;
+  /** Stingers the arrangement set for this bar (a fill, a crash, a riser) and whether the final hit lands after it. */
+  readonly stingers: readonly Stinger[];
+  readonly ending: boolean;
   /** Roles playing the bar, and those whose attacks count as heard (the same until Stage mute is recorded). */
   readonly active: readonly Part[];
   readonly heard: readonly Part[];
-  /** The role taking a band turn while trading, if any. */
+  /** The role taking a band turn while trading, if any; whether trading is on at all. */
   readonly trade: Part | null;
+  readonly trading: boolean;
+  /** A break the player cued for this bar. */
+  readonly cue: BreakCue | null;
+  /** The bar before this one, as it sounded: each role's notes on the straight grid, empty before the first bar. */
+  readonly recent: Readonly<Partial<Record<Part, readonly NoteEvent[]>>>;
   /** The beat the player's input is read up to, and what the player played by then (increment 2). */
   readonly cutoff?: number;
   readonly observations: readonly Observation[];
+  /** A foreground reply already sounded in this phrase (increment 2). */
+  readonly answered: boolean;
 }
 
 /** What one role wants to do with the bar. */
@@ -95,14 +128,14 @@ export interface RoleIntention {
   /** Planned attacks, comping slots, a register, a foreground reply window and a planned fill or break (increments 2 and 3). */
   attacks?: number[];
   register?: [number, number];
-  reply?: { from: number; to: number };
+  reply?: { from: number; to: number; recurring?: number };
   planned?: "fill" | "break";
   /** Observation ids behind the choice, and a short reason. */
   evidence?: string[];
   reason?: string;
 }
 
-/** The ensemble plan: the one set of choices every role plays. */
+/** The ensemble plan: the one set of choices every role plays. Parameters of a role's action live here. */
 export interface EnsemblePlan {
   /** `bar.revision`. */
   id: string;
@@ -113,23 +146,39 @@ export interface EnsemblePlan {
   heard: Part[];
   /** The accepted action of each active role. */
   actions: Partial<Record<Part, RoleAction>>;
-  /** The written slots, when the performed ones differ (increment 3), and the reply window reserved (increment 2). */
+  /** The written slots, when the performed ones differ (increment 3). */
   reference?: SlotSpan[];
+  /** The foreground window reserved for one role: the others leave it open (increment 2). */
   reply?: { role: Part; from: number; to: number };
+  /** The kick accents the drummer settled on, in beats, for the bass to land on (increment 2). */
+  kick?: number[];
+  /** Why the bar sounds as it does, when a shared choice is audible: one short line for Stage. */
+  reason?: string;
+  /** Observation ids behind the shared choice. */
+  evidence?: string[];
+}
+
+/** What a role is told to do: its accepted action, and the plan whose parameters (windows, accents, owners) it plays to. */
+export interface RoleDirective {
+  action?: RoleAction;
+  plan?: EnsemblePlan;
 }
 
 /** What a published bar leaves behind. */
 export interface CommitRecord {
   planId: string;
   bar: number;
-  /** The action each role actually played: its accepted one, or "keep" from its fallback groove. */
-  played: Partial<Record<Part, RoleAction>>;
-  /** Why a role played its fallback groove. */
-  fallbacks?: Partial<Record<Part, string>>;
+  /** The plan the roles played. */
+  plan: EnsemblePlan;
+  /** The action each role actually played: its accepted one, "keep" from its fallback groove, or "silent" when even that failed. */
+  played: Partial<Record<Part, PlayedAction>>;
+  /** Why a role played its fallback groove: a stable code, and the detail comparisons ignore. */
+  fallbacks?: Partial<Record<Part, FallbackCode>>;
+  fallbackDetail?: Partial<Record<Part, string>>;
   /** The memory each playing role committed. */
   memory: Memories;
-  /** The bar of each role's latest foreground reply (increment 2). */
-  replies?: Partial<Record<Part, number>>;
+  /** The input cutoff the bar was prepared from (increment 2). */
+  cutoff?: number;
   /** The bar's output hash, the one in the session file. */
   hash: string;
 }
@@ -143,6 +192,13 @@ export const passThrough =
   (role: Part): Policy =>
   (s) => ({ role, bar: s.bar, revision: s.revision, action: "keep" });
 
+/** What the policies were asked, and what they answered. */
+export interface Proposal {
+  intentions: Partial<Record<Part, RoleIntention>>;
+  fallbacks: Partial<Record<Part, FallbackCode>>;
+  detail: Partial<Record<Part, string>>;
+}
+
 /** A prepared bar. Nothing in it has been stored; commit() does that. */
 export interface Draft {
   plan: EnsemblePlan;
@@ -150,17 +206,57 @@ export interface Draft {
   events: Partial<Record<Part, NoteEvent[]>>;
   /** The memory each role will have once the bar has sounded. */
   nextMemory: Memories;
-  played: Partial<Record<Part, RoleAction>>;
-  fallbacks: Partial<Record<Part, string>>;
+  played: Partial<Record<Part, PlayedAction>>;
+  fallbacks: Partial<Record<Part, FallbackCode>>;
+  detail: Partial<Record<Part, string>>;
+  cutoff?: number;
+}
+
+/** What the coordinator is given besides the bar's context. */
+export interface DraftInput {
+  trade?: Part | null;
+  revision?: number;
+  trading?: boolean;
+  cue?: BreakCue | null;
+  /** The beat the player's input is read up to, and the notes available by then (increment 2). */
+  cutoff?: number;
+  observations?: readonly Observation[];
+  /** Intentions to settle in place of asking the policies: a draft delivered late or for another bar (tests, a later provider). */
+  intentions?: Partial<Record<Part, RoleIntention | null>>;
 }
 
 /** The roles in a fixed order, so settling and realizing never depend on the order the roles were asked in. */
-const inOrder = (parts: Part[]): Part[] => PARTS.filter((p) => parts.includes(p));
+const inOrder = (parts: readonly Part[]): Part[] => PARTS.filter((p) => parts.includes(p));
+const sortedByParts = <T>(rec: Partial<Record<Part, T>>): Partial<Record<Part, T>> => {
+  const out: Partial<Record<Part, T>> = {};
+  for (const p of PARTS) if (rec[p] !== undefined) out[p] = rec[p];
+  return out;
+};
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Committed memory is read by every policy: freeze it so none can change another's, or its own, history. */
-function frozen(m: RoleMemory): RoleMemory {
-  return Object.freeze({ ...m, ...(m.voicing ? { voicing: Object.freeze([...m.voicing]) as number[] } : {}) });
+/** Freeze a value and everything inside it. Plain data only: arrays and objects. */
+export function deepFreeze<T>(x: T): T {
+  if (x && typeof x === "object" && !Object.isFrozen(x)) {
+    for (const v of Object.values(x as object)) deepFreeze(v);
+    Object.freeze(x);
+  }
+  return x;
+}
+
+/** A frozen copy: what committed memory and snapshots hold, so no policy can change another's, or its own, history. */
+function frozenCopy<T>(x: T): T {
+  if (Array.isArray(x)) return deepFreeze(x.map(frozenCopy)) as T;
+  if (x && typeof x === "object") return deepFreeze(Object.fromEntries(Object.entries(x).map(([k, v]) => [k, frozenCopy(v)]))) as T;
+  return x;
+}
+
+/** Why an intention can't be used, or null. */
+function unusable(role: Part, snap: Snapshot, got: RoleIntention | null | undefined): FallbackCode | null {
+  if (!got) return "no_intention";
+  if (got.role !== role || got.bar !== snap.bar || got.revision !== snap.revision) return "stale";
+  const known = (a: unknown) => (ROLE_ACTIONS as readonly unknown[]).includes(a);
+  if (!known(got.action) || (got.alternative !== undefined && !known(got.alternative))) return "invalid_action";
+  return null;
 }
 
 export class Ensemble {
@@ -169,67 +265,98 @@ export class Ensemble {
   readonly policies: Policies;
   /** The last bar published: a draft for it or an earlier bar, delivered late or twice, is not stored again. */
   private committedBar = -Infinity;
+  /** The last published bar as it sounded, which the next snapshot offers. */
+  private sounded: Partial<Record<Part, readonly NoteEvent[]>> = {};
+  /** Told about a role that played nothing at all because even its groove failed. */
+  private warn: (message: string) => void;
 
-  constructor(opts: { policies?: Policies; memory?: Memories } = {}) {
+  constructor(opts: { policies?: Policies; memory?: Memories; warn?: (message: string) => void } = {}) {
     this.policies = { ...opts.policies };
+    this.warn = opts.warn ?? ((m) => console.warn(m));
     this.adopt(opts.memory ?? {});
   }
 
   /** Start from memory another source kept (the v0.7 generator's, when the musicians come on mid-song). */
   adopt(memory: Memories): void {
     this.memory = {};
-    for (const p of PARTS) if (memory[p]) this.memory[p] = frozen(memory[p]!);
+    this.sounded = {};
+    for (const p of PARTS) if (memory[p]) this.memory[p] = frozenCopy(memory[p]!);
+  }
+
+  /** Replace the policies roles are asked (a different policy version); memory stays. */
+  use(policies: Policies): void {
+    for (const p of PARTS) delete this.policies[p];
+    Object.assign(this.policies, policies);
   }
 
   /** The memory a role starts the bar from. */
   private memoryOf(part: Part): RoleMemory {
-    return this.memory[part] ?? frozen(initialMemory(part));
+    return this.memory[part] ?? frozenCopy(initialMemory(part));
   }
 
-  private snapshot(ctx: BarContext, active: Part[], trade: Part | null, revision: number): Snapshot {
-    const slots = ctx.slots.map((s) => Object.freeze({ start: s.start, dur: s.dur, chord: s.chord.symbol }));
-    return Object.freeze({
-      bar: ctx.bar, revision, kind: ctx.kind, bpb: ctx.bpb, genre: ctx.genre.id, level: ctx.level, feel: ctx.feel,
-      barInPhrase: ctx.barInPhrase, phraseBars: ctx.phraseBars, slots: Object.freeze(slots), active: Object.freeze([...active]),
-      heard: Object.freeze([...active]), trade, observations: Object.freeze([]),
-    });
+  /** Step 1: what every role may know about the bar. */
+  snapshot(ctx: BarContext, input: DraftInput = {}): Snapshot {
+    const slot = (s: { start: number; dur: number; chord: { symbol: string } }): SlotSpan => ({ start: s.start, dur: s.dur, chord: s.chord.symbol });
+    const active = inOrder(ctx.parts);
+    const phraseStart = ctx.bar - ctx.barInPhrase;
+    const answered = PARTS.some((p) => (this.memory[p]?.repliedAt ?? -Infinity) >= phraseStart);
+    return deepFreeze({
+      bar: ctx.bar, revision: input.revision ?? 0, kind: ctx.kind, section: ctx.section, bpb: ctx.bpb, genre: ctx.genre.id, level: ctx.level, feel: ctx.feel,
+      barInPhrase: ctx.barInPhrase, phraseBars: ctx.phraseBars, lastBarOfSection: ctx.lastBarOfSection,
+      slots: ctx.slots.map(slot), referenceSlots: ctx.slots.map(slot), next: ctx.next?.symbol ?? null,
+      stingers: [...ctx.stingers], ending: !!ctx.ending, active, heard: [...active], trade: input.trade ?? null, trading: !!input.trading, cue: input.cue ?? null,
+      recent: frozenCopy(this.sounded), ...(input.cutoff !== undefined ? { cutoff: input.cutoff } : {}),
+      observations: (input.observations ?? []).map((o) => ({ ...o })), answered,
+    }) as Snapshot;
   }
 
   /**
-   * Prepare bar `ctx.bar` for the roles in `ctx.parts`. Changes nothing: call
-   * it again for the same bar and it plays the same notes. Every role gets
-   * notes; one whose policy is missing, throws or answers for another bar
-   * plays a seeded groove from its committed memory instead.
+   * Step 2: ask each role for its intention, in the order given (any order
+   * gives the same plan). `given` stands in for the policies: intentions that
+   * arrived another way, checked like any other.
    */
-  draft(ctx: BarContext, opts: { trade?: Part | null; revision?: number } = {}): Draft {
-    const revision = opts.revision ?? 0;
-    const asked = [...ctx.parts];
-    const active = inOrder(asked);
-    const snap = this.snapshot(ctx, active, opts.trade ?? null, revision);
-
-    // Ask for intentions, in whatever order the roles come. Each sees only the snapshot and its own memory.
-    const intentions: Partial<Record<Part, RoleIntention>> = {};
-    const fallbacks: Partial<Record<Part, string>> = {};
-    for (const role of asked) {
+  propose(snap: Snapshot, opts: { order?: readonly Part[]; given?: DraftInput["intentions"] } = {}): Proposal {
+    const intentions: Proposal["intentions"] = {};
+    const fallbacks: Proposal["fallbacks"] = {};
+    const detail: Proposal["detail"] = {};
+    for (const role of opts.order ?? snap.active) {
+      let got: RoleIntention | null | undefined;
       try {
-        const got = (this.policies[role] ?? passThrough(role))(snap, this.memoryOf(role));
-        if (!got) fallbacks[role] = "no intention by the freeze";
-        else if (got.role !== role || got.bar !== snap.bar || got.revision !== snap.revision) fallbacks[role] = "intention for another bar or role";
-        else intentions[role] = got;
+        got = opts.given ? opts.given[role] : (this.policies[role] ?? passThrough(role))(snap, this.memoryOf(role));
       } catch (e) {
-        fallbacks[role] = `policy failed: ${why(e)}`;
+        fallbacks[role] = "policy_failed";
+        detail[role] = why(e);
+        continue;
       }
+      const bad = unusable(role, snap, got);
+      if (bad) fallbacks[role] = bad;
+      else intentions[role] = got!;
     }
+    return { intentions, fallbacks, detail };
+  }
 
-    // Settle in the same order whatever order they were asked in. A rest is the role's own call but only on an ordinary bar:
-    // the count-in and the final hit belong to the arrangement.
+  /**
+   * Steps 3 and 4: settle the intentions into one plan and realize every
+   * active role from it. Changes nothing stored. A role with no usable
+   * intention, or whose realization fails, plays its groove through the same
+   * plan, so it can't sound into a slot the plan reserved for another role.
+   */
+  settle(ctx: BarContext, snap: Snapshot, proposal: Proposal): Draft {
+    const { intentions } = proposal;
+    const fallbacks = { ...proposal.fallbacks };
+    const detail = { ...proposal.detail };
+    const active = [...snap.active];
+
+    // A rest is the role's own call but only on an ordinary bar: the count-in and the final hit belong to the arrangement,
+    // and so do the stingers (a fill or a crash on the drums).
     const actions: Partial<Record<Part, RoleAction>> = {};
-    for (const role of active) if (intentions[role]) actions[role] = intentions[role]!.action === "rest" && ctx.kind !== "play" ? "keep" : intentions[role]!.action;
-    const plan: EnsemblePlan = {
-      id: `${ctx.bar}.${revision}`, bar: ctx.bar, revision, slots: [...snap.slots], active, heard: [...snap.heard], actions,
-    };
+    for (const role of active) {
+      const want = intentions[role]?.action ?? "keep";
+      const refused = want === "rest" && (ctx.kind !== "play" || (role === "drums" && ctx.stingers.length > 0));
+      actions[role] = refused ? "keep" : want;
+    }
+    const plan: EnsemblePlan = { id: `${ctx.bar}.${snap.revision}`, bar: ctx.bar, revision: snap.revision, slots: snap.slots.map((s) => ({ ...s })), active, heard: [...snap.heard], actions };
 
-    // Realize. A role with no usable intention, or whose realization fails, plays its fallback.
     const events: Draft["events"] = {};
     const nextMemory: Memories = {};
     const played: Draft["played"] = {};
@@ -238,26 +365,42 @@ export class Ensemble {
       let got: { events: NoteEvent[]; nextMemory: RoleMemory } | null = null;
       if (!fallbacks[role]) {
         try {
-          got = realizeRole(role, ctx, memory, actions[role]);
+          got = realizeRole(role, ctx, memory, { action: actions[role]!, plan });
           played[role] = actions[role];
         } catch (e) {
-          fallbacks[role] = `realization failed: ${why(e)}`;
+          fallbacks[role] = "realization_failed";
+          detail[role] = why(e);
         }
       }
       if (!got) {
         try {
-          got = realizeRole(role, ctx, memory, "keep");
+          got = realizeRole(role, ctx, memory, { action: "keep", plan });
+          played[role] = "keep";
         } catch (e) {
           // Even the groove failed: this role is silent for the bar and remembers nothing new.
-          fallbacks[role] = `${fallbacks[role]}; fallback failed: ${why(e)}`;
+          fallbacks[role] ??= "realization_failed";
+          detail[role] = `${detail[role] ? `${detail[role]}; ` : ""}fallback failed: ${why(e)}`;
+          this.warn(`musicians: ${role} played nothing in bar ${ctx.bar}: ${detail[role]}`);
           got = { events: [], nextMemory: memory };
+          played[role] = "silent";
         }
-        played[role] = "keep";
       }
       events[role] = got.events;
       nextMemory[role] = got.nextMemory;
     }
-    return { plan, events, nextMemory, played, fallbacks };
+    deepFreeze(plan);
+    return { plan, events, nextMemory, played, fallbacks: sortedByParts(fallbacks), detail: sortedByParts(detail), ...(snap.cutoff !== undefined ? { cutoff: snap.cutoff } : {}) };
+  }
+
+  /**
+   * Prepare bar `ctx.bar` for the roles in `ctx.parts`. Changes nothing: call
+   * it again for the same bar and it plays the same notes. Every role gets
+   * notes; one whose policy is missing, throws or answers for another bar
+   * plays a seeded groove from its committed memory instead.
+   */
+  draft(ctx: BarContext, input: DraftInput = {}): Draft {
+    const snap = this.snapshot(ctx, input);
+    return this.settle(ctx, snap, this.propose(snap, { order: ctx.parts, given: input.intentions }));
   }
 
   /**
@@ -279,11 +422,14 @@ export class Ensemble {
     this.committedBar = plan.bar;
     const memory: Memories = {};
     for (const role of plan.active) {
-      this.memory[role] = frozen(draft.nextMemory[role]!);
+      this.memory[role] = frozenCopy(draft.nextMemory[role]!);
       memory[role] = this.memory[role];
     }
+    this.sounded = frozenCopy(draft.events);
     return {
-      planId: plan.id, bar: plan.bar, played: { ...draft.played }, ...(Object.keys(draft.fallbacks).length ? { fallbacks: { ...draft.fallbacks } } : {}), memory, hash,
+      planId: plan.id, bar: plan.bar, plan, played: { ...draft.played }, memory, hash,
+      ...(Object.keys(draft.fallbacks).length ? { fallbacks: { ...draft.fallbacks }, fallbackDetail: { ...draft.detail } } : {}),
+      ...(draft.cutoff !== undefined ? { cutoff: draft.cutoff } : {}),
     };
   }
 }
