@@ -254,6 +254,13 @@ describe("dynamics", () => {
     expect(dynamicsOf(phrase("silent"), 4)).toEqual({ level: null, shape: null, change: null, accents: null });
   });
 
+  it("needs a steeper build at lower sensitivity", () => {
+    const bar = (vel: number) => [0, 1, 2, 3].map((b) => ({ start: b, dur: 0.5, note: 60, vel }));
+    const gentle = [bar(70), bar(77), bar(84), bar(91)];
+    expect(dynamicsOf(gentle, 4).shape).toBe("crescendo");
+    expect(dynamicsOf(gentle, 4, 0.6).shape).toBe("steady");
+  });
+
   it("hears a build from bar to bar, and accents", () => {
     const bar = (vel: number) => [0, 1, 2, 3].map((b) => ({ start: b, dur: 0.5, note: 60, vel }));
     const d = dynamicsOf([bar(50), bar(65), bar(80), bar(100)], 4);

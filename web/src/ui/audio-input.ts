@@ -3,7 +3,7 @@
 // keeping the raw audio of a jam. Detected notes go to the page's player
 // input like MIDI notes do.
 
-import { calibrateLevels, latencyFromTaps, type LevelTake } from "../core/audio/calibrate";
+import { CalibrationWizard } from "./calibration-wizard";
 import { BleedGate } from "../core/audio/bleed";
 import { db, SR } from "../core/audio/dsp";
 import { AudioListener, DEFAULT_CALIBRATION, type Calibration, type DetectionMode, type ListenerEvent } from "../core/audio/listener";
@@ -38,6 +38,8 @@ export class AudioInputPanel {
   /** Calibration steps listen through this while they run. */
   private tap: ((samples: Float32Array, time: number) => void) | null = null;
 
+  /** Every listener event, for the player debug view. */
+  onEvent: ((e: ListenerEvent) => void) | null = null;
   /** A detected note (time on the audio clock). */
   onNote: (on: boolean, note: number, vel: number, time: number, place?: Place) => void = () => {};
   /** The chart's chord now and next at an audio-clock time (heard chords lean to them). */
@@ -51,6 +53,7 @@ export class AudioInputPanel {
   readonly cost = { dsp: 0, audio: 0 };
   /** The instrument's tuning sets the range of notes it listens for. */
   private tuning: TuningId = "standard";
+  private wizard: CalibrationWizard | null = null;
 
   constructor(
     private input: AudioInputPlatform,
@@ -85,7 +88,7 @@ export class AudioInputPanel {
       settings.set(GATE_KEY, gate.checked);
       this.setBand(this.bandOut);
     };
-    $("calibrate").onclick = () => void this.calibrate();
+    $("calibrate").onclick = () => this.calibrate();
     void this.fillDevices(settings.get<string>(DEVICE_KEY) ? "off-but-remembered" : null);
   }
 
@@ -230,6 +233,7 @@ export class AudioInputPanel {
   }
 
   private emit(e: ListenerEvent): void {
+    this.onEvent?.(e);
     if (e.kind === "on") this.onNote(true, e.note, e.vel, e.time, e.place);
     else this.onNote(false, e.note, 0, e.time);
   }
@@ -274,63 +278,22 @@ export class AudioInputPanel {
 
   // ---------- calibration ----------
 
-  private async calibrate(): Promise<void> {
-    const L = this.listener;
-    if (!L) return;
-    const btn = $<HTMLButtonElement>("calibrate");
-    const say = (s: string) => ($("calibration-step").textContent = s);
-    btn.disabled = true;
-    const listen = async (seconds: number, label: string): Promise<LevelTake & { onsetTimes: number[] }> => {
-      const take = { levels: [] as number[], peaks: [] as number[], onsetTimes: [] as number[] };
-      const before = L.onsets.length;
-      this.tap = () => take.levels.push(L.levelDb);
-      for (let s = seconds; s > 0; s--) {
-        say(`${label} (${s})`);
-        await new Promise((r) => setTimeout(r, 1000));
-      }
-      this.tap = null;
-      for (const o of L.onsets.slice(before)) {
-        take.peaks.push(o.peakDb);
-        take.onsetTimes.push(o.time);
-      }
-      return take;
-    };
-    try {
-      // Hear everything while calibrating.
-      const base = { ...L.cal, gateDb: -90 };
-      L.cal = base;
-      const silence = await listen(2, "Stay quiet");
-      const soft = await listen(4, "Play softly: single notes and light strums");
-      const hard = await listen(4, "Now play hard");
-      const cal = calibrateLevels(silence.levels, soft, hard, { ...DEFAULT_CALIBRATION, latency: this.handle?.latency ?? 0 });
-      L.cal = { ...cal, gateDb: Math.min(cal.gateDb, -60) };
-      say("Timing: play one short note on each click (or wait to skip)");
-      const ctx = this.audio();
-      const start = ctx.currentTime + 1.5;
-      const clicks = Array.from({ length: 8 }, (_, i) => start + i * 0.6);
-      for (const t of clicks) click(ctx, t);
-      const taps = await listen(Math.ceil(1.5 + 8 * 0.6 + 0.5), "Play on each click");
-      const lat = latencyFromTaps(clicks, taps.onsetTimes, this.outputLatency());
-      const stored = this.settings.get<Stored>(CAL_KEY) ?? {};
-      stored[this.calKey] = lat === null ? { ...cal } : { ...cal, latency: lat, tapped: true };
-      this.settings.set(CAL_KEY, stored);
-      say(lat === null ? "Done (timing skipped: the browser's input delay is used)." : "Done.");
-    } finally {
-      this.tap = null;
-      this.applyCalibration();
-      btn.disabled = !this.active;
-    }
+  private calibrate(): void {
+    this.wizard ??= new CalibrationWizard({
+      listener: () => this.listener,
+      setTap: (fn) => (this.tap = fn),
+      audio: this.audio,
+      outputLatency: () => this.outputLatency(),
+      inputLatency: () => this.handle?.latency ?? 0,
+      clipping: () => performance.now() < this.clipUntil,
+      save: (cal, latency) => {
+        const stored = this.settings.get<Stored>(CAL_KEY) ?? {};
+        stored[this.calKey] = latency === null ? { ...cal } : { ...cal, latency, tapped: true };
+        this.settings.set(CAL_KEY, stored);
+        $("calibration-step").textContent = "Calibrated.";
+      },
+      restore: () => this.applyCalibration(),
+    });
+    this.wizard.open();
   }
-}
-
-function click(ctx: AudioContext, t: number): void {
-  const o = ctx.createOscillator();
-  const g = ctx.createGain();
-  o.frequency.value = 1500;
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(0.4, t + 0.002);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
-  o.connect(g).connect(ctx.destination);
-  o.start(t);
-  o.stop(t + 0.06);
 }
