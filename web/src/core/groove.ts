@@ -256,6 +256,8 @@ function parseBassToken(t: string): { deg: string; octave: number; accent: boole
 
 function walkBar(ctx: BarContext, st: BassState, rand: Rand): NoteEvent[] {
   const { slots, bpb, genre } = ctx;
+  // The band that plays the performed harmony knows a b9 has no natural 9 (policy version 3).
+  const scaleGenre = ctx.harmony ? genre.id : undefined;
   const out: NoteEvent[] = [];
   const twoFeel = ctx.feel === "half_time";
   const beats = twoFeel ? Array.from({ length: Math.ceil(bpb / 2) }, (_, i) => i * 2) : Array.from({ length: bpb }, (_, i) => i);
@@ -270,12 +272,12 @@ function walkBar(ctx: BarContext, st: BassState, rand: Rand): NoteEvent[] {
     if (Math.abs(b - slot.start) < EPS) note = nearest(chord.bass, st.last, BASS_LO, 50);
     else if (lastBeforeChange) {
       const tNote = nearest(target.bass, st.last, BASS_LO, 50);
-      note = approachNote(tNote, st.last, genre.bass.approach === "chromatic" ? "mixed" : genre.bass.approach, rand, target, genre.id);
+      note = approachNote(tNote, st.last, genre.bass.approach === "chromatic" ? "mixed" : genre.bass.approach, rand, target, scaleGenre);
     } else {
       // Step through the chord scale toward the next target, preferring chord tones.
       const tNote = nearest(target.bass, st.last, BASS_LO, 50);
       const dir = Math.sign(tNote - st.last) || (rand() < 0.5 ? 1 : -1);
-      const scale = chordScale(chord, genre.id).map((s) => (chord.root + s) % 12);
+      const scale = chordScale(chord, scaleGenre).map((s) => (chord.root + s) % 12);
       const tones = [0, degreeSemis(chord, "3"), degreeSemis(chord, "5"), degreeSemis(chord, "7")].map((s) => (chord.root + s) % 12);
       const cands: number[] = [];
       for (let n = st.last - 5; n <= st.last + 5; n++) {
@@ -299,6 +301,7 @@ function walkBar(ctx: BarContext, st: BassState, rand: Rand): NoteEvent[] {
 function bassBar(ctx: BarContext, st: BassState, rand: Rand): NoteEvent[] {
   const { slots, bpb, genre, level } = ctx;
   const g = genre.bass;
+  const scaleGenre = ctx.harmony ? genre.id : undefined;
   if (ctx.kind === "count_in") {
     if (!ctx.firstChord || !genre.drums.pickup) return [];
     const tNote = bassNote(ctx.firstChord);
@@ -323,7 +326,7 @@ function bassBar(ctx: BarContext, st: BassState, rand: Rand): NoteEvent[] {
       else if (deg === "N") note = bassNote(chordAfter(slots, s.start, ctx.next) ?? chord);
       else if (deg === "A") {
         const target = chordAfter(slots, s.start, ctx.next) ?? chord;
-        note = approachNote(nearest(target.bass, st.last), st.last, g.approach, rand, target, genre.id);
+        note = approachNote(nearest(target.bass, st.last), st.last, g.approach, rand, target, scaleGenre);
       } else if (deg === "R" || deg === "1") note = fold(bassNote(chord) + octave);
       else note = fold(bassRoot(chord) + degreeSemis(chord, deg) + octave);
       out.push({ start: s.start, dur, note, vel: vel(v), part: "bass" });
@@ -335,9 +338,9 @@ function bassBar(ctx: BarContext, st: BassState, rand: Rand): NoteEvent[] {
       const lastSlot = slots[slots.length - 1];
       const target = nearest(next.bass, st.last);
       const lastNote = [...out].reverse().find((e) => e.start >= Math.max(bpb - 1, lastSlot.start + 0.5) - EPS && e.vel > 50);
-      if (lastNote && lastNote.note % 12 !== target % 12) lastNote.note = approachNote(target, st.last, g.approach, rand, next, genre.id);
+      if (lastNote && lastNote.note % 12 !== target % 12) lastNote.note = approachNote(target, st.last, g.approach, rand, next, scaleGenre);
       else if (!lastNote && level >= 1 && !out.some((e) => e.start >= bpb - 0.5 - EPS))
-        out.push({ start: bpb - 0.5, dur: 0.45, note: approachNote(target, st.last, g.approach, rand, next, genre.id), vel: vel(80 * LEVEL_GAIN[level]), part: "bass" });
+        out.push({ start: bpb - 0.5, dur: 0.45, note: approachNote(target, st.last, g.approach, rand, next, scaleGenre), vel: vel(80 * LEVEL_GAIN[level]), part: "bass" });
     }
   }
   if (ctx.ending) {

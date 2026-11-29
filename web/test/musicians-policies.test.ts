@@ -9,7 +9,7 @@ import { NoteTracker } from "../src/core/features";
 import { getGenre } from "../src/core/genres";
 import { loadGenre } from "../src/core/genre";
 import { DRUM, GrooveGenerator, realizeRole } from "../src/core/groove";
-import { Ensemble, LISTENING_VERSION, MUSICIAN_VERSIONS, PASS_THROUGH_VERSION, passThrough, type Draft, type DraftInput, type Observation, type Policies, type RoleIntention } from "../src/core/musicians";
+import { Ensemble, HARMONY_VERSION, LISTENING_VERSION, MUSICIAN_VERSIONS, PASS_THROUGH_VERSION, passThrough, type Draft, type DraftInput, type Observation, type Policies, type RoleIntention } from "../src/core/musicians";
 import { findFigure, LISTENING_POLICIES, policiesFor } from "../src/core/policies";
 import { rngFor } from "../src/core/rand";
 import { replaySession, SessionRecorder } from "../src/core/session";
@@ -471,10 +471,11 @@ describe("the foreground", () => {
 });
 
 describe("the policies of each version", () => {
-  it("version 1 is the pass-through, version 2 listens", () => {
+  it("version 1 is the pass-through, version 2 listens, version 3 listens and agrees on the harmony", () => {
     expect(policiesFor(PASS_THROUGH_VERSION)).toEqual({});
     expect(Object.keys(policiesFor(LISTENING_VERSION)).sort()).toEqual(["bass", "chords", "drums"]);
-    expect(MUSICIAN_VERSIONS).toEqual([PASS_THROUGH_VERSION, LISTENING_VERSION]);
+    expect(policiesFor(HARMONY_VERSION)).toBe(policiesFor(LISTENING_VERSION));
+    expect(MUSICIAN_VERSIONS).toEqual([PASS_THROUGH_VERSION, LISTENING_VERSION, HARMONY_VERSION]);
   });
 
   it("only drums, bass and keys have listening policies; the others keep their groove", () => {

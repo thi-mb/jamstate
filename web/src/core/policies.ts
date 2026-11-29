@@ -4,9 +4,10 @@
 // they share. A policy never reads another role's intention: it reads the
 // player, and the coordinator makes the plan.
 
+import { proposeHarmony } from "./harmony";
 import { HISTORY_BARS, LISTENING_VERSION, MIN_RECURRING, passThrough, type Policies, type Policy, type Snapshot } from "./musicians";
 
-/** The policies of a version: 1 keeps every groove; 2 listens. */
+/** The policies of a version: 1 keeps every groove; 2 listens; 3 listens and takes part in the band's harmony. */
 export function policiesFor(version: number): Policies {
   return version >= LISTENING_VERSION ? LISTENING_POLICIES : {};
 }
@@ -147,14 +148,24 @@ const drums: Policy = (snap, memory) => {
 /**
  * Bass: keep the riff, whatever the player does with it. The bass listens to
  * the kick the drummer agrees, not to the player's figure: its alternative is
- * to land its attacks on that kick.
+ * to land its attacks on that kick. From version 3 it also says what the
+ * player's last passes ask of the harmony, and the coordinator settles it with
+ * the keys (the bass keeps the written root unless both propose another).
  */
-const bass: Policy = (snap, memory) => ({ ...passThrough("bass")(snap, memory)!, alternative: "align" });
+const bass: Policy = (snap, memory) => {
+  const harmony = proposeHarmony(snap);
+  return { ...passThrough("bass")(snap, memory)!, alternative: "align", ...(harmony ? { harmony } : {}) };
+};
 
 /**
  * Keys: ordinary comping. When the plan gives another role the foreground,
  * the alternative leaves that stretch of the bar open and plays the rest.
+ * From version 3 it proposes the same harmony the bass does, from the same
+ * snapshot.
  */
-const keys: Policy = (snap, memory) => ({ ...passThrough("chords")(snap, memory)!, alternative: "clear" });
+const keys: Policy = (snap, memory) => {
+  const harmony = proposeHarmony(snap);
+  return { ...passThrough("chords")(snap, memory)!, alternative: "clear", ...(harmony ? { harmony } : {}) };
+};
 
 export const LISTENING_POLICIES: Policies = { drums, bass, chords: keys };

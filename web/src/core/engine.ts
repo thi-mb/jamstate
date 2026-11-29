@@ -11,7 +11,8 @@ import { getGenre } from "./genres";
 import { GrooveGenerator } from "./groove";
 import { DEFAULT_PERSONALITY, leadingStyle, type LeadingStyle, type Personality } from "./leading";
 import { describeMove, parseMove, type Move } from "./moves";
-import { Ensemble, HISTORY_BARS, MUSICIAN_VERSIONS, MUSICIANS_VERSION, PASS_THROUGH_VERSION, type BreakCue, type CommitRecord, type Draft, type Hearing, type Memories, type Policies } from "./musicians";
+import { Ensemble, HARMONY_BARS, HARMONY_VERSION, HISTORY_BARS, MUSICIAN_VERSIONS, MUSICIANS_VERSION, PASS_THROUGH_VERSION, type BreakCue, type CommitRecord, type Draft, type Hearing, type Memories, type Policies, type SlotSpan } from "./musicians";
+import { performedContext } from "./harmony";
 import { policiesFor } from "./policies";
 import { barHash, rngFor } from "./rand";
 import { Soloist, type Solo } from "./solo";
@@ -111,6 +112,8 @@ export interface BarContext {
   firstChord: Chord | null;
   /** Drums are out but a stinger still plays: drums generate the stinger alone. */
   stingersOnly?: boolean;
+  /** The band plays the performed harmony (policy version 3): `slots` are the chords it agreed on, and its scales know a b9. */
+  harmony?: boolean;
 }
 
 /**
@@ -165,6 +168,15 @@ export interface BarPlan {
   liveHarmony?: boolean;
   /** What the musicians left behind when this bar was published (v0.7.1); missing when they're off. */
   commit?: CommitRecord;
+  /**
+   * The chords every reader should hear and show for the bar (policy version 3):
+   * the performed slots with their beat spans, which are the written ones
+   * unless the band agreed on something else. Without it, a reader keeps to
+   * `chords` and the chart as before.
+   */
+  slots?: SlotSpan[];
+  /** The written slots, when the performed ones differ; the source chart is never changed. */
+  referenceSlots?: SlotSpan[];
 }
 
 /**
@@ -184,6 +196,7 @@ export type Control =
   | { at: number; kind: "trade"; on: boolean }
   | { at: number; kind: "solo"; solo: Solo | null }
   | { at: number; kind: "musicians"; on: boolean; version?: number }
+  | { at: number; kind: "substitutions"; on: boolean }
   | { at: number; kind: "chord"; chord: string; next?: string | null; key?: string | null };
 
 /**
@@ -326,6 +339,8 @@ export class Engine {
   private musiciansOn = false;
   /** The policy version the musicians play, when on. */
   private musiciansVersion = MUSICIANS_VERSION;
+  /** The player allows chord substitutions (v0.7.1, off by default): the band may take a root other than the written one where the genre permits. */
+  private substitutions = false;
   private customGenerator: boolean;
   /** Policies handed in (tests), which stand in for the version's own. */
   private customPolicies: Policies | undefined;
@@ -423,6 +438,18 @@ export class Engine {
       this.ensemble.use(this.customPolicies ?? policiesFor(version));
     }
     this.musiciansOn = on;
+  }
+
+  /** Chord substitutions allowed or not, from the next bar on. Recorded, so a replay changes the band at the same bar. */
+  setSubstitutions(on: boolean): void {
+    if (on === this.substitutions) return;
+    this.controls.push({ at: this.bar, kind: "substitutions", on });
+    this.substitutions = on;
+  }
+
+  /** Whether the player has allowed chord substitutions. */
+  get allowsSubstitutions(): boolean {
+    return this.substitutions;
   }
 
   /** The genre's leading taste with the personality applied (supportive when none is set). */
@@ -820,6 +847,7 @@ export class Engine {
       else if (c.kind === "trade") this.setTrading(c.on);
       else if (c.kind === "solo") this.setSolo(c.solo);
       else if (c.kind === "musicians") this.setMusicians(c.on, c.version ?? PASS_THROUGH_VERSION);
+      else if (c.kind === "substitutions") this.setSubstitutions(c.on);
       else if (c.kind === "chord") this.setLiveChord(c.chord, c.next, c.key);
       else this.setSwing(c.swing);
     }
@@ -867,8 +895,9 @@ export class Engine {
   private generate(ctx: BarContext, around: { trade?: Part | null; cue?: BreakCue | null } = {}): { notes: Partial<Record<Part, NoteEvent[] | null>>; draft: Draft | null } {
     if (!this.musiciansOn) return { notes: this.generator.generate(ctx), draft: null };
     const cutoff = this.cutoffFor(ctx.bar);
-    const observations = this.hearing?.observe(cutoff, cutoff - HISTORY_BARS * ctx.bpb) ?? [];
-    const draft = this.ensemble.draft(ctx, { trade: around.trade ?? null, cue: around.cue ?? null, trading: this.trading, cutoff, observations });
+    const harmony = this.musiciansVersion >= HARMONY_VERSION;
+    const observations = this.hearing?.observe(cutoff, cutoff - (harmony ? HARMONY_BARS : HISTORY_BARS) * ctx.bpb) ?? [];
+    const draft = this.ensemble.draft(ctx, { trade: around.trade ?? null, cue: around.cue ?? null, trading: this.trading, cutoff, observations, harmony, live: this.liveChord !== null, allowSubstitutions: this.substitutions });
     return { notes: { ...draft.events }, draft };
   }
 
@@ -1039,7 +1068,7 @@ export class Engine {
     });
     const soloing = solo && this.lineup.includes(solo.part) ? solo : null;
     const { notes: generated, draft } = this.generate(soloing ? { ...ctx, parts: parts.filter((p) => p !== soloing.part) } : ctx, { trade: soloing?.part ?? null, cue: brk });
-    if (soloing) generated[soloing.part] = this.soloist.bar(ctx, soloing, this.bar - soloing.from);
+    if (soloing) generated[soloing.part] = this.soloist.bar(draft && this.musiciansVersion >= HARMONY_VERSION ? performedContext(ctx, draft.plan.slots) : ctx, soloing, this.bar - soloing.from);
     const repeated: Part[] = [];
     const byPart: Partial<Record<Part, NoteEvent[]>> = {};
     for (const p of parts) {
@@ -1087,7 +1116,14 @@ export class Engine {
       solo: soloing ? { part: soloing.part, bar: this.bar - soloing.from, of: soloing.bars } : null,
       ...(this.liveKey ? { key: this.liveKey } : {}),
       ...(this.liveChord ? { liveHarmony: true } : {}),
+      ...(draft && this.musiciansVersion >= HARMONY_VERSION ? performedOf(draft) : {}),
       ...this.publish(draft, events),
     };
   }
+}
+
+/** The performed chords of a bar the band played from version 3 on: what every reader hears, and the written ones when they differ. */
+function performedOf(draft: Draft): Pick<BarPlan, "slots" | "referenceSlots"> {
+  const { plan } = draft;
+  return { slots: plan.slots.map((s) => ({ ...s })), ...(plan.reference ? { referenceSlots: plan.reference.map((s) => ({ ...s })) } : {}) };
 }

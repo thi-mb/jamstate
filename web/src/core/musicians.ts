@@ -16,21 +16,26 @@
 // Steps 2 and 3 are separate calls (propose, settle) so a test, or a provider
 // that answers late, can hand the coordinator intentions of its own.
 
+import type { SlotVoicing } from "./chart";
 import type { BarContext, BarKind } from "./engine";
 import { DRUM, initialMemory, realizeRole, type Realized } from "./groove";
+import { performedContext, settleHarmony, type HarmonyDecision, type Resolving } from "./harmony";
+import type { Substitution } from "./genre";
 import { rngFor } from "./rand";
 import { PARTS, type Feel, type NoteEvent, type Part, type Stinger } from "./types";
 
 /**
  * The policy versions this build plays. 1 keeps every groove (the pass-through);
- * 2 adds the listening policies of drums, bass and keys. A recording names the
- * version it was made with, and a build plays every version it knows.
+ * 2 adds the listening policies of drums, bass and keys; 3 adds the harmony the
+ * band agrees on (the performed slots). A recording names the version it was
+ * made with, and a build plays every version it knows.
  */
 export const PASS_THROUGH_VERSION = 1;
 export const LISTENING_VERSION = 2;
-export const MUSICIAN_VERSIONS: readonly number[] = [PASS_THROUGH_VERSION, LISTENING_VERSION];
+export const HARMONY_VERSION = 3;
+export const MUSICIAN_VERSIONS: readonly number[] = [PASS_THROUGH_VERSION, LISTENING_VERSION, HARMONY_VERSION];
 /** The policy version a new session starts on. */
-export const MUSICIANS_VERSION = LISTENING_VERSION;
+export const MUSICIANS_VERSION = HARMONY_VERSION;
 
 /**
  * What a role does with its bar: keep its groove, rest, or one of the actions
@@ -79,11 +84,40 @@ export interface RoleMemory {
 
 export type Memories = Partial<Record<Part, RoleMemory>>;
 
-/** A chord and the beats it sounds for. */
+/**
+ * A chord and the beats it sounds for. A performed slot (increment 3) may say
+ * how the compers voice it: the guide tones alone, the guide tones with a b9
+ * on top, or the chord a b9 resolves to, with `from` the pitch class of the b9.
+ */
 export interface SlotSpan {
   start: number;
   dur: number;
   chord: string;
+  voicing?: SlotVoicing;
+  from?: number;
+}
+
+/** A bar already published, as the band was written to play it: what a cadence coming round again is recognised by (increment 3). */
+export interface PastBar {
+  bar: number;
+  slots: SlotSpan[];
+  next: string | null;
+}
+
+/**
+ * A change to the written harmony that a role proposes (increment 3): the
+ * written chord coloured with a b9 ("colour"), a dominant a tritone away
+ * ("tritone"), or the written chord with the compers on its guide tones alone
+ * ("guide": what the band does when it can't take the player's substitute).
+ */
+export interface HarmonyChoice {
+  /** The slot of the bar's written chords it concerns. */
+  slot: number;
+  kind: "colour" | "tritone" | "guide";
+  /** What the slot is performed as (the written chord, for "guide"). */
+  chord: string;
+  reason: string;
+  evidence: string[];
 }
 
 /** One player note as the policies hear it (increment 2). Beats count from the start of bar 0. */
@@ -108,6 +142,8 @@ export interface Hearing {
 
 /** How many bars of the player's playing a snapshot carries: what a role could notice repeating. */
 export const HISTORY_BARS = 12;
+/** Version 3 looks further back, to the cadence's earlier passes: bars of the player's playing and of the band's own harmony. */
+export const HARMONY_BARS = 64;
 
 /** A break the player cued, which holds the drums and percussion out or alone. */
 export type BreakCue = "drums_break" | "drums_only";
@@ -125,7 +161,7 @@ export interface Snapshot {
   readonly barInPhrase: number;
   readonly phraseBars: number;
   readonly lastBarOfSection: boolean;
-  /** The bar's chords (the performed slots, once musicians can change them) and the written ones. */
+  /** The bar's chords as written (the reference): what a policy proposes changes to. The performed slots are the plan's. */
   readonly slots: readonly SlotSpan[];
   readonly referenceSlots: readonly SlotSpan[];
   /** The chord the next bar starts on (the tonic on an ending bar), null at the end of the form. */
@@ -148,6 +184,14 @@ export interface Snapshot {
   readonly observations: readonly Observation[];
   /** A foreground reply already sounded in this phrase (increment 2). */
   readonly answered: boolean;
+  /** Version 3: the roles may change the written harmony. */
+  readonly harmony: boolean;
+  /** Follow Me: the follower owns the harmony, and the roles play within the chords it accepted. */
+  readonly live: boolean;
+  /** The substitutions in force: what the player allows and the genre permits. Empty keeps every written root. */
+  readonly substitutions: readonly Substitution[];
+  /** The bars this one's cadence could have come round in before (version 3), oldest first. */
+  readonly past: readonly PastBar[];
 }
 
 /** What one role wants to do with the bar. */
@@ -168,6 +212,8 @@ export interface RoleIntention {
   /** A claim on the foreground: the stretch of the bar, and how many times the player's invitation has come round. */
   reply?: { from: number; to: number; recurring?: number };
   planned?: "fill" | "break";
+  /** Changes to the written harmony this role proposes (version 3). The coordinator settles them: the band plays one set of chords. */
+  harmony?: HarmonyChoice[];
   /** Observation ids behind the choice, and a short reason. */
   evidence?: string[];
   reason?: string;
@@ -179,6 +225,7 @@ export interface EnsemblePlan {
   id: string;
   bar: number;
   revision: number;
+  /** The performed slots: the written ones, unless the band agreed on something else (increment 3). */
   slots: SlotSpan[];
   active: Part[];
   heard: Part[];
@@ -186,6 +233,8 @@ export interface EnsemblePlan {
   actions: Partial<Record<Part, RoleAction>>;
   /** The written slots, when the performed ones differ (increment 3). */
   reference?: SlotSpan[];
+  /** What the band changed in the harmony and the observations behind each change (increment 3). */
+  harmony?: { slot: number; kind: HarmonyChoice["kind"]; evidence: string[] }[];
   /** The foreground window reserved for one role: the others leave it open (increment 2). */
   reply?: { role: Part; from: number; to: number };
   /** The kick accents the drummer settled on, in beats, for the bass to land on (increment 2). */
@@ -248,6 +297,9 @@ export interface Draft {
   fallbacks: Partial<Record<Part, FallbackCode>>;
   detail: Partial<Record<Part, string>>;
   cutoff?: number;
+  /** Version 3: this bar as written, for the cadences that come round later, and the b9 the next bar's chord is to be led down from. */
+  past?: PastBar;
+  resolving?: Resolving | null;
 }
 
 /** What the coordinator is given besides the bar's context. */
@@ -259,9 +311,16 @@ export interface DraftInput {
   /** The beat the player's input is read up to, and the notes available by then (increment 2). */
   cutoff?: number;
   observations?: readonly Observation[];
+  /** Version 3: the roles may change the written harmony; Follow Me's follower owns it; the player allows chord substitutions. */
+  harmony?: boolean;
+  live?: boolean;
+  allowSubstitutions?: boolean;
   /** Intentions to settle in place of asking the policies: a draft delivered late or for another bar (tests, a later provider). */
   intentions?: Partial<Record<Part, RoleIntention | null>>;
 }
+
+/** The roles that sound the chords' pitches: a change of root is theirs together. */
+const PITCHED: readonly Part[] = ["bass", "chords"];
 
 /** Actions a role takes because of what the plan settled for someone else, not on its own account. */
 const SUPPORTING: readonly RoleAction[] = ["clear", "align"];
@@ -332,6 +391,9 @@ export class Ensemble {
   private committedBar = -Infinity;
   /** The last published bar as it sounded, which the next snapshot offers. */
   private sounded: Partial<Record<Part, readonly NoteEvent[]>> = {};
+  /** The bars published as written (version 3), and the b9 the next bar's chord is to lead down from. */
+  private past: PastBar[] = [];
+  private resolving: Resolving | null = null;
   /** Told about a role that played nothing at all because even its groove failed. */
   private warn: (message: string) => void;
 
@@ -345,6 +407,8 @@ export class Ensemble {
   adopt(memory: Memories): void {
     this.memory = {};
     this.sounded = {};
+    this.past = [];
+    this.resolving = null;
     for (const p of PARTS) if (memory[p]) this.memory[p] = frozenCopy(memory[p]!);
   }
 
@@ -386,6 +450,9 @@ export class Ensemble {
       stingers: [...ctx.stingers], ending: !!ctx.ending, active, heard: [...active], trade: input.trade ?? null, trading: !!input.trading, cue: input.cue ?? null,
       recent: frozenCopy(this.sounded), ...(input.cutoff !== undefined ? { cutoff: input.cutoff } : {}),
       observations: this.heardBy(input), answered,
+      harmony: !!input.harmony, live: !!input.live,
+      substitutions: input.allowSubstitutions ? [...(ctx.genre.musicians?.substitutions ?? [])] : [],
+      past: input.harmony ? [...this.past] : [],
     }) as Snapshot;
   }
 
@@ -421,16 +488,29 @@ export class Ensemble {
    * plan, so it can't sound into a slot the plan reserved for another role.
    */
   settle(ctx: BarContext, snap: Snapshot, proposal: Proposal): Draft {
+    const harmony = snap.harmony && snap.kind === "play" ? settleHarmony(snap, proposal.intentions, this.resolving) : null;
+    const draft = this.realize(ctx, snap, proposal, harmony);
+    // A root change is the whole band's or nobody's: if a pitched role couldn't play it, the band plays the written chords.
+    if (harmony?.rootChange && PITCHED.some((r) => draft.plan.active.includes(r) && draft.fallbacks[r])) return this.realize(ctx, snap, proposal, settleHarmony(snap, proposal.intentions, this.resolving, { rootChange: false }));
+    return draft;
+  }
+
+  /** Steps 3 and 4 for the harmony settled: the plan, and every active role realized from it. */
+  private realize(ctx: BarContext, snap: Snapshot, proposal: Proposal, harmony: HarmonyDecision | null): Draft {
     const { intentions } = proposal;
     const fallbacks = { ...proposal.fallbacks };
     const detail = { ...proposal.detail };
     const active = [...snap.active];
-    const plan: EnsemblePlan = { id: `${ctx.bar}.${snap.revision}`, bar: ctx.bar, revision: snap.revision, slots: snap.slots.map((s) => ({ ...s })), active, heard: [...snap.heard], actions: {} };
+    // 2. Harmony (version 3): the reference slots stand unless the roles that sound them agree on a change. Each role plays
+    //    the performed chords; the written ones stay in the plan for whoever wants to compare.
+    const performed = harmony ? performedContext(ctx, harmony.slots) : ctx;
+    const plan: EnsemblePlan = { id: `${ctx.bar}.${snap.revision}`, bar: ctx.bar, revision: snap.revision, slots: (harmony?.slots ?? snap.slots).map((s) => ({ ...s })), active, heard: [...snap.heard], actions: {} };
+    if (harmony?.differs) plan.reference = snap.referenceSlots.map((s) => ({ ...s }));
+    if (harmony?.changes.length) plan.harmony = harmony.changes.map((c) => ({ ...c, evidence: [...c.evidence] }));
 
     // 1. Player controls, permitted and heard layers, trade ownership: whether this bar has room for anyone to take the
     //    foreground at all. A break, a trade, the count-in and the final hit belong to the arrangement and the player.
     const open = snap.kind === "play" && !snap.trading && snap.trade === null && snap.cue === null;
-    // 2. Harmony: the reference slots stand. (Performed slots come with the harmony options.)
     // 3. Kick and bass accents, and the drummer's declared fills and breaks. The kick the drummer plays is agreed as the
     //    drums are realized, below, for the bass to land on. A declared fill, or a stinger's, is the drummer's answer for
     //    the bar: nobody else claims the foreground against it.
@@ -458,7 +538,7 @@ export class Ensemble {
       let got: Realized | null = null;
       if (!fallbacks[role]) {
         try {
-          got = realizeRole(role, ctx, memory, { action: plan.actions[role]!, plan });
+          got = realizeRole(role, performed, memory, { action: plan.actions[role]!, plan });
         } catch (e) {
           fallbacks[role] = "realization_failed";
           detail[role] = why(e);
@@ -467,7 +547,7 @@ export class Ensemble {
       if (got) played[role] = got.played ?? plan.actions[role];
       else {
         try {
-          got = realizeRole(role, ctx, memory, { action: "keep", plan });
+          got = realizeRole(role, performed, memory, { action: "keep", plan });
           played[role] = got.played ?? "keep";
         } catch (e) {
           // Even the groove failed: this role is silent for the bar and remembers nothing new.
@@ -490,11 +570,16 @@ export class Ensemble {
       if (role === "drums" && played[role] !== "silent") plan.kick = kicksOf(got.events);
       if (played[role] === "catch") nextMemory[role] = { ...got.nextMemory, repliedAt: ctx.bar };
     }
-    const reason = reasonFor(plan, played);
+    const reason = [harmony?.reason, reasonFor(plan, played)].filter(Boolean).join("; ");
     if (reason) plan.reason = reason;
     if (!plan.kick?.length) delete plan.kick;
     deepFreeze(plan);
-    return { plan, events: sortedByParts(events), nextMemory: sortedByParts(nextMemory), played: sortedByParts(played), fallbacks: sortedByParts(fallbacks), detail: sortedByParts(detail), ...(snap.cutoff !== undefined ? { cutoff: snap.cutoff } : {}) };
+    const bare = (s: SlotSpan): SlotSpan => ({ start: s.start, dur: s.dur, chord: s.chord });
+    return {
+      plan, events: sortedByParts(events), nextMemory: sortedByParts(nextMemory), played: sortedByParts(played), fallbacks: sortedByParts(fallbacks), detail: sortedByParts(detail),
+      ...(snap.cutoff !== undefined ? { cutoff: snap.cutoff } : {}),
+      ...(snap.harmony && ctx.kind !== "count_in" ? { past: { bar: ctx.bar, slots: snap.referenceSlots.map(bare), next: snap.next }, resolving: harmony?.resolving ?? null } : {}),
+    };
   }
 
   /** The foreground claim that wins, if any is eligible: the genre's preference, then who has waited longest, then a seeded draw. */
@@ -582,6 +667,8 @@ export class Ensemble {
       memory[role] = this.memory[role];
     }
     this.sounded = frozenCopy(draft.events);
+    if (draft.past) this.past = [...this.past, frozenCopy(draft.past)].slice(-HARMONY_BARS);
+    this.resolving = draft.resolving ? frozenCopy(draft.resolving) : null;
     return {
       planId: plan.id, bar: plan.bar, plan, played: { ...draft.played }, memory, hash,
       ...(Object.keys(draft.fallbacks).length ? { fallbacks: { ...draft.fallbacks }, fallbackDetail: { ...draft.detail } } : {}),
