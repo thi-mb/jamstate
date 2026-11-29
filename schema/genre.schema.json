@@ -379,6 +379,17 @@
         },
         "taste": { "type": "string", "maxLength": 300, "description": "One sentence for LLM leaders." }
       }
+    },
+    "musicians": {
+      "description": "What the musicians prefer in this genre (v0.7.1, docs/v0.7.1-musician-policies.md). Without it: no role is preferred.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "answers": {
+          "description": "Who gets the foreground first when more than one role has a recurring invitation, most wanted first. A role not listed ranks after those that are, all alike.",
+          "type": "array", "uniqueItems": true, "items": { "enum": ["drums", "bass", "chords", "guitar", "pad", "percussion"] }
+        }
+      }
     }
   }
 }

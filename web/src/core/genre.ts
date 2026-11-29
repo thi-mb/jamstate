@@ -170,6 +170,13 @@ export interface GenrePack {
   listening: GenreListening;
   /** How the bandleader leads in this genre (v0.4, ADR-0021); packs without it get the defaults. */
   leading: GenreLeading;
+  /** What the musicians prefer in this genre (v0.7.1); packs without it get the defaults. */
+  musicians: GenreMusicians;
+}
+
+export interface GenreMusicians {
+  /** Who gets the foreground first when more than one role has a recurring invitation, most wanted first. A role not listed ranks after those that are, all alike. */
+  answers: Part[];
 }
 
 export interface GenreListening {
@@ -196,8 +203,21 @@ const isNum = (x: unknown, lo: number, hi: number): x is number => typeof x === 
 
 const TOP_KEYS = new Set([
   "format", "id", "name", "description", "parts", "band", "lineups", "mix", "feel", "humanize", "drums", "bass", "chords", "guitar", "pad", "percussion",
-  "ending", "forms", "progressions", "listening", "leading",
+  "ending", "forms", "progressions", "listening", "leading", "musicians",
 ]);
+
+function musiciansPack(raw: unknown, errs: string[]): GenreMusicians {
+  if (raw === undefined) return { answers: [] };
+  if (!isObj(raw)) return errs.push("musicians must be an object"), { answers: [] };
+  for (const k of Object.keys(raw)) if (k !== "answers") errs.push(`musicians: unknown field "${k}"`);
+  const a = raw.answers;
+  if (a === undefined) return { answers: [] };
+  if (!Array.isArray(a) || !a.every((p) => (ROLES as readonly string[]).includes(p as string)) || new Set(a).size !== a.length) {
+    errs.push(`musicians.answers must list each role from ${ROLES.join(", ")} at most once`);
+    return { answers: [] };
+  }
+  return { answers: a as Part[] };
+}
 
 function listeningPack(raw: unknown, errs: string[]): GenreListening {
   if (raw === undefined) return { scales: {}, outside: "hold", keyScales: {} };
@@ -555,6 +575,7 @@ export function loadGenre(raw: unknown): GenrePack {
     progressions: strings(raw.progressions, "progressions"),
     listening: listeningPack(raw.listening, errs),
     leading: leadingPack(raw.leading, errs),
+    musicians: musiciansPack(raw.musicians, errs),
   };
   if (errs.length) throw new GenreError(errs, typeof raw.id === "string" ? raw.id : undefined);
   return pack;
