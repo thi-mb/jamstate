@@ -11,7 +11,7 @@ import { getGenre } from "./genres";
 import { GrooveGenerator } from "./groove";
 import { DEFAULT_PERSONALITY, leadingStyle, type LeadingStyle, type Personality } from "./leading";
 import { describeMove, parseMove, type Move } from "./moves";
-import { Ensemble, MUSICIANS_VERSION, type CommitRecord, type Draft, type Memories, type Policies } from "./musicians";
+import { Ensemble, MUSICIAN_VERSIONS, MUSICIANS_VERSION, PASS_THROUGH_VERSION, type BreakCue, type CommitRecord, type Draft, type Memories, type Policies } from "./musicians";
 import { barHash, rngFor } from "./rand";
 import { Soloist, type Solo } from "./solo";
 import { noteName, parseChord, parseKey, type Chord } from "./theory";
@@ -179,7 +179,7 @@ export type Control =
   | { at: number; kind: "sensitivity"; sensitivity: number }
   | { at: number; kind: "trade"; on: boolean }
   | { at: number; kind: "solo"; solo: Solo | null }
-  | { at: number; kind: "musicians"; on: boolean }
+  | { at: number; kind: "musicians"; on: boolean; version?: number }
   | { at: number; kind: "chord"; chord: string; next?: string | null; key?: string | null };
 
 /**
@@ -233,6 +233,8 @@ export interface EngineOptions {
    * Musician policies (v0.7.1) from the first bar: each role plays through its
    * own policy and keeps its own memory. Left out (every session before
    * v0.7.1): the v0.7 generators. Later changes are recorded as controls.
+   * The version names the policy set; a version this build doesn't know is
+   * refused rather than played as another.
    */
   musicians?: { version: number };
   /** Policies to use in place of the pass-through, by role (tests; the musicians' own policies come later). */
@@ -251,6 +253,11 @@ interface Queued {
 interface Lockout {
   cue: Cue;
   until: number;
+}
+
+/** A musician policy version this build plays, or an error: a recording from a newer build is refused, not played as another. */
+function requireVersion(version: number): void {
+  if (!MUSICIAN_VERSIONS.includes(version)) throw new Error(`unknown musician policy version ${version} (this build plays ${MUSICIAN_VERSIONS.join(", ")})`);
 }
 
 export class Engine {
@@ -307,6 +314,9 @@ export class Engine {
   /** The musicians (v0.7.1): on, every role is drafted and published through the ensemble instead of the generator. */
   private ensemble: Ensemble;
   private musiciansOn = false;
+  /** The policy version the musicians play, when on. */
+  private musiciansVersion = MUSICIANS_VERSION;
+  private customGenerator: boolean;
   /** Follow Me mode (v0.7): live chord override for upcoming bars, plus predicted next chord and key. */
   private liveChord: string | null = null;
   private liveNextChord: string | null = null;
@@ -322,6 +332,7 @@ export class Engine {
     this.config = { ...DEFAULT_GOVERNOR, ...opts.config };
     this.seed = opts.seed ?? 1;
     this.generator = opts.generator ?? new GrooveGenerator();
+    this.customGenerator = !!opts.generator;
     this.genre = opts.genre ?? getGenre(chart.genre);
     this.swingOverride = opts.swing ?? null;
     this.intensity = opts.intensity ?? this.sectionAt(0).intensity ?? 0.5;
@@ -335,10 +346,17 @@ export class Engine {
     this.soloist = new Soloist(this.seed, chart);
     this.ensemble = new Ensemble({ policies: opts.policies });
     if (opts.musicians) {
-      if (opts.musicians.version !== MUSICIANS_VERSION) throw new Error(`unknown musician policy version ${opts.musicians.version} (this build plays ${MUSICIANS_VERSION})`);
+      requireVersion(opts.musicians.version);
+      this.requireOwnGenerator();
+      this.musiciansVersion = opts.musicians.version;
       this.musiciansOn = true;
     }
     this.applyLeading();
+  }
+
+  /** A part generator of the page's own can't be combined with the musicians: they play through realizeRole(), not a PartGenerator. */
+  private requireOwnGenerator(): void {
+    if (this.customGenerator) throw new Error("the musicians can't be combined with a custom part generator");
   }
 
   /** The musicians (v0.7.1) are playing, instead of the part generators. */
@@ -351,14 +369,19 @@ export class Engine {
    * is the bar it lands on). Role memory goes with the switch, so the next bar
    * plays on from where the last one left off.
    */
-  setMusicians(on: boolean): void {
-    if (on === this.musiciansOn) return;
-    this.controls.push({ at: this.bar, kind: "musicians", on });
+  setMusicians(on: boolean, version: number = MUSICIANS_VERSION): void {
+    if (on) {
+      requireVersion(version);
+      this.requireOwnGenerator();
+    }
+    if (on === this.musiciansOn && (!on || version === this.musiciansVersion)) return;
+    this.controls.push({ at: this.bar, kind: "musicians", on, ...(on ? { version } : {}) });
     const gen = this.generator;
-    if (gen.memory) {
+    if (gen.memory && on !== this.musiciansOn) {
       if (on) this.ensemble.adopt(gen.memory);
       else gen.memory = { ...this.ensemble.memory };
     }
+    if (on) this.musiciansVersion = version;
     this.musiciansOn = on;
   }
 
@@ -756,7 +779,7 @@ export class Engine {
       else if (c.kind === "sensitivity") this.setSensitivity(c.sensitivity);
       else if (c.kind === "trade") this.setTrading(c.on);
       else if (c.kind === "solo") this.setSolo(c.solo);
-      else if (c.kind === "musicians") this.setMusicians(c.on);
+      else if (c.kind === "musicians") this.setMusicians(c.on, c.version ?? PASS_THROUGH_VERSION);
       else if (c.kind === "chord") this.setLiveChord(c.chord, c.next, c.key);
       else this.setSwing(c.swing);
     }
@@ -801,9 +824,9 @@ export class Engine {
    * never miss: a role that can't deliver plays its fallback groove, so a
    * policy bar has no repeated part.
    */
-  private generate(ctx: BarContext, trade: Part | null = null): { notes: Partial<Record<Part, NoteEvent[] | null>>; draft: Draft | null } {
+  private generate(ctx: BarContext, around: { trade?: Part | null; cue?: BreakCue | null } = {}): { notes: Partial<Record<Part, NoteEvent[] | null>>; draft: Draft | null } {
     if (!this.musiciansOn) return { notes: this.generator.generate(ctx), draft: null };
-    const draft = this.ensemble.draft(ctx, { trade });
+    const draft = this.ensemble.draft(ctx, { trade: around.trade ?? null, cue: around.cue ?? null, trading: this.trading });
     return { notes: { ...draft.events }, draft };
   }
 
@@ -972,7 +995,7 @@ export class Engine {
       ending: tonic ? { tonic, ringBeats: this.genre.ending.ringBeats } : null,
     });
     const soloing = solo && this.lineup.includes(solo.part) ? solo : null;
-    const { notes: generated, draft } = this.generate(soloing ? { ...ctx, parts: parts.filter((p) => p !== soloing.part) } : ctx, soloing?.part ?? null);
+    const { notes: generated, draft } = this.generate(soloing ? { ...ctx, parts: parts.filter((p) => p !== soloing.part) } : ctx, { trade: soloing?.part ?? null, cue: brk });
     if (soloing) generated[soloing.part] = this.soloist.bar(ctx, soloing, this.bar - soloing.from);
     const repeated: Part[] = [];
     const byPart: Partial<Record<Part, NoteEvent[]>> = {};

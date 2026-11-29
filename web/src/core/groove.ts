@@ -9,7 +9,7 @@
 
 import type { ChordSlot } from "./chart";
 import type { BarContext, PartGenerator } from "./engine";
-import type { Memories, RoleAction, RoleMemory } from "./musicians";
+import type { Memories, RoleDirective, RoleMemory } from "./musicians";
 import { drumSteps, placeSteps, type Step } from "./pattern";
 import type { CompPack, CompVoicing, DrumLine, DrumLines, Fill, GenrePack, PercLine, PercLines, Variant } from "./genre";
 import { pickWeighted, rngFor } from "./rand";
@@ -500,9 +500,13 @@ const ROLES: Record<Part, RoleGen> = {
  *
  * An intentional rest is an empty bar. It skips the pattern altogether, and
  * with it compBar's hit on a chord change the pattern left empty.
+ *
+ * `directive` is what the ensemble settled for this role: the action, and the
+ * plan it belongs to, which carries the parameters (a window left open, an
+ * accent to land on). Left out, the role keeps its groove.
  */
-export function realizeRole(part: Part, ctx: BarContext, memory: RoleMemory = initialMemory(part), action: RoleAction = "keep"): { events: NoteEvent[]; nextMemory: RoleMemory } {
-  if (action === "rest") return { events: [], nextMemory: memory };
+export function realizeRole(part: Part, ctx: BarContext, memory: RoleMemory = initialMemory(part), directive: RoleDirective = {}): { events: NoteEvent[]; nextMemory: RoleMemory } {
+  if (directive.action === "rest") return { events: [], nextMemory: memory };
   // Pattern choice is keyed by where we are in the section, so a section keeps its character;
   // everything else (ghosts, approaches) by the absolute bar.
   const pick = rngFor(ctx.seed, "pattern", part, ctx.genre.id, ctx.section, ctx.barInSection, ctx.level, ctx.feel);
