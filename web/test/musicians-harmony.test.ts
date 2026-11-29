@@ -303,3 +303,64 @@ describe("every reader hears the band's chords", () => {
     expect(jam(held, { version: PASS_THROUGH_VERSION, bars: 12 }).plans.some((p) => p.slots)).toBe(false);
   });
 });
+
+describe("a bar with two chords", () => {
+  // Every bar splits the chord at beat 2; the second bar's first chord has an explicit slash bass, and so has the first bar's second.
+  const SPLIT = (genre: string): ChartJSON => ({
+    version: "0.2", title: "Split", bpm: 100, time_sig: "4/4", key: "C major", genre, phrase_bars: 4,
+    sections: [{ name: "A", bars: 4, chords: ["Dm7 G7/B", "Cmaj7/E Am7", "Fmaj7 G7", "C"] }],
+    form: ["A"],
+  });
+  const PITCHED: Part[] = ["bass", "chords", "guitar", "pad"];
+  const LINEUP: Part[] = ["drums", ...PITCHED];
+
+  /** What a chord is made of for the comping parts: its tones, and the extensions the packs add. */
+  const allowed = (symbol: string) => {
+    const c = parseChord(symbol);
+    const tones = c.intervals.map((i) => c.root + i);
+    const minor = c.intervals.includes(3) && !c.intervals.includes(4);
+    return new Set([...tones, c.root + 2, c.root + (minor ? 5 : 9)].map((n) => n % 12));
+  };
+
+  for (const genre of ["jazz", "funk"]) {
+    const got = jam(quiet, { raw: SPLIT(genre), band: LINEUP, bars: 4, genre });
+
+    it(`has every pitched role play the chord of the slot it is in, on both sides of the boundary (${genre})`, () => {
+      for (const p of got.plans) {
+        expect(p.slots!.length === p.chords.length).toBe(true);
+        for (const role of PITCHED) {
+          const events = part(p, role);
+          expect(events.length).toBeGreaterThan(0);
+          for (const slot of p.slots!) {
+            // What starts in the slot, except its last beat (the last half beat at the end of the bar), where a hit may push
+            // the next chord early and the bass may approach it.
+            const inside = events.filter((e) => e.start >= slot.start - 0.1 && e.start < slot.start + slot.dur - (slot.start + slot.dur < BPB ? 1.1 : 0.6));
+            const ok = allowed(slot.chord);
+            // Anything that sounds in the slot is the slot's, not the other chord's.
+            for (const e of inside) if (!ok.has(e.note % 12) && !(role === "bass" && parseChord(slot.chord).bass === e.note % 12)) throw new Error(`${genre} bar ${p.bar} ${role}: note ${e.note % 12} at ${e.start.toFixed(2)} is not in ${slot.chord}`);
+          }
+        }
+      }
+    });
+
+    it(`has the bass on the slash note of its slot (${genre})`, () => {
+      const first = (p: BarPlan, from: number, to: number) => part(p, "bass").filter((e) => e.start >= from - 0.1 && e.start < to).sort((a, b) => a.start - b.start)[0];
+      // G7/B from beat 2 of the first bar, Cmaj7/E from the start of the second.
+      expect(first(got.plans[0], 2, 4).note % 12).toBe(11);
+      expect(first(got.plans[1], 0, 2).note % 12).toBe(4);
+      expect(first(got.plans[1], 2, 4).note % 12).toBe(9);
+      expect(first(got.plans[2], 2, 4).note % 12).toBe(7);
+    });
+
+    it(`has nothing of the first chord sound on into the second (${genre})`, () => {
+      for (const p of got.plans) {
+        const boundary = p.slots!.length > 1 ? p.slots![1].start : null;
+        if (boundary === null) continue;
+        for (const role of ["chords", "guitar", "pad"] as Part[]) {
+          // A hit that began before the boundary is over by it, to a hair of the humanising.
+          for (const e of part(p, role)) if (e.start < boundary - 0.1) expect(e.start + e.dur).toBeLessThanOrEqual(boundary + 0.15);
+        }
+      }
+    });
+  }
+});
