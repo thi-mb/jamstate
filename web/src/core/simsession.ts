@@ -32,6 +32,7 @@ export function recordSimSession(chartJson: ChartJSON, script: string, opts: Sim
   const sim = new SimPlayer(seed & 0xffff);
   const modes = parseScript(script);
   const tracker = new NoteTracker();
+  engine.listenTo(tracker);
   const plans: BarPlan[] = [];
   const total = modes.length + c.countIn;
   const commit = () => {

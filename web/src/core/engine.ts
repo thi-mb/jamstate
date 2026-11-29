@@ -11,11 +11,14 @@ import { getGenre } from "./genres";
 import { GrooveGenerator } from "./groove";
 import { DEFAULT_PERSONALITY, leadingStyle, type LeadingStyle, type Personality } from "./leading";
 import { describeMove, parseMove, type Move } from "./moves";
-import { Ensemble, MUSICIAN_VERSIONS, MUSICIANS_VERSION, PASS_THROUGH_VERSION, type BreakCue, type CommitRecord, type Draft, type Memories, type Policies } from "./musicians";
+import { Ensemble, HISTORY_BARS, MUSICIAN_VERSIONS, MUSICIANS_VERSION, PASS_THROUGH_VERSION, type BreakCue, type CommitRecord, type Draft, type Hearing, type Memories, type Policies } from "./musicians";
 import { barHash, rngFor } from "./rand";
 import { Soloist, type Solo } from "./solo";
 import { noteName, parseChord, parseKey, type Chord } from "./theory";
 import { clamp, levelFor, type Feel, type NoteEvent, type Part, type Stinger } from "./types";
+
+/** Seconds before the last beat of a bar that the next bar is prepared (the transport's own lookahead). */
+export const DEFAULT_LOOKAHEAD = 0.1;
 
 /** Governor rules. Starting points, to be tuned by ear (see docs/decisions). */
 export interface GovernorConfig {
@@ -239,6 +242,12 @@ export interface EngineOptions {
   musicians?: { version: number };
   /** Policies to use in place of the pass-through, by role (tests; the musicians' own policies come later). */
   policies?: Policies;
+  /**
+   * Seconds before the last beat of a bar that the transport prepares the next
+   * one: with the tempo, where the player's input is cut off for the musicians.
+   * The transport's default is the same.
+   */
+  lookahead?: number;
 }
 
 interface Queued {
@@ -317,6 +326,10 @@ export class Engine {
   /** The policy version the musicians play, when on. */
   private musiciansVersion = MUSICIANS_VERSION;
   private customGenerator: boolean;
+  /** Where the musicians hear the player (v0.7.1), and the tempo of the bar last prepared. */
+  private hearing: Hearing | null = null;
+  private lookahead: number;
+  private lastBarBpm: number | null = null;
   /** Follow Me mode (v0.7): live chord override for upcoming bars, plus predicted next chord and key. */
   private liveChord: string | null = null;
   private liveNextChord: string | null = null;
@@ -333,6 +346,7 @@ export class Engine {
     this.seed = opts.seed ?? 1;
     this.generator = opts.generator ?? new GrooveGenerator();
     this.customGenerator = !!opts.generator;
+    this.lookahead = opts.lookahead ?? DEFAULT_LOOKAHEAD;
     this.genre = opts.genre ?? getGenre(chart.genre);
     this.swingOverride = opts.swing ?? null;
     this.intensity = opts.intensity ?? this.sectionAt(0).intensity ?? 0.5;
@@ -357,6 +371,24 @@ export class Engine {
   /** A part generator of the page's own can't be combined with the musicians: they play through realizeRole(), not a PartGenerator. */
   private requireOwnGenerator(): void {
     if (this.customGenerator) throw new Error("the musicians can't be combined with a custom part generator");
+  }
+
+  /**
+   * Where the musicians hear the player. Pass the same tracker the conductor
+   * reads: reading it for the musicians takes nothing away from the conductor.
+   */
+  listenTo(hearing: Hearing | null): void {
+    this.hearing = hearing;
+  }
+
+  /**
+   * The beat the player's input is read up to for bar `bar`: the start of the
+   * last beat of the bar before it, less the lookahead at that bar's tempo.
+   * That is when the transport asks for the bar, so what the player has
+   * played by then is what can shape it, live and in every replay alike.
+   */
+  cutoffFor(bar: number): number {
+    return bar * this.chart.beatsPerBar - 1 - (this.lookahead * (this.lastBarBpm ?? this.bpm)) / 60;
   }
 
   /** The musicians (v0.7.1) are playing, instead of the part generators. */
@@ -826,7 +858,9 @@ export class Engine {
    */
   private generate(ctx: BarContext, around: { trade?: Part | null; cue?: BreakCue | null } = {}): { notes: Partial<Record<Part, NoteEvent[] | null>>; draft: Draft | null } {
     if (!this.musiciansOn) return { notes: this.generator.generate(ctx), draft: null };
-    const draft = this.ensemble.draft(ctx, { trade: around.trade ?? null, cue: around.cue ?? null, trading: this.trading });
+    const cutoff = this.cutoffFor(ctx.bar);
+    const observations = this.hearing?.observe(cutoff, cutoff - HISTORY_BARS * ctx.bpb) ?? [];
+    const draft = this.ensemble.draft(ctx, { trade: around.trade ?? null, cue: around.cue ?? null, trading: this.trading, cutoff, observations });
     return { notes: { ...draft.events }, draft };
   }
 
@@ -852,6 +886,7 @@ export class Engine {
     const byPart: Partial<Record<Part, NoteEvent[]>> = {};
     for (const p of ctx.parts) byPart[p] = gen[p] ?? [];
     const events = this.feelBar(byPart, this.bar, this.swingFor(this.chart.form[0]), false);
+    this.lastBarBpm = this.bpm;
     return {
       bar: this.bar, bpm: this.bpm, kind: "count_in", section: "count-in", formPos: 0, barInSection: i, sectionBars: this.countInTotal, chords: [],
       intensity: this.intensity, target: this.target ?? this.intensity, level: 1, layers: [], lineup: this.lineup, band: this.band, feel: this.feel, genre: this.genre.id,
@@ -1017,6 +1052,7 @@ export class Engine {
     const swing = this.swingFor(name);
     const events = this.feelBar(byPart, this.bar, swing, ending);
     if (ending) this.done = true;
+    this.lastBarBpm = this.bpm;
     return {
       bar: this.bar,
       bpm: this.bpm,

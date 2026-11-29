@@ -1455,6 +1455,8 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   }
   if (recorder) lastJam = { recorder, engine };
   const tracker = new NoteTracker();
+  // The musicians hear the player through the tracker the conductor reads (live notes, the pretend player, a replay).
+  engine.listenTo(tracker);
   const sim = new SimPlayer(seed & 0xffff);
   const conductor = new Conductor(engine, leader, every, {
     onFeatures: (bar, f, notes) => {

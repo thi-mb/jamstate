@@ -295,8 +295,23 @@ export async function replaySession(f: SessionFile, opts: { leader?: Leader; eve
   let li = 0;
   const tracker = new NoteTracker();
   let pi = 0;
+  const feed = (until: (beat: number) => boolean) => {
+    for (; pi < f.player.length && until(f.player[pi][0]); pi++) {
+      const [beat, note, vel] = f.player[pi];
+      if (vel > 0) tracker.noteOn(beat, note, vel);
+      else tracker.noteOff(beat, note);
+    }
+  };
+  // The musicians hear what the player had played by each bar's commit deadline, as live. The recording stands in for the
+  // player, so the same notes are given them early; a session without musicians feeds only what the conductor reads.
+  const musicians = !!f.musicians || controls.some((c) => c.kind === "musicians" && c.on);
+  if (musicians) engine.listenTo(tracker);
   const commit = () => {
     if (plans.length >= total) return;
+    if (musicians) {
+      const cutoff = engine.cutoffFor(engine.upcomingBar);
+      feed((beat) => beat <= cutoff);
+    }
     const p = engine.nextBar();
     if (p) plans.push(p);
   };
@@ -306,11 +321,7 @@ export async function replaySession(f: SessionFile, opts: { leader?: Leader; eve
   commit();
   for (let k = 0; k < plans.length; k++) {
     const end = (k + 1) * bpb;
-    for (; pi < f.player.length && f.player[pi][0] < end; pi++) {
-      const [beat, note, vel] = f.player[pi];
-      if (vel > 0) tracker.noteOn(beat, note, vel);
-      else tracker.noteOff(beat, note);
-    }
+    feed((beat) => beat < end);
     // Listening changes made while this bar played (stamped with the bar before).
     for (; li < listening.length && listening[li].at < plans[k].bar; li++) conductor.listening = parseListening(listening[li].groups);
     conductor.barFinished(plans[k], tracker.bar(k * bpb, bpb));
