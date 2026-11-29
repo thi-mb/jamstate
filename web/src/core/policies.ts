@@ -5,11 +5,15 @@
 // player, and the coordinator makes the plan.
 
 import { proposeHarmony } from "./harmony";
-import { HISTORY_BARS, LISTENING_VERSION, MIN_RECURRING, passThrough, type Policies, type Policy, type Snapshot } from "./musicians";
+import { COMPING_VERSION, HISTORY_BARS, LISTENING_VERSION, MIN_RECURRING, passThrough, type Policies, type Policy, type Snapshot } from "./musicians";
 
-/** The policies of a version: 1 keeps every groove; 2 listens; 3 listens and takes part in the band's harmony. */
+/**
+ * The policies of a version: 1 keeps every groove; 2 listens; 3 listens and
+ * takes part in the band's harmony; 4 gives the guitar, the pad and the
+ * percussion policies too, and lets the compers share their slots.
+ */
 export function policiesFor(version: number): Policies {
-  return version >= LISTENING_VERSION ? LISTENING_POLICIES : {};
+  return version >= COMPING_VERSION ? COMPING_POLICIES : version >= LISTENING_VERSION ? LISTENING_POLICIES : {};
 }
 
 // ---------- the player's figure ----------
@@ -220,3 +224,54 @@ const keys: Policy = (snap, memory) => {
 };
 
 export const LISTENING_POLICIES: Policies = { drums, bass, chords: keys };
+
+// ---------- the five (version 4) ----------
+
+/** The player's notes this many bars back, and no fewer than this many of them, make a register worth clearing. */
+const REGISTER_BARS = 2;
+const MIN_REGISTER_NOTES = 3;
+
+/**
+ * Keys, from version 4: ordinary comping, and the same two supporting choices
+ * as the guitar. It clears the stretch of the bar another role has the
+ * foreground in, and it gives up the comping slots the genre's order says the
+ * guitar owns when both attack them. The coordinator says which, once both
+ * have played.
+ */
+const keysComping: Policy = (snap, memory) => {
+  const harmony = proposeHarmony(snap);
+  return { ...passThrough("chords")(snap, memory)!, alternative: "clear", alternatives: ["clear", "yield"], ...(harmony ? { harmony } : {}) };
+};
+
+/**
+ * Guitar: keep the chop. When keys own a slot both play it gives that slot up:
+ * the stroke becomes a scratch and a grip ringing through it is shortened. It
+ * clears the drummer's reserved window like keys do, and takes part in the
+ * band's harmony like them.
+ */
+const guitar: Policy = (snap, memory) => {
+  const harmony = proposeHarmony(snap);
+  return { ...passThrough("guitar")(snap, memory)!, alternative: "clear", alternatives: ["clear", "yield"], ...(harmony ? { harmony } : {}) };
+};
+
+/**
+ * Pad: hold the harmony. A note two chords share is held through the change.
+ * When the player has been playing in a register, the pad lets the notes in it
+ * go early. It clears a reserved window like the other compers.
+ */
+const pad: Policy = (snap, memory) => {
+  const harmony = proposeHarmony(snap);
+  const from = (snap.bar - REGISTER_BARS) * snap.bpb;
+  const notes = snap.observations.filter((o) => o.onset >= from).map((o) => o.note);
+  const register: [number, number] | undefined = notes.length >= MIN_REGISTER_NOTES ? [Math.min(...notes), Math.max(...notes)] : undefined;
+  return { ...passThrough("pad")(snap, memory)!, alternative: "clear", alternatives: ["clear", "release", "sustain"], ...(register ? { register } : {}), ...(harmony ? { harmony } : {}) };
+};
+
+/**
+ * Percussion: keep the subdivision, and leave out the accents the kit already
+ * plays or has under a fill or a catch. What the kit plays is the drummer's to
+ * agree first; the coordinator tells the percussion once it has.
+ */
+const percussion: Policy = (snap, memory) => ({ ...passThrough("percussion")(snap, memory)!, alternative: "thin" });
+
+export const COMPING_POLICIES: Policies = { drums, bass, chords: keysComping, guitar, pad, percussion };

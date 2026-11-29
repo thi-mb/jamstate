@@ -37,6 +37,8 @@ export const MIN_PASSES = 2;
 
 /** The roles whose proposals decide the chords: the ones that sound them. The rest play what is settled. */
 const VOTERS: readonly Part[] = ["bass", "chords"];
+/** From the comping version on, the guitar and the pad sound the chords' pitches too, and vote like the keys: a root change needs every one of them. */
+const PITCHED_VOTERS: readonly Part[] = ["bass", "chords", "guitar", "pad"];
 /** The roles a b9 colour or the guide tones are voiced by: the ones that comp. With none in the bar there is nothing to hear of either. */
 const COMPING: readonly Part[] = ["chords", "guitar", "pad"];
 
@@ -181,7 +183,7 @@ export interface HarmonyDecision {
 export function settleHarmony(snap: Snapshot, intentions: Partial<Record<Part, RoleIntention>>, pending: Resolving | null, opts: { rootChange?: boolean } = {}): HarmonyDecision {
   const slots: SlotSpan[] = snap.referenceSlots.map((s) => ({ start: s.start, dur: s.dur, chord: s.chord }));
   const decision: HarmonyDecision = { slots, differs: false, rootChange: false, changes: [], resolving: null };
-  const voters = VOTERS.filter((r) => snap.active.includes(r));
+  const voters = (snap.comping ? PITCHED_VOTERS : VOTERS).filter((r) => snap.active.includes(r));
   const compers = COMPING.filter((r) => snap.active.includes(r));
   const reasons: string[] = [];
 
