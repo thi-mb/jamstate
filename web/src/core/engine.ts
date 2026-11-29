@@ -11,7 +11,7 @@ import { getGenre } from "./genres";
 import { GrooveGenerator } from "./groove";
 import { DEFAULT_PERSONALITY, leadingStyle, type LeadingStyle, type Personality } from "./leading";
 import { describeMove, parseMove, type Move } from "./moves";
-import { Ensemble, HARMONY_BARS, HARMONY_VERSION, HISTORY_BARS, MUSICIAN_VERSIONS, MUSICIANS_VERSION, PASS_THROUGH_VERSION, type BreakCue, type CommitRecord, type Draft, type Hearing, type Memories, type Policies, type SlotSpan } from "./musicians";
+import { COMPING_VERSION, Ensemble, HARMONY_BARS, HARMONY_VERSION, HISTORY_BARS, MUSICIAN_VERSIONS, MUSICIANS_VERSION, PASS_THROUGH_VERSION, type BreakCue, type CommitRecord, type Draft, type Hearing, type Memories, type Policies, type SlotSpan } from "./musicians";
 import { performedContext } from "./harmony";
 import { policiesFor } from "./policies";
 import { barHash, rngFor } from "./rand";
@@ -114,6 +114,8 @@ export interface BarContext {
   stingersOnly?: boolean;
   /** The band plays the performed harmony (policy version 3): `slots` are the chords it agreed on, and its scales know a b9. */
   harmony?: boolean;
+  /** Policy version 4: keys and guitar share the comping slots, the guitar and pad clear a reserved window, the percussion leaves out the kit's accents. */
+  comping?: boolean;
 }
 
 /**
@@ -897,7 +899,7 @@ export class Engine {
     const cutoff = this.cutoffFor(ctx.bar);
     const harmony = this.musiciansVersion >= HARMONY_VERSION;
     const observations = this.hearing?.observe(cutoff, cutoff - (harmony ? HARMONY_BARS : HISTORY_BARS) * ctx.bpb) ?? [];
-    const draft = this.ensemble.draft(ctx, { trade: around.trade ?? null, cue: around.cue ?? null, trading: this.trading, cutoff, observations, harmony, live: this.liveChord !== null, allowSubstitutions: this.substitutions });
+    const draft = this.ensemble.draft(ctx, { trade: around.trade ?? null, cue: around.cue ?? null, trading: this.trading, cutoff, observations, harmony, comping: this.musiciansVersion >= COMPING_VERSION, live: this.liveChord !== null, allowSubstitutions: this.substitutions });
     return { notes: { ...draft.events }, draft };
   }
 

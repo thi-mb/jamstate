@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { defaultBand } from "../src/core/band";
 import type { BarContext } from "../src/core/engine";
 import { GrooveGenerator } from "../src/core/groove";
-import { Ensemble, MUSICIANS_VERSION, MUSICIAN_VERSIONS, PASS_THROUGH_VERSION, deepFreeze, passThrough, type Policies, type Policy, type RoleIntention } from "../src/core/musicians";
+import { COMPING_VERSION, Ensemble, HARMONY_VERSION, MUSICIANS_VERSION, MUSICIAN_VERSIONS, PASS_THROUGH_VERSION, deepFreeze, passThrough, type Policies, type Policy, type RoleIntention } from "../src/core/musicians";
 import { barHash } from "../src/core/rand";
 import { replaySession, SessionRecorder } from "../src/core/session";
 import { PARTS, type Part } from "../src/core/types";
@@ -16,7 +16,8 @@ import baselineJson from "./fixtures/musicians-baseline.json";
 import { applySteps, barHashes, CHARTS, engineFor, planWithoutCommit, playSong, SONGS, type SongSpec } from "./musicians-songs";
 
 const baseline = baselineJson as Record<string, string[]>;
-const ON = { musicians: { version: MUSICIANS_VERSION } };
+/** The last policy version whose bars are the v0.7 ones whenever nobody plays: version 4 shares the comping slots, so a lineup with keys and guitar sounds different. */
+const ON = { musicians: { version: HARMONY_VERSION } };
 const song = (name: string) => SONGS.find((s) => s.name === name)!;
 const JAZZ = song("jazz default");
 const SIX = song("jazz, all six roles");
@@ -40,8 +41,9 @@ describe("pass-through musicians", () => {
     expect(Object.keys(baseline).sort()).toEqual(SONGS.map((s) => s.name).sort());
   });
 
-  // Every version, the pass-through and the listening policies alike: with no player to hear they are v0.7.
-  for (const spec of SONGS) for (const version of MUSICIAN_VERSIONS) {
+  // Every version before the comping slots, the pass-through and the listening policies alike: with no player to hear they are v0.7.
+  // (Version 4 changes what keys and guitar, the pad and the percussion play together; musicians-comping.test.ts holds it to account.)
+  for (const spec of SONGS) for (const version of MUSICIAN_VERSIONS.filter((v) => v < COMPING_VERSION)) {
     it(`play ${spec.name} as v0.7 did, with the musicians off and on (policy version ${version})`, () => {
       const off = playSong(spec).plans;
       const on = playSong(spec, { musicians: { version } }).plans;
@@ -69,12 +71,12 @@ describe("pass-through musicians", () => {
       if (!p) break;
       plans.push(p);
       applySteps(engine, spec, b);
-      if (b === 9) engine.setMusicians(true);
+      if (b === 9) engine.setMusicians(true, HARMONY_VERSION);
       if (b === 20) engine.setMusicians(false);
     }
     expect(barHashes(plans)).toEqual(baseline[spec.name]);
     expect(plans.map((p) => !!p.commit)).toEqual(plans.map((p) => p.bar >= 10 && p.bar <= 20));
-    expect(engine.controls.filter((c) => c.kind === "musicians")).toEqual([{ at: 9, kind: "musicians", on: true, version: MUSICIANS_VERSION }, { at: 20, kind: "musicians", on: false }]);
+    expect(engine.controls.filter((c) => c.kind === "musicians")).toEqual([{ at: 9, kind: "musicians", on: true, version: HARMONY_VERSION }, { at: 20, kind: "musicians", on: false }]);
   });
 
   it("refuse a policy version they don't know, and play every version they do", () => {

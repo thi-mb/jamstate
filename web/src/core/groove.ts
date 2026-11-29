@@ -8,6 +8,7 @@
 // song, so the same session always plays the same notes.
 
 import type { ChordSlot } from "./chart";
+import { isGhost } from "./comping";
 import type { BarContext, PartGenerator } from "./engine";
 import type { Memories, RoleAction, RoleDirective, RoleMemory } from "./musicians";
 import { drumSteps, placeSteps, type Step } from "./pattern";
@@ -140,7 +141,12 @@ function catchIn(ev: NoteEvent[], w: Window, level: number): NoteEvent[] {
   return [...kept, ...hits];
 }
 
-function drumsBar(ctx: BarContext, rand: Rand, catchAt?: Window): NoteEvent[] {
+/** What a drum bar says about itself besides its notes: the stretch it filled. */
+interface DrumInfo {
+  fill?: Window;
+}
+
+function drumsBar(ctx: BarContext, rand: Rand, catchAt?: Window, info?: DrumInfo): NoteEvent[] {
   const g = ctx.genre.drums;
   const { bpb, level } = ctx;
   if (ctx.kind === "count_in") {
@@ -186,9 +192,15 @@ function drumsBar(ctx: BarContext, rand: Rand, catchAt?: Window): NoteEvent[] {
     if (s === "fill") {
       const maxBeats = ctx.lastBarOfSection || ctx.kind === "ending" ? 4 : 1;
       const fill = pickFill(g, level, bpb, maxBeats, rand);
-      if (fill) ev = withFill(ev, fill, g.grid, bpb, level);
+      if (fill) {
+        ev = withFill(ev, fill, g.grid, bpb, level);
+        if (info) info.fill = { from: bpb - fill.beats, to: bpb };
+      }
     } else if (s === "crash") ev = crashHit(ev, level);
-    else ev = [...ev.filter((e) => e.note !== DRUM.snare), ...riser(bpb)];
+    else {
+      ev = [...ev.filter((e) => e.note !== DRUM.snare), ...riser(bpb)];
+      if (info) info.fill = { from: 0, to: bpb };
+    }
   }
 
   if (ctx.ending) {
@@ -429,8 +441,8 @@ function voice(chord: Chord, ctx: BarContext, st: ChordState, slot?: ChordSlot):
 
 const COMP_VEL: Record<string, number> = { X: 100, x: 82, p: 92, g: 34 };
 
-function chordsBar(ctx: BarContext, st: ChordState, rand: Rand, leave?: Window): NoteEvent[] {
-  return compBar(ctx, ctx.genre.chords, "chords", (c, slot) => voice(c, ctx, st, slot), rand, leave);
+function chordsBar(ctx: BarContext, st: ChordState, rand: Rand, leave?: Window, yielded?: readonly number[]): NoteEvent[] {
+  return compBar(ctx, ctx.genre.chords, "chords", (c, slot) => voice(c, ctx, st, slot), rand, leave, yielded);
 }
 
 /**
@@ -442,7 +454,7 @@ function chordsBar(ctx: BarContext, st: ChordState, rand: Rand, leave?: Window):
  * where it starts. Every draw and every voicing is made as before, so the rest
  * of the bar, and the voice leading into the next, are what they would have been.
  */
-function compBar(ctx: BarContext, g: { grid: number; levels: Variant<string[]>[][] }, part: Part, voicingFor0: (c: Chord, slot?: ChordSlot) => number[], rand: Rand, leave?: Window): NoteEvent[] {
+function compBar(ctx: BarContext, g: { grid: number; levels: Variant<string[]>[][] }, part: Part, voicingFor0: (c: Chord, slot?: ChordSlot) => number[], rand: Rand, leave?: Window, yielded?: readonly number[]): NoteEvent[] {
   const { slots, bpb, level } = ctx;
   if (ctx.kind === "count_in") return [];
   const steps: Step[] = placeSteps(choose(g.levels[level], ctx, rand), g.grid, bpb, ctx.feel);
@@ -457,8 +469,21 @@ function compBar(ctx: BarContext, g: { grid: number; levels: Variant<string[]>[]
   const hit = (start: number, dur: number, chord: Chord, v: number, slot?: ChordSlot) => {
     const voicing = voicingFor(chord, slot);
     if (leave && start >= leave.from - EPS && start < leave.to - EPS) return;
-    const held = leave && start < leave.from - EPS && start + dur > leave.from + EPS ? Math.max(0.05, leave.from - start) : dur;
-    for (const note of voicing) out.push({ start, dur: held, note, vel: vel(v), part });
+    let held = leave && start < leave.from - EPS && start + dur > leave.from + EPS ? Math.max(0.05, leave.from - start) : dur;
+    let weight = v;
+    if (yielded?.length) {
+      if (yielded.some((at) => Math.abs(at - start) < 1e-3)) {
+        // The other comper owns this slot: a scratch where this one would have struck, and nothing where it was a scratch already.
+        if (isGhost(vel(v))) return;
+        weight = COMP_VEL.g;
+        held = Math.min(held, 0.06);
+      } else {
+        // A grip ringing through a slot the other owns is cut short at it.
+        const cut = yielded.find((at) => at > start + EPS && at < start + held - EPS);
+        if (cut !== undefined) held = Math.max(0.05, cut - start);
+      }
+    }
+    for (const note of voicing) out.push({ start, dur: held, note, vel: vel(weight), part });
   };
   const covered = new Set<ChordSlot>();
   for (const s of steps) {
@@ -481,29 +506,58 @@ function compBar(ctx: BarContext, g: { grid: number; levels: Variant<string[]>[]
 
 // ---------- guitar, pad, percussion ----------
 
-function guitarBar(ctx: BarContext, st: ChordState, rand: Rand): NoteEvent[] {
+function guitarBar(ctx: BarContext, st: ChordState, rand: Rand, leave?: Window, yielded?: readonly number[]): NoteEvent[] {
   const g = ctx.genre.guitar;
   if (!g) return [];
-  return compBar(ctx, g, "guitar", (c, slot) => voiceComp(c, g.voicing, g.range, st, slot), rand);
+  return compBar(ctx, g, "guitar", (c, slot) => voiceComp(c, g.voicing, g.range, st, slot), rand, leave, yielded);
 }
 
-function padBar(ctx: BarContext, st: ChordState, rand: Rand): NoteEvent[] {
+/** A pad note that is let go early is let go this many beats before it would have been, and never shorter than a sixteenth. */
+const RELEASE_BEATS = 0.5;
+/** The notes a pad lets go early are those within this many semitones of the register it clears. */
+const REGISTER_MARGIN = 2;
+
+/**
+ * A pad holds the harmony. With `sustain` a note both chords of a change have
+ * is held through it, not struck again. With `release` the notes in the
+ * register the player is in are let go early. `leave` is a stretch another
+ * role has the foreground in: nothing starts in it, and what rings into it is
+ * cut where it starts. Every draw and voicing is made as without them.
+ */
+function padBar(ctx: BarContext, st: ChordState, rand: Rand, shape: Shape = {}): NoteEvent[] {
   const g: CompPack | null = ctx.genre.pad;
   if (!g || ctx.kind === "count_in") return [];
   const steps = placeSteps(choose(g.levels[ctx.level], ctx, rand), g.grid, ctx.bpb, ctx.feel);
-  const out: NoteEvent[] = [];
+  let out: NoteEvent[] = [];
   // A pad holds the harmony: a long note is split at each chord change, so it never rings over the wrong chord.
   for (const s of steps) {
+    let held = new Map<number, NoteEvent>();
     for (const slot of ctx.slots) {
       const a = Math.max(s.start, slot.start);
       const b = Math.min(s.start + s.dur, slot.start + slot.dur);
       if (b - a < 0.25 - EPS) continue;
       // Softer than the pattern letters say: a pad swells rather than strikes.
       const v = (COMP_VEL[s.token] ?? 70) * LEVEL_GAIN[ctx.level] * 0.8 + (rand() - 0.5) * 4;
-      for (const note of voiceComp(slot.chord, g.voicing, g.range, st, slot)) out.push({ start: a, dur: (b - a) * 0.97, note, vel: vel(v), part: "pad" });
+      const now = new Map<number, NoteEvent>();
+      for (const note of voiceComp(slot.chord, g.voicing, g.range, st, slot)) {
+        const before = held.get(note);
+        if (shape.sustain && before && Math.abs(before.start + before.dur / 0.97 - a) < 0.05) {
+          before.dur = (b - before.start) * 0.97;
+          now.set(note, before);
+        } else {
+          const e: NoteEvent = { start: a, dur: (b - a) * 0.97, note, vel: vel(v), part: "pad" };
+          out.push(e);
+          now.set(note, e);
+        }
+      }
+      held = now;
     }
   }
   if (ctx.ending) for (const note of voiceComp(ctx.ending.tonic, g.voicing, g.range, st)) out.push({ start: ctx.bpb, dur: ctx.ending.ringBeats, note, vel: 80, part: "pad" });
+  const clear = shape.release;
+  if (clear) out = out.map((e) => (e.start < ctx.bpb - EPS && e.note >= clear[0] - REGISTER_MARGIN && e.note <= clear[1] + REGISTER_MARGIN && e.dur > 0.25 + EPS ? { ...e, dur: Math.max(0.25, e.dur - RELEASE_BEATS) } : e));
+  const leave = shape.leave;
+  if (leave) out = out.filter((e) => !(e.start >= leave.from - EPS && e.start < leave.to - EPS)).map((e) => (e.start < leave.from - EPS && e.start + e.dur > leave.from + EPS ? { ...e, dur: Math.max(0.05, leave.from - e.start) } : e));
   return out;
 }
 
@@ -512,14 +566,25 @@ export const PERC: Record<PercLine, number> = {
   tambourine: 54, cowbell: 56, bongo_hi: 60, bongo_lo: 61, conga_mute: 62, conga_hi: 63, conga_lo: 64, cabasa: 69, shaker: 70, claves: 75,
 };
 
-function percussionBar(ctx: BarContext, rand: Rand): NoteEvent[] {
+/** What the kit already has, as the percussion hears it: the accents it plays and the stretches it fills or catches. */
+interface Thinning {
+  accents: readonly number[];
+  windows: readonly Window[];
+}
+/** An accent this close, in beats, to one of the kit's is the kit's too. */
+const ACCENT_NEAR = 0.06;
+
+/** The subdivision is the percussion's own and stays; with `thin`, an accent the kit already plays, or one under its fill or catch, is played as a plain stroke. */
+function percussionBar(ctx: BarContext, rand: Rand, thin?: Thinning): NoteEvent[] {
   const g = ctx.genre.percussion;
   if (!g || ctx.kind === "count_in") return [];
   const lines: PercLines = choose(g.levels[ctx.level], ctx, rand);
   const out: NoteEvent[] = [];
+  const covered = (start: number) => !!thin && (thin.accents.some((a) => Math.abs(a - start) < ACCENT_NEAR) || thin.windows.some((w) => start >= w.from - EPS && start < w.to - EPS));
   for (const [line, row] of Object.entries(lines) as [PercLine, string][]) {
     for (const s of placeSteps(drumSteps(row), g.grid, ctx.bpb, ctx.feel)) {
-      const v = s.token === "g" ? CHAR_VEL.g : CHAR_VEL[s.token] * LEVEL_GAIN[ctx.level];
+      const token = s.token === "X" && covered(s.start) ? "x" : s.token;
+      const v = token === "g" ? CHAR_VEL.g : CHAR_VEL[token] * LEVEL_GAIN[ctx.level];
       out.push({ start: s.start, dur: 0.1, note: PERC[line], vel: vel(v + (rand() - 0.5) * 8), part: "percussion" });
     }
   }
@@ -541,12 +606,20 @@ export function initialMemory(part: Part): RoleMemory {
  * Nothing is changed in place. A new role in v0.2 registers here; the engine
  * walks the genre's lineup.
  */
-type RoleGen = (ctx: BarContext, rand: Rand, memory: RoleMemory, shape: Shape) => { events: NoteEvent[]; nextMemory: RoleMemory };
+type RoleGen = (ctx: BarContext, rand: Rand, memory: RoleMemory, shape: Shape) => { events: NoteEvent[]; nextMemory: RoleMemory; fill?: Window };
 
-/** What the plan asks of a role's bar beyond its groove: a catch to play, or a stretch to leave to someone else. */
+/**
+ * What the plan asks of a role's bar beyond its groove: a catch to play, a
+ * stretch to leave to someone else, slots to give up to the other comper, a
+ * note to hold across a chord change or let go early, accents to leave out.
+ */
 interface Shape {
   catchAt?: Window;
   leave?: Window;
+  yielded?: readonly number[];
+  sustain?: boolean;
+  release?: [number, number];
+  thin?: Thinning;
 }
 
 const stateless = (bar: (ctx: BarContext, rand: Rand, shape: Shape) => NoteEvent[]): RoleGen => (ctx, rand, memory, shape) => ({ events: bar(ctx, rand, shape), nextMemory: memory });
@@ -561,23 +634,27 @@ const comping =
   };
 
 const ROLES: Record<Part, RoleGen> = {
-  drums: stateless((ctx, rand, shape) => drumsBar(ctx, rand, shape.catchAt)),
+  drums: (ctx, rand, memory, shape) => {
+    const info: DrumInfo = {};
+    const events = drumsBar(ctx, rand, shape.catchAt, info);
+    return { events, nextMemory: memory, ...(info.fill ? { fill: info.fill } : {}) };
+  },
   bass: (ctx, rand, memory) => {
     const st: BassState = { last: memory.last ?? BASS_START };
     const events = bassBar(ctx, st, rand);
     return { events, nextMemory: { ...memory, last: st.last } };
   },
-  chords: comping((ctx, st, rand, shape) => chordsBar(ctx, st, rand, shape.leave)),
-  guitar: comping((ctx, st, rand) => guitarBar(ctx, st, rand)),
-  pad: comping((ctx, st, rand) => padBar(ctx, st, rand)),
-  percussion: stateless((ctx, rand) => percussionBar(ctx, rand)),
+  chords: comping((ctx, st, rand, shape) => chordsBar(ctx, st, rand, shape.leave, shape.yielded)),
+  guitar: comping((ctx, st, rand, shape) => guitarBar(ctx, st, rand, shape.leave, shape.yielded)),
+  pad: comping((ctx, st, rand, shape) => padBar(ctx, st, rand, shape)),
+  percussion: stateless((ctx, rand, shape) => percussionBar(ctx, rand, shape.thin)),
 };
 
 /** How far from an agreed kick a bass attack can sit and still be moved onto it, in beats: a slip of the hand, not another rhythm. */
 const KICK_SNAP = 0.125;
 
-/** The roles that leave a stretch of the bar to the one who has the foreground there. Guitar and pad join them in a later increment. */
-const LEAVES_SPACE: Part[] = ["chords"];
+/** The roles that leave a stretch of the bar to the one who has the foreground there: the keys, and from version 4 every role that comps. */
+const leavers = (ctx: BarContext): readonly Part[] => (ctx.comping ? ["chords", "guitar", "pad"] : ["chords"]);
 
 /** Bass attacks moved onto the kick the drummer agreed to, when they were a slip away from it. Never adds, drops or re-pitches a note. */
 function lockToKick(events: NoteEvent[], kicks: readonly number[]): NoteEvent[] {
@@ -595,6 +672,8 @@ export interface Realized {
   events: NoteEvent[];
   nextMemory: RoleMemory;
   played?: RoleAction;
+  /** Drums: the stretch of the bar a fill or riser took over. */
+  fill?: Window;
 }
 
 /**
@@ -608,9 +687,13 @@ export interface Realized {
  *
  * `directive` is what the ensemble settled for this role: the action, and the
  * plan it belongs to, which carries the parameters (a window left open, an
- * accent to land on). Left out, the role keeps its groove. A window the plan
- * reserved for another role is left open whatever the action, so a fallback
- * can't play into it; `played` says what the bar amounted to.
+ * accent to land on, the comping slots to give up). Left out, the role keeps
+ * its groove. What the plan reserved is left whatever the action, so a
+ * fallback can't play into a window reserved for another role or hold on to a
+ * slot it gave up; what a role chooses for itself (a pad's sustain or release,
+ * the percussion's thinning) is its action's. `played` says what the bar
+ * amounted to: a window cleared first, then a slot yielded, then the role's own
+ * choice; "keep" when none of them changed a note.
  */
 export function realizeRole(part: Part, ctx: BarContext, memory: RoleMemory = initialMemory(part), directive: RoleDirective = {}): Realized {
   if (directive.action === "rest") return { events: [], nextMemory: memory };
@@ -629,9 +712,27 @@ export function realizeRole(part: Part, ctx: BarContext, memory: RoleMemory = in
   if (part === "drums" && directive.action === "catch" && reply?.role === "drums") {
     return { ...make({ catchAt: { from: reply.from, to: reply.to } }), played: "catch" };
   }
-  if (LEAVES_SPACE.includes(part) && reply && reply.role !== part) {
-    const open = make({ leave: { from: reply.from, to: reply.to } });
-    return same(open.events, make({}).events) ? { ...open, played: "keep" } : { ...open, played: "clear" };
+  const leave: Shape = leavers(ctx).includes(part) && reply && reply.role !== part ? { leave: { from: reply.from, to: reply.to } } : {};
+  const yielded = ctx.comping && plan?.comping ? plan.comping.filter((c) => c.yielded === part).map((c) => c.at) : [];
+  const own: Shape = {};
+  if (ctx.comping && plan) {
+    if (part === "pad" && (directive.action === "sustain" || directive.action === "release")) {
+      own.sustain = true;
+      if (directive.action === "release" && plan.playerRegister) own.release = plan.playerRegister;
+    }
+    if (part === "percussion" && directive.action === "thin") own.thin = { accents: plan.accents ?? [], windows: [plan.fill, reply?.role === "drums" ? { from: reply.from, to: reply.to } : undefined].filter((w): w is Window => !!w) };
+  }
+  const extra = yielded.length > 0 || Object.keys(own).length > 0;
+  if (leave.leave || extra) {
+    const base = make({});
+    const cleared = make(leave);
+    if (!same(cleared.events, base.events)) return !extra ? { ...cleared, played: "clear" } : { ...make({ ...leave, ...(yielded.length ? { yielded } : {}), ...own }), played: "clear" };
+    if (!extra) return { ...cleared, played: "keep" };
+    const given = make({ ...leave, ...(yielded.length ? { yielded } : {}) });
+    const all = make({ ...leave, ...(yielded.length ? { yielded } : {}), ...own });
+    if (!same(given.events, cleared.events)) return { ...all, played: "yield" };
+    if (!same(all.events, given.events)) return { ...all, played: own.thin ? "thin" : own.release && !same(all.events, make({ ...leave, sustain: true }).events) ? "release" : "sustain" };
+    return { ...all, played: "keep" };
   }
   const got = make({});
   if (part === "bass" && directive.action === "align" && plan?.kick?.length) {

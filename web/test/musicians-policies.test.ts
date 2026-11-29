@@ -9,8 +9,8 @@ import { NoteTracker } from "../src/core/features";
 import { getGenre } from "../src/core/genres";
 import { loadGenre } from "../src/core/genre";
 import { DRUM, GrooveGenerator, realizeRole } from "../src/core/groove";
-import { Ensemble, HARMONY_VERSION, LISTENING_VERSION, MUSICIAN_VERSIONS, PASS_THROUGH_VERSION, passThrough, type Draft, type DraftInput, type Observation, type Policies, type RoleIntention } from "../src/core/musicians";
-import { findFigure, LISTENING_POLICIES, policiesFor } from "../src/core/policies";
+import { COMPING_VERSION, Ensemble, HARMONY_VERSION, LISTENING_VERSION, MUSICIAN_VERSIONS, PASS_THROUGH_VERSION, passThrough, type Draft, type DraftInput, type Observation, type Policies, type RoleIntention } from "../src/core/musicians";
+import { COMPING_POLICIES, findFigure, LISTENING_POLICIES, policiesFor } from "../src/core/policies";
 import { rngFor } from "../src/core/rand";
 import { replaySession, SessionRecorder } from "../src/core/session";
 import { defaultBand } from "../src/core/band";
@@ -491,11 +491,13 @@ describe("the foreground", () => {
 });
 
 describe("the policies of each version", () => {
-  it("version 1 is the pass-through, version 2 listens, version 3 listens and agrees on the harmony", () => {
+  it("version 1 is the pass-through, version 2 listens, version 3 listens and agrees on the harmony, version 4 gives every role a policy", () => {
     expect(policiesFor(PASS_THROUGH_VERSION)).toEqual({});
     expect(Object.keys(policiesFor(LISTENING_VERSION)).sort()).toEqual(["bass", "chords", "drums"]);
     expect(policiesFor(HARMONY_VERSION)).toBe(policiesFor(LISTENING_VERSION));
-    expect(MUSICIAN_VERSIONS).toEqual([PASS_THROUGH_VERSION, LISTENING_VERSION, HARMONY_VERSION]);
+    expect(Object.keys(policiesFor(COMPING_VERSION)).sort()).toEqual(["bass", "chords", "drums", "guitar", "pad", "percussion"]);
+    expect(policiesFor(COMPING_VERSION)).toBe(COMPING_POLICIES);
+    expect(MUSICIAN_VERSIONS).toEqual([PASS_THROUGH_VERSION, LISTENING_VERSION, HARMONY_VERSION, COMPING_VERSION]);
   });
 
   it("only drums, bass and keys have listening policies; the others keep their groove", () => {

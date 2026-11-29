@@ -18,42 +18,50 @@
 
 import type { SlotVoicing } from "./chart";
 import type { BarContext, BarKind } from "./engine";
+import { settleComping, type CompingSlot } from "./comping";
 import { DRUM, initialMemory, realizeRole, type Realized } from "./groove";
 import { performedContext, settleHarmony, type HarmonyDecision, type Resolving } from "./harmony";
 import type { Substitution } from "./genre";
 import { rngFor } from "./rand";
-import { PARTS, type Feel, type NoteEvent, type Part, type Stinger } from "./types";
+import { nameRoles, PARTS, type Feel, type NoteEvent, type Part, type Stinger } from "./types";
 
 /**
  * The policy versions this build plays. 1 keeps every groove (the pass-through);
  * 2 adds the listening policies of drums, bass and keys; 3 adds the harmony the
- * band agrees on (the performed slots). A recording names the version it was
- * made with, and a build plays every version it knows.
+ * band agrees on (the performed slots); 4 gives the guitar, the pad and the
+ * percussion policies of their own, and has keys and guitar share the comping
+ * slots by the genre's order. A recording names the version it was made with,
+ * and a build plays every version it knows.
  */
 export const PASS_THROUGH_VERSION = 1;
 export const LISTENING_VERSION = 2;
 export const HARMONY_VERSION = 3;
-export const MUSICIAN_VERSIONS: readonly number[] = [PASS_THROUGH_VERSION, LISTENING_VERSION, HARMONY_VERSION];
+export const COMPING_VERSION = 4;
+export const MUSICIAN_VERSIONS: readonly number[] = [PASS_THROUGH_VERSION, LISTENING_VERSION, HARMONY_VERSION, COMPING_VERSION];
 /** The policy version a new session starts on. */
-export const MUSICIANS_VERSION = HARMONY_VERSION;
+export const MUSICIANS_VERSION = COMPING_VERSION;
 
 /**
  * What a role does with its bar: keep its groove, rest, or one of the actions
  * that play to the plan: catch an accent the player keeps leaving open (drums),
- * clear the stretch of the bar another role has the foreground in (keys), lock
- * to the kick the drummer agreed to (bass).
+ * clear the stretch of the bar another role has the foreground in (a comper),
+ * lock to the kick the drummer agreed to (bass). Version 4 adds the ones that
+ * support the rest of the band: yield a comping slot the other comper owns
+ * (keys, guitar), hold a note across a chord change or release early to clear
+ * the player's register (pad), and leave out the accents the kit already has
+ * (percussion).
  */
-export const ROLE_ACTIONS = ["keep", "rest", "catch", "clear", "align"] as const;
+export const ROLE_ACTIONS = ["keep", "rest", "catch", "clear", "align", "yield", "sustain", "release", "thin"] as const;
 export type RoleAction = (typeof ROLE_ACTIONS)[number];
 
 /** The actions each role can realize. */
 const ACTIONS_OF: Record<Part, readonly RoleAction[]> = {
   drums: ["keep", "rest", "catch"],
   bass: ["keep", "rest", "align"],
-  chords: ["keep", "rest", "clear"],
-  guitar: ["keep", "rest"],
-  pad: ["keep", "rest"],
-  percussion: ["keep", "rest"],
+  chords: ["keep", "rest", "clear", "yield"],
+  guitar: ["keep", "rest", "clear", "yield"],
+  pad: ["keep", "rest", "clear", "sustain", "release"],
+  percussion: ["keep", "rest", "thin"],
 };
 /** What a role actually played: its action, or nothing at all when even its groove failed. */
 export type PlayedAction = RoleAction | "silent";
@@ -194,6 +202,8 @@ export interface Snapshot {
   readonly substitutions: readonly Substitution[];
   /** The bars this one's cadence could have come round in before (version 3), oldest first. */
   readonly past: readonly PastBar[];
+  /** Version 4: keys and guitar share the comping slots, and the guitar and the pad take part in the harmony like the keys. */
+  readonly comping: boolean;
 }
 
 /** What one role wants to do with the bar. */
@@ -208,6 +218,13 @@ export interface RoleIntention {
    */
   action: RoleAction;
   alternative?: RoleAction;
+  /**
+   * More supporting actions the role takes when the plan calls for them
+   * (version 4), in the order it prefers them. A role that can be called on
+   * for more than one (a comper clears a window and yields a slot) lists them
+   * here; `alternative` stays its first.
+   */
+  alternatives?: RoleAction[];
   /** Planned attacks (beats in the bar), comping slots, a register, a foreground reply window and a planned fill or break. */
   attacks?: number[];
   register?: [number, number];
@@ -241,6 +258,14 @@ export interface EnsemblePlan {
   reply?: { role: Part; from: number; to: number };
   /** The kick accents the drummer settled on, in beats, for the bass to land on (increment 2). */
   kick?: number[];
+  /** The accents the kit plays, in beats (version 4): what the percussion leaves out. */
+  accents?: number[];
+  /** The stretch of the bar the drummer fills, as the drums were realized (version 4). */
+  fill?: { from: number; to: number };
+  /** The slots keys and guitar both attacked, who owns each and who gave it up (version 4). */
+  comping?: CompingSlot[];
+  /** The register the player is playing in, which the pad releases early to clear (version 4). */
+  playerRegister?: [number, number];
   /** Why the bar sounds as it does, when a shared choice is audible: one short line for Stage. */
   reason?: string;
   /** Observation ids behind the shared choice. */
@@ -317,19 +342,28 @@ export interface DraftInput {
   harmony?: boolean;
   live?: boolean;
   allowSubstitutions?: boolean;
+  /** Version 4: the comping slots are shared and the guitar and pad vote on the harmony. */
+  comping?: boolean;
   /** Intentions to settle in place of asking the policies: a draft delivered late or for another bar (tests, a later provider). */
   intentions?: Partial<Record<Part, RoleIntention | null>>;
 }
 
-/** The roles that sound the chords' pitches: a change of root is theirs together. */
+/** The roles that sound the chords' pitches: a change of root is theirs together. From version 4 the guitar and the pad play them too. */
 const PITCHED: readonly Part[] = ["bass", "chords"];
+const PITCHED_COMPING: readonly Part[] = ["bass", "chords", "guitar", "pad"];
 
 /** Actions a role takes because of what the plan settled for someone else, not on its own account. */
-const SUPPORTING: readonly RoleAction[] = ["clear", "align"];
+const SUPPORTING: readonly RoleAction[] = ["clear", "align", "yield", "sustain", "release", "thin"];
+
+/** Hits this loud are accents: what the kit plays on and the percussion leaves out. */
+export const ACCENT_VEL = 100;
+/** The drums that accent: the kit's hits apart from its cymbals' keeping of time. */
+const ACCENTING = new Set<number>([DRUM.kick, DRUM.snare, DRUM.clap, DRUM.tomHi, DRUM.tomMid, DRUM.tomLo, DRUM.crash]);
 
 /** How many times the player's invitation has to have come round before a role may claim the foreground for it. */
 export const MIN_RECURRING = 2;
 
+const EPS = 1e-6;
 const ROLE_LABEL: Record<Part, string> = { drums: "Drums", bass: "Bass", chords: "Keys", guitar: "Guitar", pad: "Pad", percussion: "Percussion" };
 const BEAT_WORD = ["one", "two", "three", "four", "five", "six", "seven", "eight"];
 const beatWord = (beat: number) => BEAT_WORD[Math.floor(beat + 1e-6)] ?? String(Math.floor(beat) + 1);
@@ -337,13 +371,35 @@ const beatWord = (beat: number) => BEAT_WORD[Math.floor(beat + 1e-6)] ?? String(
 /** The kick the drummer plays: where the bass can land with it. */
 const kicksOf = (events: readonly NoteEvent[]): number[] => [...new Set(events.filter((e) => e.note === DRUM.kick && e.start >= 0).map((e) => e.start))].sort((a, b) => a - b);
 
-/** One short line for an audible shared choice, or nothing: routine comping needs no announcement. */
-function reasonFor(plan: EnsemblePlan, played: Partial<Record<Part, PlayedAction>>): string | null {
+/** The beats the kit accents: where its kick, snare, toms or crash play hard. */
+const accentsOf = (events: readonly NoteEvent[]): number[] => [...new Set(events.filter((e) => ACCENTING.has(e.note) && e.vel >= ACCENT_VEL && e.start >= 0).map((e) => e.start))].sort((a, b) => a - b);
+
+const validRegister = (r: unknown): r is [number, number] => Array.isArray(r) && r.length === 2 && r.every((n) => Number.isFinite(n)) && r[0] <= r[1];
+
+/** The roles that clear a reserved window from version 4: every one that comps. */
+const CLEARERS: readonly Part[] = ["chords", "guitar", "pad"];
+/** A note that rings this far, in beats, into a window is a mute's tick, not a note left sounding in it. */
+const RING_SLACK = 0.1;
+
+/**
+ * One short line for an audible shared choice, or nothing: routine comping
+ * needs no announcement. Before version 4 it names the roles whose bar was
+ * changed to leave the beat open. From version 4 a beat is only said to be
+ * left open when every role that comps in the lineup has nothing sounding in
+ * it, which is read off the notes themselves, whatever the roles' actions say.
+ */
+export function reasonFor(plan: EnsemblePlan, events: Partial<Record<Part, readonly NoteEvent[]>>, played: Partial<Record<Part, PlayedAction>>, comping: boolean): string | null {
   const r = plan.reply;
   if (!r || played[r.role] !== "catch") return null;
   const beat = beatWord(r.from);
-  const left = PARTS.filter((p) => p !== r.role && played[p] === "clear").map((p) => ROLE_LABEL[p]);
-  if (left.length) return `${left.join(" and ")} left beat ${beat} to the ${ROLE_LABEL[r.role].toLowerCase()}`;
+  if (!comping) {
+    const left = PARTS.filter((p) => p !== r.role && played[p] === "clear").map((p) => ROLE_LABEL[p]);
+    if (left.length) return `${left.join(" and ")} left beat ${beat} to the ${ROLE_LABEL[r.role].toLowerCase()}`;
+    return `${ROLE_LABEL[r.role]} caught beat ${beat}`;
+  }
+  const compers = CLEARERS.filter((p) => p !== r.role && plan.active.includes(p));
+  const open = (p: Part) => !(events[p] ?? []).some((e) => e.start < r.to - EPS && e.start + e.dur > r.from + RING_SLACK);
+  if (compers.length && compers.every(open)) return `${nameRoles(compers)} left beat ${beat} to the ${ROLE_LABEL[r.role].toLowerCase()}`;
   return `${ROLE_LABEL[r.role]} caught beat ${beat}`;
 }
 
@@ -379,7 +435,7 @@ function unusable(role: Part, snap: Snapshot, got: RoleIntention | null | undefi
   if (!got) return "no_intention";
   if (got.role !== role || got.bar !== snap.bar || got.revision !== snap.revision) return "stale";
   const can = (a: unknown) => (ACTIONS_OF[role] as readonly unknown[]).includes(a);
-  if (!can(got.action) || (got.alternative !== undefined && !can(got.alternative))) return "invalid_action";
+  if (!can(got.action) || (got.alternative !== undefined && !can(got.alternative)) || (got.alternatives !== undefined && !(Array.isArray(got.alternatives) && got.alternatives.every(can)))) return "invalid_action";
   // A catch is a claim on the foreground and needs a stretch of the bar to play in.
   if ((got.action === "catch" || got.alternative === "catch") && !validWindow(got.reply, snap.bpb)) return "invalid_action";
   return null;
@@ -455,6 +511,7 @@ export class Ensemble {
       harmony: !!input.harmony, live: !!input.live,
       substitutions: input.allowSubstitutions ? [...(ctx.genre.musicians?.substitutions ?? [])] : [],
       past: input.harmony ? [...this.past] : [],
+      comping: !!input.comping,
     }) as Snapshot;
   }
 
@@ -493,7 +550,8 @@ export class Ensemble {
     const harmony = snap.harmony && snap.kind === "play" ? settleHarmony(snap, proposal.intentions, this.resolving) : null;
     const draft = this.realize(ctx, snap, proposal, harmony);
     // A root change is the whole band's or nobody's: if a pitched role couldn't play it, the band plays the written chords.
-    if (harmony?.rootChange && PITCHED.some((r) => draft.plan.active.includes(r) && draft.fallbacks[r])) return this.realize(ctx, snap, proposal, settleHarmony(snap, proposal.intentions, this.resolving, { rootChange: false }));
+    const pitched = snap.comping ? PITCHED_COMPING : PITCHED;
+    if (harmony?.rootChange && pitched.some((r) => draft.plan.active.includes(r) && draft.fallbacks[r])) return this.realize(ctx, snap, proposal, settleHarmony(snap, proposal.intentions, this.resolving, { rootChange: false }));
     return draft;
   }
 
@@ -505,7 +563,8 @@ export class Ensemble {
     const active = [...snap.active];
     // 2. Harmony (version 3): the reference slots stand unless the roles that sound them agree on a change. Each role plays
     //    the performed chords; the written ones stay in the plan for whoever wants to compare.
-    const performed = harmony ? performedContext(ctx, harmony.slots) : ctx;
+    const harmonic = harmony ? performedContext(ctx, harmony.slots) : ctx;
+    const performed: BarContext = snap.comping ? { ...harmonic, comping: true } : harmonic;
     const plan: EnsemblePlan = { id: `${ctx.bar}.${snap.revision}`, bar: ctx.bar, revision: snap.revision, slots: (harmony?.slots ?? snap.slots).map((s) => ({ ...s })), active, heard: [...snap.heard], actions: {} };
     if (harmony?.differs) plan.reference = snap.referenceSlots.map((s) => ({ ...s }));
     if (harmony?.changes.length) plan.harmony = harmony.changes.map((c) => ({ ...c, evidence: [...c.evidence] }));
@@ -513,29 +572,32 @@ export class Ensemble {
     // 1. Player controls, permitted and heard layers, trade ownership: whether this bar has room for anyone to take the
     //    foreground at all. A break, a trade, the count-in and the final hit belong to the arrangement and the player.
     const open = snap.kind === "play" && !snap.trading && snap.trade === null && snap.cue === null;
-    // 3. Kick and bass accents, and the drummer's declared fills and breaks. The kick the drummer plays is agreed as the
-    //    drums are realized, below, for the bass to land on. A declared fill, or a stinger's fill or riser, is the
-    //    drummer's answer for the bar: nobody else claims the foreground against it.
+    // 3. Kick and bass accents, and the drummer's declared fills and breaks. The kick the drummer plays (and, from version 4,
+    //    its accents and the stretch it fills) is agreed as the drums are realized, below, for the roles that read it. A
+    //    declared fill, or a stinger's fill or riser, is the drummer's answer for the bar: nobody else claims the foreground
+    //    against it.
     const fillDeclared = snap.stingers.includes("fill") || snap.stingers.includes("riser") || intentions.drums?.planned !== undefined;
-    // 4. Comping slots belong to the guitar and pad increment.
     // 5. Foreground space: at most one short answer per phrase.
     const winner = open && !fillDeclared && !snap.answered ? this.foreground(ctx, snap, intentions) : null;
     if (winner) {
       plan.reply = { role: winner.role, from: winner.from, to: winner.to };
       if (intentions[winner.role]?.evidence) plan.evidence = [...intentions[winner.role]!.evidence!];
     }
-    const settleActions = (roles: readonly Part[]) => {
-      for (const role of roles) plan.actions[role] = this.accepted(ctx, plan, role, intentions[role]);
-    };
-    settleActions(active);
-    // The one who has the foreground is realized first: if it can't play what it claimed, nobody leaves the space for it.
+    // The register the player is in, when a role asked to clear it (version 4: the pad).
+    if (snap.comping) for (const role of active) if (!plan.playerRegister && validRegister(intentions[role]?.register)) plan.playerRegister = [...intentions[role]!.register!] as [number, number];
+
+    // The drummer is realized first, whoever has the foreground: the kick, the accents and the fill it plays are agreed
+    // before any role that reads them. The one who has the foreground comes next: if it can't play what it claimed,
+    // nobody leaves the space for it.
     const owner = plan.reply?.role;
-    const order = owner ? [owner, ...active.filter((r) => r !== owner)] : active;
+    const order = [...active.filter((r) => r === "drums"), ...active.filter((r) => r === owner && r !== "drums"), ...active.filter((r) => r !== "drums" && r !== owner)];
 
     const events: Draft["events"] = {};
     const nextMemory: Memories = {};
     const played: Draft["played"] = {};
     for (const role of order) {
+      // What a role plays is settled just before it plays, from the plan as it stands: what the roles realized before it agreed.
+      plan.actions[role] = this.accepted(ctx, plan, role, intentions[role]);
       const memory = this.memoryOf(role);
       let got: Realized | null = null;
       if (!fallbacks[role]) {
@@ -567,14 +629,45 @@ export class Ensemble {
         delete plan.reply;
         delete plan.evidence;
         plan.actions[role] = "keep";
-        settleActions(active.filter((r) => r !== role));
       }
-      if (role === "drums" && played[role] !== "silent") plan.kick = kicksOf(got.events);
+      if (role === "drums" && played[role] !== "silent") {
+        plan.kick = kicksOf(got.events);
+        if (snap.comping) {
+          plan.accents = accentsOf(got.events);
+          if (got.fill) plan.fill = { ...got.fill };
+        }
+      }
       if (played[role] === "catch") nextMemory[role] = { ...got.nextMemory, repliedAt: ctx.bar };
     }
-    const reason = [harmony?.reason, reasonFor(plan, played)].filter(Boolean).join("; ");
+
+    // 4. Comping slots (version 4): where keys and guitar both attacked a slot with the same weight, the genre's order says
+    //    who owns it, and the other plays its supporting rhythm there. The slots are read off the notes the two realized,
+    //    so what a role yields to is always an attack that sounds.
+    if (snap.comping && played.chords && played.guitar && played.chords !== "silent" && played.guitar !== "silent") {
+      const slots = settleComping(ctx.genre.musicians?.comping, events.chords!, events.guitar!, ctx.bpb);
+      if (slots.length) {
+        plan.comping = slots;
+        for (const role of ["chords", "guitar"] as const) {
+          if (!slots.some((c) => c.yielded === role)) continue;
+          try {
+            const got = realizeRole(role, performed, this.memoryOf(role), { action: plan.actions[role]!, plan });
+            events[role] = got.events;
+            if (got.played) (played[role] = got.played), (plan.actions[role] = got.played);
+          } catch {
+            // It couldn't play its supporting rhythm: it keeps the bar it had, and the slots it was to give up are no one's.
+            plan.comping = plan.comping.filter((c) => c.yielded !== role);
+          }
+        }
+        if (!plan.comping.length) delete plan.comping;
+      }
+    }
+    const actions: EnsemblePlan["actions"] = {};
+    for (const p of PARTS) if (plan.actions[p] !== undefined) actions[p] = plan.actions[p];
+    plan.actions = actions;
+    const reason = [harmony?.reason, reasonFor(plan, events, played, snap.comping)].filter(Boolean).join("; ");
     if (reason) plan.reason = reason;
     if (!plan.kick?.length) delete plan.kick;
+    if (!plan.accents?.length) delete plan.accents;
     deepFreeze(plan);
     const bare = (s: SlotSpan): SlotSpan => ({ start: s.start, dur: s.dur, chord: s.chord });
     return {
@@ -626,11 +719,23 @@ export class Ensemble {
           return !!plan.reply && plan.reply.role !== role;
         case "align":
           return plan.active.includes("drums") && plan.actions.drums !== "rest";
+        // Which slots a comper gives up is read off the notes both played, after they have: it is set then, not asked for here.
+        case "yield":
+          return false;
+        case "sustain":
+          return true;
+        case "release":
+          return !!plan.playerRegister;
+        // The percussion leaves out what the kit has: only once the kit has agreed what it plays.
+        case "thin":
+          return plan.active.includes("drums") && plan.actions.drums !== "rest" && (!!plan.accents?.length || !!plan.fill || plan.reply?.role === "drums");
       }
     };
     const { action, alternative } = intention;
     if (action === "rest" && applicable("rest")) return "rest";
-    if (alternative && SUPPORTING.includes(alternative) && applicable(alternative)) return alternative;
+    const supporting = [alternative, ...(intention.alternatives ?? [])].filter((a): a is RoleAction => !!a && SUPPORTING.includes(a));
+    const support = supporting.find(applicable);
+    if (support) return support;
     if (applicable(action)) return action;
     return alternative && applicable(alternative) ? alternative : "keep";
   }
