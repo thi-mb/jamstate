@@ -127,8 +127,8 @@ export function findFigure(snap: Snapshot): Figure | null {
 const drums: Policy = (snap, memory) => {
   const base = passThrough("drums")(snap, memory)!;
   if (snap.kind !== "play" || !snap.heard.includes("drums")) return base;
-  // The arrangement's fill is the drummer's own answer for the bar, and says so.
-  if (snap.stingers.includes("fill")) return { ...base, planned: "fill" };
+  // The arrangement's fill or riser is the drummer's own answer for the bar (a riser replaces every snare hit), and says so.
+  if (snap.stingers.includes("fill") || snap.stingers.includes("riser")) return { ...base, planned: "fill" };
   if (snap.cue || snap.trading || snap.trade || snap.answered) return base;
   if (snap.bar - (memory.repliedAt ?? -Infinity) < COOLDOWN_BARS) return base;
   const figure = findFigure(snap);

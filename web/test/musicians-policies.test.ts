@@ -342,6 +342,18 @@ describe("what takes the space first", () => {
     expect(planned.plan.reply).toBeUndefined();
   });
 
+  it("a stinger's riser: it replaces the snare, so nobody claims the catch", () => {
+    const ctx = { ...contexts().find((c) => c.bar === 9)!, stingers: ["riser" as const] };
+    const e = new Ensemble();
+    const d = e.draft(ctx, { intentions: { drums: { role: "drums", bar: ctx.bar, revision: 0, action: "catch", alternative: "keep", reply: { from: 3, to: 4, recurring: 3 } } } });
+    expect(d.plan.reply).toBeUndefined();
+    expect(d.played.drums).toBe("keep");
+    expect(d.played.chords).toBe("keep");
+    // And the drummer's own policy declares it rather than asking for the catch.
+    const own = new Ensemble({ policies: LISTENING_POLICIES }).draft(ctx, {});
+    expect(own.plan.reply).toBeUndefined();
+  });
+
   it("a trade: the trade owns the window", () => {
     const got = jam({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), bars: 20, steps: { 8: [{ trade: true }, { solo: "chords", bars: 2 }], 12: [{ trade: false }] } });
     const turn = got.plans.filter((p) => p.solo?.part === "chords");

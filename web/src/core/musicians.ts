@@ -512,9 +512,9 @@ export class Ensemble {
     //    foreground at all. A break, a trade, the count-in and the final hit belong to the arrangement and the player.
     const open = snap.kind === "play" && !snap.trading && snap.trade === null && snap.cue === null;
     // 3. Kick and bass accents, and the drummer's declared fills and breaks. The kick the drummer plays is agreed as the
-    //    drums are realized, below, for the bass to land on. A declared fill, or a stinger's, is the drummer's answer for
-    //    the bar: nobody else claims the foreground against it.
-    const fillDeclared = snap.stingers.includes("fill") || intentions.drums?.planned !== undefined;
+    //    drums are realized, below, for the bass to land on. A declared fill, or a stinger's fill or riser, is the
+    //    drummer's answer for the bar: nobody else claims the foreground against it.
+    const fillDeclared = snap.stingers.includes("fill") || snap.stingers.includes("riser") || intentions.drums?.planned !== undefined;
     // 4. Comping slots belong to the guitar and pad increment.
     // 5. Foreground space: at most one short answer per phrase.
     const winner = open && !fillDeclared && !snap.answered ? this.foreground(ctx, snap, intentions) : null;

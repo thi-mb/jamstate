@@ -156,8 +156,11 @@ export function summarize(window: BarFeatures[], sensitivity = 1): PlayerSummary
   };
 }
 
-/** How far back (in beats) the tracker keeps what it heard for the musicians; older notes can no longer matter. */
-const KEEP_BEATS = 256;
+/**
+ * How far back (in beats) the tracker keeps what it heard for the musicians; older notes can no longer matter.
+ * Covers the harmony window (64 bars) in any meter up to 16 beats a bar.
+ */
+const KEEP_BEATS = 1024;
 
 interface Heard {
   onset: number;
@@ -190,7 +193,9 @@ export class NoteTracker implements Hearing {
     const h: Heard = { onset: beat, end: null, note, vel, available: Math.max(available, beat) };
     this.log.push(h);
     this.logOpen.set(note, h);
-    if (this.log.length > 64 && this.log[0].end !== null && this.log[0].end < beat - KEEP_BEATS) this.log = this.log.filter((x) => x.end === null || x.end >= beat - KEEP_BEATS);
+    // Prune on the oldest onset, so a note whose note-off never came (a stuck key) can't stop the pruning; a note
+    // held longer than the window is dropped too, as it can no longer matter.
+    if (this.log.length > 64 && this.log[0].onset < beat - KEEP_BEATS) this.log = this.log.filter((x) => (x.end ?? x.onset) >= beat - KEEP_BEATS);
   }
 
   noteOff(beat: number, note: number): void {

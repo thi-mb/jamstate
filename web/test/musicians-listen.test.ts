@@ -71,12 +71,27 @@ describe("the tracker's observations", () => {
 
   it("forget what is too old to matter", () => {
     const t = new NoteTracker();
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < 1400; i++) {
       t.noteOn(i, 60, 80);
       t.noteOff(i + 0.5, 60);
     }
-    expect(t.observe(400).length).toBeLessThan(400);
-    expect(t.observe(400).at(-1)!.onset).toBe(399);
+    expect(t.observe(1400).length).toBeLessThan(1400);
+    expect(t.observe(1400).at(-1)!.onset).toBe(1399);
+  });
+});
+
+describe("the tracker's memory", () => {
+  it("keeps pruning when a note-off never comes", () => {
+    const t = new NoteTracker();
+    t.noteOn(0, 40, 90); // a stuck key: never released
+    for (let bar = 0; bar < 4000; bar++)
+      for (const at of [0, 1, 2, 3]) {
+        const beat = bar * 4 + at + 0.1;
+        t.noteOn(beat, 60 + at, 80);
+        t.noteOff(beat + 0.5, 60 + at);
+      }
+    // About the last 1024 beats of notes, not all 16,000.
+    expect(t.observe(16000).length).toBeLessThan(1200);
   });
 });
 
