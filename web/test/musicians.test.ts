@@ -40,10 +40,11 @@ describe("pass-through musicians", () => {
     expect(Object.keys(baseline).sort()).toEqual(SONGS.map((s) => s.name).sort());
   });
 
-  for (const spec of SONGS) {
-    it(`play ${spec.name} as v0.7 did, with the musicians off and on`, () => {
+  // Every version, the pass-through and the listening policies alike: with no player to hear they are v0.7.
+  for (const spec of SONGS) for (const version of MUSICIAN_VERSIONS) {
+    it(`play ${spec.name} as v0.7 did, with the musicians off and on (policy version ${version})`, () => {
       const off = playSong(spec).plans;
-      const on = playSong(spec, ON).plans;
+      const on = playSong(spec, { musicians: { version } }).plans;
       expect(barHashes(off)).toEqual(baseline[spec.name]);
       expect(barHashes(on)).toEqual(baseline[spec.name]);
       // Not just the hashes: every field of every plan, the notes in the same order.
