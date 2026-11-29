@@ -8,7 +8,7 @@ import type { BarContext, BarPlan } from "../src/core/engine";
 import { NoteTracker } from "../src/core/features";
 import { getGenre } from "../src/core/genres";
 import { loadGenre } from "../src/core/genre";
-import { DRUM, GrooveGenerator } from "../src/core/groove";
+import { DRUM, GrooveGenerator, realizeRole } from "../src/core/groove";
 import { Ensemble, LISTENING_VERSION, MUSICIAN_VERSIONS, PASS_THROUGH_VERSION, passThrough, type Draft, type DraftInput, type Observation, type Policies, type RoleIntention } from "../src/core/musicians";
 import { findFigure, LISTENING_POLICIES, policiesFor } from "../src/core/policies";
 import { rngFor } from "../src/core/rand";
@@ -232,16 +232,24 @@ describe("the same passage on the straight grid", () => {
   });
 
   it("lets the bass lock to a kick a hair away, and never move, add or drop a note", () => {
-    const events = plain[bar].events.bass!;
-    const kicks = heard[bar].plan.kick!;
-    // The groove's own bass sits on the grid, so it is already with the kick and the bar is note for note the same.
-    expect(heard[bar].events.bass).toEqual(events);
-    const e = new Ensemble();
     const ctx = ctxs[bar];
-    const plan = { ...heard[bar].plan, kick: [...kicks.slice(0, 1).map((k) => k + 0.05)] };
-    const nudged = e.settle(ctx, e.snapshot(ctx), { intentions: { bass: { role: "bass", bar: ctx.bar, revision: 0, action: "align" } }, fallbacks: {}, detail: {} });
-    expect(nudged.events.bass).toEqual(plain[bar].events.bass); // no kick agreed for the bass yet: unchanged
-    expect(plan.kick![0]).toBeCloseTo(kicks[0] + 0.05, 9);
+    const planned = heard[bar].plan;
+    const groove = realizeRole("bass", ctx).events;
+    const target = groove[1];
+    const align = (kick: number[]) => realizeRole("bass", ctx, undefined, { action: "align", plan: { ...planned, kick } });
+    // A kick a sixteenth-and-a-bit off nothing (no bass attack within reach): the bar is the groove's own.
+    expect(align([target.start + 0.3])).toMatchObject({ events: groove, played: "keep" });
+    // A kick just away from an attack: that attack lands on it; the note, its length and loudness and every other attack stay.
+    const got = align([target.start + 0.05]);
+    expect(got.played).toBe("align");
+    expect(got.events.length).toBe(groove.length);
+    expect(got.events.map((e) => e.start)).toEqual(groove.map((e, i) => (i === 1 ? target.start + 0.05 : e.start)));
+    expect(got.events.map((e) => [e.note, e.dur, e.vel])).toEqual(groove.map((e) => [e.note, e.dur, e.vel]));
+    // The bass's memory is the one the groove would have left: aligning never changes what comes next.
+    expect(got.nextMemory).toEqual(realizeRole("bass", ctx).nextMemory);
+    // Without an agreed kick, or told to keep, the bass plays its groove.
+    expect(realizeRole("bass", ctx, undefined, { action: "align", plan: { ...planned, kick: [] } }).events).toEqual(groove);
+    expect(realizeRole("bass", ctx, undefined, { action: "keep", plan: { ...planned, kick: [target.start + 0.05] } }).events).toEqual(groove);
   });
 });
 
