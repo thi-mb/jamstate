@@ -16,7 +16,9 @@ export interface PlayedNote {
 
 export interface BarFeatures {
   noteCount: number;
-  /** Notes per beat. */
+  /** Attacks (a chord's notes count once) in the bar. */
+  attacks: number;
+  /** Attacks per beat: a strummed chord is one, however many strings sound. */
   density: number;
   /** 0–1 */
   meanVelocity: number;
@@ -35,9 +37,31 @@ export interface BarFeatures {
 /** Sixteenth notes per beat at which density counts as "full". */
 const FULL_DENSITY = 4;
 
+/** Onsets this close to the one before (in beats; about 40 ms at 120 bpm) are one attack: a strum, a chord on the keys. */
+export const CHORD_SPREAD = 0.08;
+
+/** Where each attack starts: an onset within CHORD_SPREAD of the previous one joins its attack. */
+export function attackStarts(starts: number[]): number[] {
+  const out: number[] = [];
+  let prev = -Infinity;
+  for (const t of [...starts].sort((a, b) => a - b)) {
+    if (t - prev > CHORD_SPREAD) out.push(t);
+    prev = t;
+  }
+  return out;
+}
+
+export const attacksOf = (starts: number[]): number => attackStarts(starts).length;
+
+/** Energy's two parts: how busy (attacks per beat) and how loud (mean velocity), before they're summed. */
+export function energyParts(density: number, meanVelocity: number, noteCount: number): { busy: number; loud: number } {
+  if (noteCount === 0) return { busy: 0, loud: 0 };
+  return { busy: 0.55 * Math.min(1, density / (FULL_DENSITY * 0.6)), loud: 0.45 * meanVelocity };
+}
+
 export function energyOf(density: number, meanVelocity: number, noteCount: number): number {
-  if (noteCount === 0) return 0;
-  return clamp(0.55 * Math.min(1, density / (FULL_DENSITY * 0.6)) + 0.45 * meanVelocity, 0, 1);
+  const { busy, loud } = energyParts(density, meanVelocity, noteCount);
+  return clamp(busy + loud, 0, 1);
 }
 
 function jaccard(a: string[], b: string[]): number {
@@ -59,7 +83,8 @@ export function barFeatures(notes: PlayedNote[], beatsPerBar: number, previous: 
     for (let i = a; i < b; i++) sounding[i] = true;
   }
   const noteCount = onsets.length;
-  const density = noteCount / beatsPerBar;
+  const attacks = attacksOf(onsets.map((n) => n.start));
+  const density = attacks / beatsPerBar;
   const meanVelocity = noteCount ? onsets.reduce((s, n) => s + n.vel, 0) / noteCount / 127 : 0;
   const pitched = onsets.filter(isPitched);
   const register = pitched.length ? pitched.reduce((s, n) => s + n.note, 0) / pitched.length : null;
@@ -68,6 +93,7 @@ export function barFeatures(notes: PlayedNote[], beatsPerBar: number, previous: 
   const repetition = previous.slice(-4).reduce((m, p) => Math.max(m, jaccard(signature, p.signature)), 0);
   return {
     noteCount,
+    attacks,
     density,
     meanVelocity,
     register,
@@ -93,25 +119,38 @@ export interface PlayerSummary {
   silent_bars: number;
 }
 
+/** Energy change between the window's halves that counts as rising or falling (at sensitivity 1). */
+export const TREND = 0.12;
+
+/** The window's energy change, second half against the first (what `trend` reads). */
+export function energyDelta(window: BarFeatures[]): number {
+  const half = Math.floor(window.length / 2);
+  return avg(window.slice(half).map((f) => f.energy)) - avg(window.slice(0, half).map((f) => f.energy));
+}
+
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 const r2 = (x: number) => Math.round(x * 100) / 100;
 
-export function summarize(window: BarFeatures[]): PlayerSummary {
-  const half = Math.floor(window.length / 2);
+/**
+ * Roll a window of bars up for the bandleader. `sensitivity` (1 = as played)
+ * scales how much the player's energy counts: below 1 the band hears less
+ * energy and needs a bigger change to call it rising or falling.
+ */
+export function summarize(window: BarFeatures[], sensitivity = 1): PlayerSummary {
   const regs = window.map((f) => f.register).filter((r): r is number => r !== null);
   const reg = regs.length ? avg(regs) : null;
-  const delta = avg(window.slice(half).map((f) => f.energy)) - avg(window.slice(0, half).map((f) => f.energy));
+  const delta = energyDelta(window);
   let silent = 0;
   for (let i = window.length - 1; i >= 0 && window[i].noteCount === 0; i--) silent++;
   return {
     bars: window.length,
-    energy: r2(avg(window.map((f) => f.energy))),
+    energy: r2(clamp(avg(window.map((f) => f.energy)) * sensitivity, 0, 1)),
     density: r2(avg(window.map((f) => f.density))),
     mean_velocity: r2(avg(window.filter((f) => f.noteCount).map((f) => f.meanVelocity))),
     rest_ratio: r2(avg(window.map((f) => f.restRatio))),
     repetition: r2(avg(window.map((f) => f.repetition))),
     register: reg === null ? null : reg < 60 ? "low" : reg > 84 ? "high" : "mid",
-    trend: delta > 0.12 ? "rising" : delta < -0.12 ? "falling" : "steady",
+    trend: delta > TREND / sensitivity ? "rising" : delta < -TREND / sensitivity ? "falling" : "steady",
     silent_bars: silent,
   };
 }

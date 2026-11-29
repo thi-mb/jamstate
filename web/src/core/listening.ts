@@ -369,8 +369,8 @@ function fit(xs: number[], ys: number[]): { slope: number; t: number } {
   return { slope: b, t: se ? Math.abs(b) / se : Infinity };
 }
 
-/** Over the last phrase (oldest first). */
-export function dynamicsOf(bars: PlayedNote[][], beatsPerBar: number): Dynamics {
+/** Over the last phrase (oldest first). `sensitivity` below 1 needs a steeper slope to call it a shape. */
+export function dynamicsOf(bars: PlayedNote[][], beatsPerBar: number, sensitivity = 1): Dynamics {
   const inBar = bars.map((ns) => ns.filter((n) => n.start >= 0 && n.start < beatsPerBar));
   const played = inBar.map((ns, i) => ({ i, ns })).filter((b) => b.ns.length);
   if (!played.length) return { level: null, shape: null, change: null, accents: null };
@@ -403,9 +403,9 @@ export function dynamicsOf(bars: PlayedNote[][], beatsPerBar: number): Dynamics 
   const shape: Dynamics["shape"] =
     xs.length < 6 && played.length < 3
       ? null
-      : Math.abs(inside) >= SLOPE_INSIDE
+      : Math.abs(inside) >= SLOPE_INSIDE / sensitivity
         ? inside > 0 ? "crescendo" : "decrescendo"
-        : Math.abs(across) >= SLOPE_ACROSS
+        : Math.abs(across) >= SLOPE_ACROSS / sensitivity
           ? across > 0 ? "crescendo" : "decrescendo"
           : "steady";
   return { level, shape, change, accents: counted ? r2(accented / counted) : null };
