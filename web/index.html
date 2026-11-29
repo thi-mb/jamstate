@@ -24,6 +24,11 @@
           <button type="button" id="end-song" disabled title="The band finishes the phrase and ends the song (key 7)">End song</button>
           <button type="button" id="stop" disabled>Stop</button>
         </div>
+        <label class="band-volume" title="The band's volume. Your own sound keeps its level.">
+          <span class="band-volume-label">Band</span>
+          <input type="range" id="band-volume" min="0" max="100" step="1" value="100" aria-label="Band volume" />
+          <span id="band-volume-num" class="band-volume-num tabular">100%</span>
+        </label>
         <button type="button" id="follow-me-btn" class="ghost-btn" aria-pressed="false" title="Chartless mode: just start playing and the band latches onto your tempo, key and chords">Follow Me</button>
         <button type="button" id="trade" class="ghost-btn" aria-pressed="false" title="Key 8: play a phrase, lay out, and a band instrument answers in the next four bars"><kbd>8</kbd> Trade 4s</button>
         <button type="button" id="studio-toggle" class="studio-btn" aria-expanded="false" aria-controls="studio-drawer">Studio</button>
@@ -107,6 +112,35 @@
               <span id="energy-num" class="dim tabular"></span>
             </div>
             <div class="meter"><div id="energy" class="fill player"></div></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="player-debug" class="player-debug" aria-label="Player model (debug)" hidden>
+        <div class="pd-head">
+          <span class="label">player model <span class="dim">· debug</span></span>
+          <span class="pd-legend">
+            <span><i class="pd-swatch busy"></i>busy part</span>
+            <span><i class="pd-swatch loud"></i>loud part / onset</span>
+            <span><i class="pd-swatch level"></i>input level · notes</span>
+          </span>
+        </div>
+        <div class="pd-block">
+          <div class="pd-title">audio input level <span id="pd-level-note" class="dim"></span></div>
+          <canvas id="pd-level" class="pd-level" aria-label="Audio input level over the last 8 seconds, with calibration lines and detected onsets"></canvas>
+        </div>
+        <div class="pd-block pd-bars-wrap">
+          <canvas id="pd-bars" class="pd-bars" aria-label="Notes and energy for the last 8 bars"></canvas>
+          <div id="pd-tip" class="pd-tip" role="tooltip" hidden></div>
+        </div>
+        <div class="pd-tables">
+          <div>
+            <div class="pd-title">latest bar</div>
+            <dl id="pd-bar" class="pd-dl"></dl>
+          </div>
+          <div>
+            <div class="pd-title">what the bandleader reads</div>
+            <dl id="pd-leader" class="pd-dl"></dl>
           </div>
         </div>
       </section>
@@ -378,7 +412,7 @@
               <label class="inline" title="Play the input through the page (only for interfaces without direct monitoring: it adds the browser's delay)"><input type="checkbox" id="audio-monitor" disabled /> hear input</label>
               <label class="inline" title="Playing to speakers with a mic? The page takes the band's own sound out of what the input hears, so the band doesn't follow itself. With headphones leave it off."><input type="checkbox" id="audio-gate" disabled /> speakers: gate the band</label>
               <label class="inline" title="Auto hears single notes, chords and muted strums. Pick single notes for lead lines, chords for comping.">Hears <select id="audio-mode" disabled><option value="auto">auto</option><option value="single">single notes</option><option value="chords">chords</option></select></label>
-              <button type="button" id="calibrate" disabled title="Silence, soft, hard, then a note on each click: sets the noise gate, how hard you play and the input delay">Calibrate</button>
+              <button type="button" id="calibrate" disabled title="A guided minute: quiet, soft, hard, then a note on each click. Sets the noise gate, how hard you play and the input delay; you try it before saving.">Calibrate</button>
             </div>
             <div id="audio-meter" class="meter input-meter" hidden><div id="audio-level" class="fill player"></div><span id="audio-clip" class="clip" hidden>clip</span></div>
             <div id="calibration-step" class="small"></div>
@@ -408,6 +442,11 @@
             </p>
             <div id="midi-status" class="dim small"></div>
             <div id="audio-latency" class="dim small"></div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Developer</legend>
+            <label class="inline" title="A panel on the Stage with what the page hears from you and every number it computes from it: input level and velocity, notes and attacks, energy per bar, and the summary the bandleader reads. Also on with ?debug in the address."><input type="checkbox" id="debug-player" /> show player model (debug)</label>
           </fieldset>
 
           <fieldset>
@@ -455,6 +494,9 @@
             <div id="server-status" class="dim small"></div>
             <label title="How much the bandleader moves, within what suits the genre. Steady: only when you clearly change. Supportive: follows you closely. Adventurous: adds its own colour too.">Personality
               <select id="personality"></select>
+            </label>
+            <label title="How much your playing moves the band. Less: it takes harder, busier playing before the band builds, and a clearer change before it calls you rising or falling. More: it builds sooner.">Sensitivity
+              <select id="sensitivity"></select>
             </label>
             <div class="small" title="What the bandleader hears beyond your energy. Every brain gets the same summary; the overlay always shows everything.">
               <div class="dim">Listening</div>
@@ -512,5 +554,20 @@
     </aside>
 
     <script type="module" src="./src/main.ts"></script>
+    <dialog id="cal-dialog" class="cal-dialog" aria-labelledby="cal-title">
+      <header class="cal-head">
+        <span id="cal-title" class="label">input calibration</span>
+        <button type="button" id="cal-close" class="ghost-btn small" aria-label="Close calibration">Close</button>
+      </header>
+      <ol id="cal-steps" class="cal-steps" aria-label="Calibration steps"></ol>
+      <div id="cal-body" class="cal-body" aria-live="polite"></div>
+      <div class="cal-meter" aria-hidden="true">
+        <div id="cal-meter-fill" class="cal-meter-fill"></div>
+        <div id="cal-meter-marks"></div>
+        <span id="cal-meter-clip" class="clip" hidden>clip</span>
+      </div>
+      <div class="cal-scale dim" aria-hidden="true"><span>−72 dB</span><span>input level</span><span>0 dB</span></div>
+      <div id="cal-actions" class="cal-actions"></div>
+    </dialog>
   </body>
 </html>

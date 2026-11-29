@@ -61,6 +61,8 @@ export class Mixer {
   private shaper: WaveShaperNode;
   private reverb: ConvolverNode;
   private reverbKey = "";
+  /** The band's level after its own dynamics, before the player joins (the band volume knob). */
+  private bandLevel: GainNode;
   /** Each part's instrument amp (set when the instrument changes). */
   private amps = new Map<Voice, Amp | undefined>();
   readonly output: GainNode;
@@ -89,7 +91,8 @@ export class Mixer {
     const ceiling = ctx.createWaveShaper();
     ceiling.curve = ceilingCurve();
     const sum = ctx.createGain();
-    this.master.connect(this.shaper).connect(glue).connect(limiter).connect(sum).connect(ceiling).connect(this.output);
+    this.bandLevel = ctx.createGain();
+    this.master.connect(this.shaper).connect(glue).connect(limiter).connect(this.bandLevel).connect(sum).connect(ceiling).connect(this.output);
     this.reverb = ctx.createConvolver();
     const ret = ctx.createGain();
     ret.gain.value = 0.9;
@@ -101,6 +104,13 @@ export class Mixer {
     }
     this.strips.set("player", this.strip(sum, false));
     this.setStrip("player", PLAYER_MIX, true);
+  }
+
+  /** The band's volume, 0–1 as a gain; the player's own sound keeps its level. */
+  setBandLevel(gain: number, smooth = true): void {
+    const g = this.bandLevel.gain;
+    if (!smooth) g.value = gain;
+    else g.setTargetAtTime(gain, this.ctx.currentTime, 0.03);
   }
 
   private strip(out: AudioNode, compress: boolean): Strip {

@@ -35,6 +35,7 @@ import { attachKeyboard } from "./ui/keyboard";
 import { Overlay } from "./ui/overlay";
 import { FretboardView } from "./ui/fretboard";
 import { AudioInputPanel } from "./ui/audio-input";
+import { PlayerDebug } from "./ui/player-debug";
 import { VoicePanel } from "./ui/voice-input";
 import { StudioDrawer } from "./ui/drawer";
 import { RecapView } from "./ui/recap";
@@ -615,6 +616,59 @@ personalitySel.addEventListener("change", () => {
   if (session && !session.replay) session.engine.setPersonality(personality);
 });
 
+// ---------- band volume (v0.7) ----------
+
+const BAND_VOLUME_KEY = "jamstate.bandVolume";
+const bandVolumeInput = $<HTMLInputElement>("band-volume");
+const storedVolume = platform.settings.get<number>(BAND_VOLUME_KEY);
+let bandVolume = typeof storedVolume === "number" && storedVolume >= 0 && storedVolume <= 100 ? storedVolume : 100;
+/** Bands that may be playing (a jam, Follow Me, a play-in); held weakly so finished ones go. */
+const bands = new Set<WeakRef<Synth>>();
+/** Slider percent to gain: a square law, so the low end isn't all near silence. */
+const bandGain = () => (bandVolume / 100) ** 2;
+const showBandVolume = () => {
+  bandVolumeInput.value = String(bandVolume);
+  $("band-volume-num").textContent = `${bandVolume}%`;
+};
+/** A new band starts at the knob's level. */
+function withBandVolume(synth: Synth): Synth {
+  synth.setBandLevel(bandGain());
+  bands.add(new WeakRef(synth));
+  return synth;
+}
+showBandVolume();
+bandVolumeInput.addEventListener("input", () => {
+  bandVolume = Number(bandVolumeInput.value);
+  showBandVolume();
+  platform.settings.set(BAND_VOLUME_KEY, bandVolume);
+  for (const ref of bands) {
+    const s = ref.deref();
+    if (s) s.setBandLevel(bandGain());
+    else bands.delete(ref);
+  }
+});
+
+// ---------- sensitivity (v0.7) ----------
+
+const SENSITIVITY_KEY = "jamstate.sensitivity";
+const DEFAULT_SENSITIVITY = 1;
+const SENSITIVITIES: [number, string][] = [
+  [0.6, "much less"],
+  [0.8, "less"],
+  [DEFAULT_SENSITIVITY, "normal"],
+  [1.2, "more"],
+  [1.4, "much more"],
+];
+const sensitivitySel = $<HTMLSelectElement>("sensitivity");
+let sensitivity = SENSITIVITIES.find(([v]) => v === platform.settings.get<number>(SENSITIVITY_KEY))?.[0] ?? DEFAULT_SENSITIVITY;
+sensitivitySel.replaceChildren(...SENSITIVITIES.map(([v, label]) => new Option(label, String(v), false, v === sensitivity)));
+sensitivitySel.addEventListener("change", () => {
+  sensitivity = Number(sensitivitySel.value);
+  playerDebug.sensitivity = sensitivity;
+  platform.settings.set(SENSITIVITY_KEY, sensitivity);
+  if (session && !session.replay) session.engine.setSensitivity(sensitivity);
+});
+
 // ---------- brain (bandleader) ----------
 
 // ---------- follow my tempo (v0.3, opt-in) ----------
@@ -953,6 +1007,20 @@ function listenMidi(): void {
 // ---------- audio input (v0.5) ----------
 
 const audioIn = new AudioInputPanel(platform.audioIn, getAudio, platform.settings);
+
+// ---------- player model debug view (v0.7) ----------
+
+const DEBUG_KEY = "jamstate.debugPlayer";
+const playerDebug = new PlayerDebug(() => (audioIn.listener ? { levelDb: audioIn.listener.levelDb, cal: audioIn.listener.cal } : null));
+audioIn.onEvent = (e) => playerDebug.listener(e);
+playerDebug.sensitivity = sensitivity;
+const debugBox = $<HTMLInputElement>("debug-player");
+debugBox.checked = new URLSearchParams(location.search).has("debug") || (platform.settings.get<boolean>(DEBUG_KEY) ?? false);
+playerDebug.show(debugBox.checked);
+debugBox.addEventListener("change", () => {
+  platform.settings.set(DEBUG_KEY, debugBox.checked);
+  playerDebug.show(debugBox.checked);
+});
 audioIn.onNote = (on, note, vel, time, place) => playerNote(on, note, vel, time, "audio", place);
 audioIn.outputLatency = () => (audio ? (audio.baseLatency ?? 0) + (audio.outputLatency ?? 0) : 0);
 
@@ -1072,9 +1140,13 @@ function renderFollowStrip(st?: FollowStatus | null, cold?: { bpm: number; onset
   } else if (st) {
     const bits: string[] = [];
     if (st.key) bits.push(`Key: ${st.key.name}`);
-    if (st.chord) bits.push(`Now: ${st.chord}`);
-    if (st.nextChord) bits.push(`Next: ${st.nextChord}`);
-    bits.push(st.style === "melody" ? "harmonizing melody" : "following chords");
+    if (st.form) {
+      bits.push(st.form.name, st.form.pos < 0 ? "starting on the next phrase" : "holding the form under your solo");
+    } else {
+      if (st.chord) bits.push(`Now: ${st.chord}`);
+      if (st.nextChord) bits.push(`Next: ${st.nextChord}`);
+      bits.push(st.style === "melody" ? "harmonizing melody" : "following chords");
+    }
     statusEl.textContent = bits.length ? bits.join(" · ") : "Listening for your first bar…";
     fillEl.style.width = `${Math.round(st.confidence * 100)}%`;
   } else {
@@ -1082,7 +1154,19 @@ function renderFollowStrip(st?: FollowStatus | null, cold?: { bpm: number; onset
     fillEl.style.width = "0%";
   }
 
-  if (st?.loop?.length) {
+  if (st?.form) {
+    // The chord set at a bar's end sounds two bars on, so what's playing now is one chip back.
+    const n = st.form.chords.length;
+    const playing = st.form.pos < 0 ? -1 : (st.form.pos - 1 + n) % n;
+    loopEl.replaceChildren(
+      ...st.form.chords.map((sym, i) =>
+        Object.assign(document.createElement("span"), {
+          className: `follow-loop-chip${i === playing ? " now" : ""}${i > 0 && i % 4 === 0 ? " phrase" : ""}`,
+          textContent: sym,
+        }),
+      ),
+    );
+  } else if (st?.loop?.length) {
     loopEl.replaceChildren(
       ...st.loop.map((sym) =>
         Object.assign(document.createElement("span"), {
@@ -1186,7 +1270,7 @@ async function startColdListen(): Promise<void> {
   void audio.resume().then(() => setTimeout(showLatency, 500));
   const genreId = pickedGenre().id;
   const defaultBpm = FOLLOW_DEFAULT_BPM[genreId] ?? 110;
-  const synth = new Synth(audio, getLibrary());
+  const synth = withBandVolume(new Synth(audio, getLibrary()));
   synth.playerInstrument = playerSound();
   synth.setMix(pickedGenre().mix);
   synth.setBand(band);
@@ -1334,7 +1418,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   const genre = pickedGenre();
   const followChartRaw = followInit ? freeJamChart(genre.id, followInit.bpm, followInit.startChord) : null;
   const c = replay ? loadChart(replay.chart) : followChartRaw ? loadChart(followChartRaw) : chart!;
-  const synth = new Synth(audio, getLibrary());
+  const synth = withBandVolume(new Synth(audio, getLibrary()));
   synth.playerInstrument = playerSound();
   synth.setMix(replay ? getGenre(replay.genre).mix : genre.mix);
   synth.setBand(startBand);
@@ -1345,12 +1429,12 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   const swing = pickedSwing();
   const engine = replay
     ? sessionEngine(replay, replay.controls)
-    : new Engine(c, { config, seed, genre, swing, countIn: c.countIn, band: startBand, personality });
+    : new Engine(c, { config, seed, genre, swing, countIn: c.countIn, band: startBand, personality, sensitivity });
   const followCtrl = followInit ? new FollowMeController(genre.id, followInit.bpm) : null;
   if (followCtrl) {
     activeFollow = followCtrl;
     if (followInit?.seedNotes?.length) {
-      const st = followCtrl.observeBar(followInit.seedNotes, c.beatsPerBar);
+      const st = followCtrl.observeBar(followInit.seedNotes, c.beatsPerBar, -1, engine.upcomingBar + 1);
       if (st.chord) engine.setLiveChord(st.chord, st.nextChord, st.key?.name ?? null);
     } else if (followInit?.startChord) {
       engine.setLiveChord(followInit.startChord, null, null);
@@ -1363,7 +1447,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   const { leader, remote, every } = replay ? { leader: null, remote: null, every: replay.every_bars } : makeLeader(c);
   const recorder = replay
     ? null
-    : new SessionRecorder({ chart: followChartRaw ?? chartRaw!, genre: genre.id, swing, band: startBand, seed, countIn: c.countIn, config, leader: leaderName(), everyBars: every, listening: listeningKey(listening), personality, input: audioIn.sessionInput() ?? undefined });
+    : new SessionRecorder({ chart: followChartRaw ?? chartRaw!, genre: genre.id, swing, band: startBand, seed, countIn: c.countIn, config, leader: leaderName(), everyBars: every, listening: listeningKey(listening), personality, sensitivity, input: audioIn.sessionInput() ?? undefined });
   if (!replay) {
     audioIn.startTape();
     audioIn.setBand(synth.output);
@@ -1373,7 +1457,11 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   const tracker = new NoteTracker();
   const sim = new SimPlayer(seed & 0xffff);
   const conductor = new Conductor(engine, leader, every, {
-    onFeatures: (_bar, f) => overlay.setEnergy(f),
+    onFeatures: (bar, f, notes) => {
+      overlay.setEnergy(f);
+      playerDebug.bar(bar, f, notes, c.beatsPerBar);
+    },
+    onSummary: (bar, summary, window) => playerDebug.summary(bar, summary, window, engine.sensitivity),
     onDecision: (reply, bar) => {
       if (overlay.blind) return overlay.leaderStatus(leaderLabel(session!));
       if (!reply.moves.length && reply.source !== "rules") overlay.note(`bar ${bar}: ${reply.source} says keep going${reply.latencyMs ? ` (${reply.latencyMs} ms)` : ""}`);
@@ -1384,6 +1472,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     onHeard: (bar, heard) => {
       lastHeardBar = bar;
       overlay.heard(heard);
+      playerDebug.heard(heard.dynamics);
     },
   });
   if (!replay && (followBox.checked || followCtrl)) conductor.follower = new TempoFollower(c.bpm);
@@ -1453,7 +1542,8 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
         const barNotes = tracker.bar(startBeat, c.beatsPerBar);
         conductor.barFinished(plan, barNotes);
         if (followCtrl && plan.kind !== "count_in") {
-          const st = followCtrl.observeBar(barNotes, c.beatsPerBar);
+          // Chords set now first sound in the bar the engine prepares next.
+          const st = followCtrl.observeBar(barNotes, c.beatsPerBar, plan.bar, engine.upcomingBar - plan.bar);
           if (st.chord) engine.setLiveChord(st.chord, st.nextChord, st.key?.name ?? null);
           renderFollowStrip(st);
           if (st.pivoted && st.chord) overlay.toast(`Pivot → ${st.chord}`, st.key ? `key: ${st.key.name}` : undefined, "cue");
@@ -1494,6 +1584,8 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   syncMuteSolo();
   overlay.chartBpm = c.bpm;
   overlay.reset(replay ? `Replay: ${replay.title}` : c.title);
+  playerDebug.reset();
+  playerDebug.sensitivity = engine.sensitivity;
   overlay.setForm(c.form, sectionBarsOf(c));
   overlay.leaderStatus(replay ? "replay" : leaderLabel(session));
   updateSongPill();
@@ -1607,7 +1699,7 @@ function startPlayInCapture(opts: {
   audio = getAudio();
   void audio.resume();
   const ctx = audio;
-  const synth = new Synth(ctx, getLibrary());
+  const synth = withBandVolume(new Synth(ctx, getLibrary()));
   synth.playerInstrument = playerSound();
   const tracker = new NoteTracker();
   const capture = new PlayInCapture(opts.bars, opts.bpb, opts.genre);

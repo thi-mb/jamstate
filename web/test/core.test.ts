@@ -418,7 +418,7 @@ describe("v0.1 arranger: count-in, endings, genres, swing", () => {
 
 describe("session record and replay", () => {
   /** A live-like run: transport order (commit one bar ahead), rule leader, pretend player, a manual move. */
-  function record(chartJson: ChartJSON, genre: string, script: string, seed = 11): SessionFile {
+  function record(chartJson: ChartJSON, genre: string, script: string, seed = 11, sensitivity?: number): SessionFile {
     const c = loadChart(chartJson);
     const setup = { chart: chartJson, genre, swing: null, band: getGenre(genre).band, seed, countIn: 1, config: { loop: true }, leader: "rules", everyBars: 2 };
     const engine = new Engine(c, { seed, genre: getGenre(genre), countIn: 1, config: setup.config, band: setup.band });
@@ -446,6 +446,7 @@ describe("session record and replay", () => {
     for (let k = 0; k < modes.length; k++) {
       if (k === 10) engine.submit([{ move: "fire_stinger", stinger: "riser", reason: "Manual" }], "you");
       if (k === 14) engine.setSwing(0.3);
+      if (k === 6 && sensitivity !== undefined) engine.setSensitivity(sensitivity);
       conductor.barFinished(plans[k], tracker.bar(k * c.beatsPerBar, c.beatsPerBar));
       commit();
     }
@@ -462,6 +463,13 @@ describe("session record and replay", () => {
       expect(a.bars.length).toBe(file.bars.length);
       expect(a.bars.map((x) => x.hash)).toEqual(b.bars.map((x) => x.hash));
     }
+  });
+
+  it("records a sensitivity change and a re-decided replay hears the same", async () => {
+    const file = record(nightShift, "funk", "medium:4,busy:8,medium:4,busy:8", 11, 0.6);
+    expect(file.controls.some((x) => x.kind === "sensitivity" && x.sensitivity === 0.6)).toBe(true);
+    const r = await replaySession(file, { leader: ruleLeader(new RuleLeader()), everyBars: 2 });
+    expect(r.mismatches).toEqual([]);
   });
 
   it("flags bars that changed", async () => {
@@ -503,6 +511,25 @@ describe("features", () => {
     expect(s.register).toBe("mid");
     expect(s.silent_bars).toBe(0);
     expect(summarize([loud, quiet, quiet]).silent_bars).toBe(2);
+  });
+  it("counts a strummed chord as one attack", () => {
+    // Quarter-note strums of a five-string chord, strings ~10 ms apart.
+    const strums = [0, 1, 2, 3].flatMap((b) => [0, 1, 2, 3, 4].map((k) => ({ start: b + k * 0.02, dur: 0.9, note: 52 + k * 5, vel: 80 })));
+    const single = [0, 1, 2, 3].map((b) => ({ start: b, dur: 0.9, note: 64, vel: 80 }));
+    const f = barFeatures(strums, 4);
+    expect([f.noteCount, f.attacks, f.density]).toEqual([20, 4, 1]);
+    expect(f.energy).toBeCloseTo(barFeatures(single, 4).energy, 5);
+  });
+  it("scales energy and the trend threshold by sensitivity", () => {
+    const bar = (vel: number) => barFeatures([0, 1, 2, 3].map((b) => ({ start: b, dur: 0.5, note: 64, vel })), 4);
+    const window = [bar(60), bar(60), bar(110), bar(110)];
+    const normal = summarize(window);
+    expect(normal.trend).toBe("rising");
+    const less = summarize(window, 0.6);
+    expect(less.energy).toBeCloseTo(normal.energy * 0.6, 1);
+    expect(less.trend).toBe("steady");
+    const full = barFeatures(Array.from({ length: 16 }, (_, i) => ({ start: i / 4, dur: 0.25, note: 64, vel: 127 })), 4);
+    expect(summarize([full, full], 1.4).energy).toBe(1);
   });
   it("cuts live notes into bars", () => {
     const t = new NoteTracker();

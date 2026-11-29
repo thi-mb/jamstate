@@ -95,6 +95,8 @@ export interface SessionFile {
   listening?: { at: number; groups: string }[];
   /** The bandleader's personality at the start (v0.4); changes are in the controls. Missing: the governor as configured. */
   personality?: Personality;
+  /** How much the player's energy counted at the start (v0.7); changes are in the controls. Missing: 1. */
+  sensitivity?: number;
   /** How the player played (v0.5); missing: MIDI or keys. */
   input?: SessionInput;
   /** The player's rating of a blind-test jam (see brain/blind.ts). */
@@ -115,6 +117,8 @@ export interface SessionSetup {
   listening?: string;
   /** The bandleader's personality at the start (v0.4). */
   personality?: Personality;
+  /** How much the player's energy counts at the start (v0.7); 1 when left out. */
+  sensitivity?: number;
   /** Audio input (v0.5). */
   input?: SessionInput;
 }
@@ -201,6 +205,7 @@ export class SessionRecorder {
       bars: [...this.bars],
       ...(this.listeningLog.length ? { listening: [...this.listeningLog] } : {}),
       ...(s.personality ? { personality: s.personality } : {}),
+      ...(s.sensitivity !== undefined && s.sensitivity !== 1 ? { sensitivity: s.sensitivity } : {}),
       ...(s.input ? { input: this.audio ? { ...s.input, audio: this.audio } : s.input } : {}),
     };
   }
@@ -235,6 +240,7 @@ export function sessionEngine(f: SessionFile, controls: Control[]): Engine {
     config: { holdFreshTarget: false, ...f.config },
     script: controls,
     personality: f.personality,
+    sensitivity: f.sensitivity,
   });
 }
 

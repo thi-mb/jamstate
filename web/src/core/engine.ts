@@ -167,6 +167,7 @@ export type Control =
   | { at: number; kind: "swing"; swing: number | null }
   | { at: number; kind: "band"; band: Band }
   | { at: number; kind: "personality"; personality: Personality }
+  | { at: number; kind: "sensitivity"; sensitivity: number }
   | { at: number; kind: "trade"; on: boolean }
   | { at: number; kind: "solo"; solo: Solo | null }
   | { at: number; kind: "chord"; chord: string; next?: string | null; key?: string | null };
@@ -216,6 +217,8 @@ export interface EngineOptions {
    * the governor keeps its own settings.
    */
   personality?: Personality;
+  /** How much the player's energy counts for the bandleader (1 = as played; v0.7). */
+  sensitivity?: number;
 }
 
 interface Queued {
@@ -276,6 +279,8 @@ export class Engine {
   private lastBars: Partial<Record<Part, NoteEvent[]>> = {};
   /** The bandleader's personality; null: the governor as configured (pre-v0.4). */
   personality: Personality | null;
+  /** How much the player's energy counts for the bandleader: 1 as played, lower reacts less (v0.7). */
+  sensitivity: number;
   /** Trading fours (v0.4): the player's gaps are the band's turns. */
   trading = false;
   /** The band's turn while trading, from its first bar to its last. */
@@ -305,6 +310,7 @@ export class Engine {
     this.bpm = chart.bpm;
     this.script = [...(opts.script ?? [])].sort((a, b) => a.at - b.at);
     this.personality = opts.personality ?? null;
+    this.sensitivity = opts.sensitivity ?? 1;
     this.soloist = new Soloist(this.seed, chart);
     this.applyLeading();
   }
@@ -326,6 +332,12 @@ export class Engine {
     this.applyLeading();
   }
 
+  /** How much the player's energy counts for the bandleader, from its next decision on. */
+  setSensitivity(s: number): void {
+    this.controls.push({ at: this.bar, kind: "sensitivity", sensitivity: s });
+    this.sensitivity = s;
+  }
+
   /** Trading fours on or off. Off ends a band turn from the next bar. */
   setTrading(on: boolean): void {
     this.controls.push({ at: this.bar, kind: "trade", on });
@@ -342,6 +354,11 @@ export class Engine {
     if (solo && !this.trading) return;
     if (!solo && this.solo && this.solo.from <= this.bar + 1) this.solo = { ...this.solo, bars: Math.max(0, this.bar + 1 - this.solo.from) };
     else this.solo = solo;
+  }
+
+  /** The bar the next nextBar() call prepares (where a control set now first applies). */
+  get upcomingBar(): number {
+    return this.bar + 1;
   }
 
   /**
@@ -689,6 +706,7 @@ export class Engine {
       else if (c.kind === "genre") this.setGenre(getGenre(c.genre));
       else if (c.kind === "band") this.setBand(c.band);
       else if (c.kind === "personality") this.setPersonality(c.personality);
+      else if (c.kind === "sensitivity") this.setSensitivity(c.sensitivity);
       else if (c.kind === "trade") this.setTrading(c.on);
       else if (c.kind === "solo") this.setSolo(c.solo);
       else if (c.kind === "chord") this.setLiveChord(c.chord, c.next, c.key);
