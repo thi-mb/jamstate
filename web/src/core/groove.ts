@@ -328,6 +328,8 @@ function bassBar(ctx: BarContext, st: BassState, rand: Rand): NoteEvent[] {
         const target = chordAfter(slots, s.start, ctx.next) ?? chord;
         note = approachNote(nearest(target.bass, st.last), st.last, g.approach, rand, target, scaleGenre);
       } else if (deg === "R" || deg === "1") note = fold(bassNote(chord) + octave);
+      // The band that plays the performed harmony keeps a written slash bass as the foot of the chord: its root's octave is the bass note's.
+      else if (ctx.harmony && chord.bass !== chord.root && degreeSemis(chord, deg) % 12 === 0) note = fold(bassNote(chord) + degreeSemis(chord, deg) + octave);
       else note = fold(bassRoot(chord) + degreeSemis(chord, deg) + octave);
       out.push({ start: s.start, dur, note, vel: vel(v), part: "bass" });
       if (deg !== "x" && deg !== "g") st.last = note;
