@@ -39,7 +39,14 @@ interface Jam {
 }
 
 /** The funk trio played to a pretend player, the way the page and the eval feed it: each bar's notes go in as soon as the bar is prepared. */
-function jam(opts: { version?: number; player: Player; steps?: Record<number, Step[]>; bars?: number; policies?: Policies; spec?: SongSpec; extra?: (bar: number, plan: BarPlan, tracker: NoteTracker) => void }): Jam {
+/** How a pretend player plays a nominal attack: when (absolute beat), for how long, and when the band can know of it. */
+interface Touch {
+  onset?: (bar: number, at: number) => number;
+  length?: (bar: number, at: number) => number;
+  available?: (bar: number, at: number) => number | undefined;
+}
+
+function jam(opts: { version?: number; player: Player; touch?: Touch; steps?: Record<number, Step[]>; bars?: number; policies?: Policies; spec?: SongSpec; extra?: (bar: number, plan: BarPlan, tracker: NoteTracker) => void }): Jam {
   const spec = { ...(opts.spec ?? TRIO), steps: opts.steps ?? {} };
   const engine = engineFor(spec, { ...(opts.version ? { musicians: { version: opts.version } } : {}), ...(opts.policies ? { policies: opts.policies } : {}) });
   const tracker = new NoteTracker();
@@ -50,8 +57,9 @@ function jam(opts: { version?: number; player: Player; steps?: Record<number, St
     if (!plan) break;
     plans.push(plan);
     for (const at of opts.player(plan.bar) ?? []) {
-      tracker.noteOn(plan.bar * BPB + at, note(plan.bar, at), 90);
-      tracker.noteOff(plan.bar * BPB + at + 0.2, note(plan.bar, at));
+      const onset = opts.touch?.onset?.(plan.bar, at) ?? plan.bar * BPB + at;
+      tracker.noteOn(onset, note(plan.bar, at), 90, opts.touch?.available?.(plan.bar, at));
+      tracker.noteOff(onset + (opts.touch?.length?.(plan.bar, at) ?? 0.2), note(plan.bar, at));
     }
     opts.extra?.(plan.bar, plan, tracker);
     applySteps(engine, spec, b);
@@ -519,21 +527,25 @@ describe("the policies of each version", () => {
 describe("the cutoff", () => {
   // A one-bar figure, played from bar 4: the first bar a catch can come on is 7 (passes 4, 5, with 6 played so far).
   const ahead = (0.1 * CHARTS.funk.bpm) / 60;
-  const figure = (offset: number | null): Player => (bar) => {
-    if (bar < FIRST_BAR) return null;
-    // In bar 6 the last attack, which the pass under way must have played by the cutoff, comes just before or after it.
-    if (bar === 6 && offset !== null) return [...ONE_BAR.slice(0, -1), cutoffOf(7) - 6 * BPB + offset];
-    return ONE_BAR;
-  };
+  const figure: Player = (bar) => (bar >= FIRST_BAR ? ONE_BAR : null);
+  // In bar 6 the attack on beat three (a due one: the figure has it a sixteenth and more before the cutoff) is detected just before or just after the cutoff.
+  const detected = (offset: number | null): Touch => ({ available: (bar, at) => (bar === 6 && at === 2 && offset !== null ? cutoffOf(7) + offset : undefined) });
 
-  it("makes a note just before it count for the next bar, and one just after for the bar after that", () => {
+  it("makes a note available just before it count for the next bar, and one just after for the bar after that", () => {
     expect(cutoffOf(7) - 6 * BPB).toBeCloseTo(3 - ahead, 9);
-    const before = caught(jam({ version: LISTENING_VERSION, player: figure(-0.01), bars: 12 }).plans);
-    const after = caught(jam({ version: LISTENING_VERSION, player: figure(0.01), bars: 12 }).plans);
-    const clean = caught(jam({ version: LISTENING_VERSION, player: figure(null), bars: 12 }).plans);
-    expect(clean[0]).toBe(7);
-    expect(before[0]).toBe(7);
-    expect(after[0]).toBe(8);
+    const first = (touch: Touch) => caught(jam({ version: LISTENING_VERSION, player: figure, touch, bars: 12 }).plans)[0];
+    expect(first(detected(null))).toBe(7);
+    expect(first(detected(-0.01))).toBe(7);
+    expect(first(detected(0.01))).toBe(8);
+  });
+
+  it("does not look for the attack a sixteenth short of the cutoff: a player a little late has not got there yet", () => {
+    // The last attack of the one-bar figure, on the "and" of beat three, is 0.09 beats short of the cutoff in bar 6: left out, the pass is still the figure.
+    const late: Player = (bar) => (bar === 6 ? ONE_BAR.slice(0, -1) : figure(bar));
+    expect(caught(jam({ version: LISTENING_VERSION, player: late, bars: 12 }).plans)[0]).toBe(7);
+    // An attack that is due and left out is a different pass.
+    const missed: Player = (bar) => (bar === 6 ? ONE_BAR.filter((t) => t !== 2) : figure(bar));
+    expect(caught(jam({ version: LISTENING_VERSION, player: missed, bars: 12 }).plans)[0]).not.toBe(7);
   });
 
   it("does not count a held note's future end as evidence", () => {
@@ -560,6 +572,84 @@ describe("the cutoff", () => {
   });
 });
 
+describe("a player who is not a metronome", () => {
+  const ms = (t: number) => (t / 1000) * (CHARTS.funk.bpm / 60); // milliseconds as beats at the funk tempo
+  /** Late by `lag` and off by up to `wobble` either way, seeded: the same take every time. */
+  const played = (lag: number, wobble: number, seed: number): Touch => {
+    const r = rngFor(seed, "wobble");
+    const off = new Map<string, number>();
+    return { onset: (bar, at) => bar * BPB + at + ms(lag) + (off.get(`${bar}:${at}`) ?? off.set(`${bar}:${at}`, (r() * 2 - 1) * ms(wobble)).get(`${bar}:${at}`)!) };
+  };
+  const steady = (bar: number) => (bar >= FIRST_BAR ? ONE_BAR : null);
+  const metronome = caught(jam({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), bars: 24 }).plans);
+  const solid = caught(jam({ version: LISTENING_VERSION, player: steady, bars: 24 }).plans);
+
+  it("is caught on the same bars with 40 ms of lag and 15 ms of jitter, whatever the seed", () => {
+    expect(metronome.slice(0, 2)).toEqual([9, 13]);
+    for (let seed = 1; seed <= 40; seed++) {
+      expect(caught(jam({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), touch: played(40, 15, seed), bars: 24 }).plans).slice(0, 2), `seed ${seed}`).toEqual(metronome.slice(0, 2));
+      expect(caught(jam({ version: LISTENING_VERSION, player: steady, touch: played(40, 15, seed), bars: 24 }).plans), `one bar, seed ${seed}`).toEqual(solid);
+    }
+  });
+
+  it("is caught with a lag up to a sixteenth, with or without jitter", () => {
+    for (const lag of [0, 30, 70, 110]) for (const seed of [1, 2, 3]) {
+      expect(caught(jam({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), touch: played(lag, 15, seed), bars: 24 }).plans).slice(0, 2), `${lag} ms, seed ${seed}`).toEqual([9, 13]);
+    }
+  });
+
+  it("is caught playing swung eighths, late and loose", () => {
+    // The offbeat eighths are played two-thirds of the way, not halfway: nothing on the sixteenth grid.
+    const swung = [0, 2 / 3, 1, 1 + 2 / 3, 2, 2 + 2 / 3];
+    const player: Player = (bar) => (bar >= FIRST_BAR ? swung : null);
+    const straight = caught(jam({ version: LISTENING_VERSION, player, bars: 24 }).plans);
+    expect(straight[0]).toBe(7);
+    for (let seed = 1; seed <= 20; seed++) expect(caught(jam({ version: LISTENING_VERSION, player, touch: played(40, 15, seed), bars: 24 }).plans), `seed ${seed}`).toEqual(straight);
+  });
+
+  it("is still not a figure when the passes differ by more than the timing: a different rhythm", () => {
+    // One attack moves a sixteenth every bar and never comes back to where it was a pass ago: nobody answers.
+    const drifts: Player = (bar) => (bar >= FIRST_BAR ? ONE_BAR.map((t) => (t === 0.75 ? 0.5 + 0.25 * (bar % 3) : t)) : null);
+    expect(caught(jam({ version: LISTENING_VERSION, player: drifts, touch: played(40, 15, 4), bars: 24 }).plans)).toEqual([]);
+    expect(caught(jam({ version: LISTENING_VERSION, player: drifts, bars: 24 }).plans)).toEqual([]);
+  });
+
+  describe("and holds a note through the open beat", () => {
+    const hold = (len: number): Touch => ({ length: (_bar, at) => (at === 2.75 ? len : 0.2) });
+    it("leaves the beat occupied when the last note rings 1.4 beats on: no catch", () => {
+      expect(caught(jam({ version: LISTENING_VERSION, player: steady, touch: hold(1.4), bars: 24 }).plans)).toEqual([]);
+      expect(caught(jam({ version: LISTENING_VERSION, player: steady, touch: hold(0.2), bars: 24 }).plans)).toEqual(solid);
+    });
+
+    it("counts a note that sounds past the beat's midpoint, and not one that stops before it", () => {
+      expect(caught(jam({ version: LISTENING_VERSION, player: steady, touch: hold(0.7), bars: 24 }).plans)).toEqual(solid); // ends at 3.45
+      expect(caught(jam({ version: LISTENING_VERSION, player: steady, touch: hold(0.85), bars: 24 }).plans)).toEqual([]); // ends at 3.6
+    });
+
+    it("does not catch a chord held from beat three to the end of the bar", () => {
+      const e = new Ensemble();
+      const ctx = contexts().find((c) => c.bar === 9)!;
+      const chord = (len: number) => {
+        const observations: Observation[] = [4, 5, 6, 7, 8].flatMap((b) => RIFF[(b - FIRST_BAR) % 2].flatMap((at, i) => [60, 64, 67].map((n, j): Observation => ({ id: `${b}.${i}.${j}`, onset: b * BPB + at, available: b * BPB + at, note: n, vel: 80, dur: at === 2 ? len : 0.2 }))));
+        return findFigure(e.snapshot(ctx, { cutoff: cutoffOf(9), observations }));
+      };
+      expect(chord(0.2)).toMatchObject({ bars: 2, recurring: 2 });
+      // The chord on beat three of the pass's last bar rings to the bar line: it is there in the open beat.
+      expect(chord(2)).toBeNull();
+    });
+
+    it("counts a note held in from an earlier bar, and one the tracker never saw end", () => {
+      const e = new Ensemble();
+      const ctx = contexts().find((c) => c.bar === 7)!;
+      const obs = (extra: Observation[]): Observation[] => [4, 5, 6].flatMap((b) => ONE_BAR.map((at, i): Observation => ({ id: `${b}.${i}`, onset: b * BPB + at, available: b * BPB + at, note: 60 + i, vel: 80, dur: 0.2 }))).concat(extra);
+      const figure = (extra: Observation[]) => findFigure(e.snapshot(ctx, { cutoff: cutoffOf(7), observations: obs(extra) }));
+      expect(figure([])).toMatchObject({ bars: 1 });
+      // A low note struck in bar 4 and still sounding at the cutoff: a note held across the passes leaves no beat open.
+      expect(figure([{ id: "drone", onset: 4 * BPB, available: 4 * BPB, note: 36, vel: 80, dur: 20 }])).toBeNull();
+    });
+  });
+});
+
 describe("the figure the drummer hears", () => {
   const snap = (bar: number, notes: [number, number][], ids = true) => {
     const e = new Ensemble();
@@ -573,7 +663,8 @@ describe("the figure the drummer hears", () => {
     const heard = pass([4, 5, 6, 7, 8], RIFF);
     expect(findFigure(snap(9, heard))).toMatchObject({ bars: 2, from: 3, to: 4, recurring: 2 });
     expect(findFigure(snap(7, pass([4, 5, 6], RIFF)))).toBeNull(); // two passes are not yet two earlier passes
-    expect(findFigure(snap(9, heard.filter(([b, at]) => !(b === 8 && at === 2.75))))).toBeNull(); // the pass under way played it differently
+    expect(findFigure(snap(9, heard.filter(([b, at]) => !(b === 8 && at === 2))))).toBeNull(); // the pass under way played it differently
+    expect(findFigure(snap(9, heard.filter(([b, at]) => !(b === 8 && at === 2.75))))).toMatchObject({ bars: 2 }); // not yet, as far as a sixteenth before the cutoff
     expect(findFigure(snap(9, heard.filter(([b, at]) => !(b === 5 && at === 1.5))))).toBeNull(); // an earlier pass did
   });
 
