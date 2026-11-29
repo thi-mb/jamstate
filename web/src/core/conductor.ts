@@ -12,6 +12,7 @@ import type { Trader } from "./trade";
 import { DEFAULT_LISTENING, dynamicsOf, harmonyOf, phrasingOf, rhythmOf, songPosition, type Heard, type HeardBar, type Listening } from "./listening";
 import { PLAYER_ONLY_MOVES, type Move } from "./moves";
 import type { LeaderContext } from "./rules";
+import { performedChords } from "./harmony";
 import { parseChord } from "./theory";
 
 export interface LeaderReply {
@@ -89,8 +90,10 @@ export class Conductor {
     return f;
   }
 
-  /** The chord sounding at a beat of a played bar (live Follow Me chord or chart chord). */
+  /** The chord sounding at a beat of a played bar: the one the band performed (v0.7.1), else the live Follow Me chord or the chart's. */
   private chordAt = (plan: BarPlan, beat: number) => {
+    const performed = performedChords(plan.slots);
+    if (performed) return (performed.find((s) => beat >= s.start - 1e-6 && beat < s.start + s.dur - 1e-6) ?? performed[0]).chord;
     if (plan.liveHarmony && plan.chords.length) {
       const bpb = this.engine.chart.beatsPerBar;
       const dur = bpb / plan.chords.length;

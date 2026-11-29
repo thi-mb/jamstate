@@ -1,0 +1,305 @@
+// v0.7.1, increment 3: harmony the band agrees on. Over a loop of Dm7 G7 Cmaj7
+// Cmaj7 the player passes through an A flat, holds it, or voices Db7, and the
+// band's chords are what the notes it plays and every reader sees. Assertions
+// are on the performed slots, the notes the roles sound and what the conductor,
+// fretboard and guitar prior read, not on what the policies said.
+import { describe, expect, it } from "vitest";
+import { defaultBand } from "../src/core/band";
+import { loadChart, type ChartJSON } from "../src/core/chart";
+import { Conductor } from "../src/core/conductor";
+import { Engine, type BarContext, type BarPlan } from "../src/core/engine";
+import { NoteTracker, type PlayedNote } from "../src/core/features";
+import { chordView } from "../src/core/fretboard";
+import { getGenre } from "../src/core/genres";
+import { GrooveGenerator } from "../src/core/groove";
+import { HARMONY_VERSION, LISTENING_VERSION, PASS_THROUGH_VERSION } from "../src/core/musicians";
+import { parseChord } from "../src/core/theory";
+import type { NoteEvent, Part } from "../src/core/types";
+
+/** A four-bar cadence in C, looped: the dominant is in the second bar of every pass. */
+const CADENCE: ChartJSON = {
+  version: "0.2",
+  title: "Cadence",
+  bpm: 120,
+  time_sig: "4/4",
+  key: "C major",
+  genre: "jazz",
+  phrase_bars: 4,
+  band: { drums: "brushes", bass: "upright", chords: "piano" },
+  sections: [{ name: "A", bars: 4, chords: ["Dm7", "G7", "Cmaj7", "Cmaj7"] }],
+  form: ["A"],
+};
+
+const BPB = 4;
+/** What the player plays in a bar: where, which note, how long. */
+interface Played {
+  at: number;
+  note: number;
+  dur: number;
+}
+type Player = (bar: number) => Played[];
+
+const Ab = 68;
+const G = 67;
+const C = 60;
+/** Db F Ab Cb, a hair apart. */
+const DB7 = [61, 65, 68, 71];
+
+/** The bar of a pass the dominant sounds in, and the tonic arrives in. */
+const inDominant = (bar: number) => bar % 4 === 1;
+const inTonic = (bar: number) => bar % 4 === 2;
+
+/** A flat that passes in a short note and goes straight to the G, every pass. */
+const passing: Player = (bar) => (inDominant(bar) ? [{ at: 0, note: Ab, dur: 0.4 }, { at: 0.5, note: G, dur: 1.5 }] : inTonic(bar) ? [{ at: 0, note: G, dur: 2 }] : []);
+/** A flat held for two beats and led down to the G, every pass. */
+const held: Player = (bar) => (inDominant(bar) ? [{ at: 0, note: Ab, dur: 2 }] : inTonic(bar) ? [{ at: 0, note: G, dur: 2 }] : []);
+/** The A flat held on the first pass only. */
+const heldOnce: Player = (bar) => (bar === 1 ? held(bar) : inTonic(bar) ? held(bar) : []);
+/** The A flat held, but resolved to the E, not the G, on one pass. */
+const heldAndTurned: Player = (bar) => (bar === 5 ? [{ at: 0, note: Ab, dur: 2 }] : held(bar)).map((n) => (bar === 6 ? { ...n, note: 64 } : n));
+/** Db7 voiced, then the C, every pass. */
+const voiced: Player = (bar) => (inDominant(bar) ? DB7.map((note, i) => ({ at: i * 0.01, note, dur: 2 })) : inTonic(bar) ? [{ at: 0, note: C, dur: 2 }] : []);
+const quiet: Player = () => [];
+
+interface Jam {
+  engine: Engine;
+  plans: BarPlan[];
+  tracker: NoteTracker;
+  chart: ReturnType<typeof loadChart>;
+}
+
+/** The cadence played to a pretend player, the way the page and the eval feed it: each bar's notes go in as soon as the bar is prepared. */
+function jam(player: Player, opts: { bars?: number; version?: number; allow?: boolean; raw?: ChartJSON; genre?: string; seed?: number; band?: Part[]; steps?: (engine: Engine, bar: number) => void } = {}): Jam {
+  const raw = opts.raw ?? CADENCE;
+  const chart = loadChart(raw);
+  const engine = new Engine(chart, {
+    seed: opts.seed ?? 5,
+    genre: getGenre(opts.genre ?? raw.genre ?? "jazz"),
+    config: { loop: true },
+    countIn: 0,
+    ...(opts.band ? { band: defaultBand(opts.band) } : {}),
+    musicians: { version: opts.version ?? HARMONY_VERSION },
+  });
+  if (opts.allow) engine.setSubstitutions(true);
+  const tracker = new NoteTracker();
+  engine.listenTo(tracker);
+  const plans: BarPlan[] = [];
+  for (let b = 0; b < (opts.bars ?? 16); b++) {
+    const plan = engine.nextBar();
+    if (!plan) break;
+    plans.push(plan);
+    for (const n of player(plan.bar)) {
+      tracker.noteOn(plan.bar * BPB + n.at, n.note, 90);
+      tracker.noteOff(plan.bar * BPB + n.at + n.dur, n.note);
+    }
+    opts.steps?.(engine, b);
+  }
+  return { engine, plans, tracker, chart };
+}
+
+const symbols = (p: BarPlan) => (p.slots ?? []).map((s) => s.chord);
+const part = (p: BarPlan, role: Part): NoteEvent[] => p.events.filter((e) => e.part === role);
+const pcs = (events: NoteEvent[]) => new Set(events.map((e) => e.note % 12));
+/** Notes that begin before beat `to` of the bar, leaving the anticipation of the next chord out. */
+const before = (events: NoteEvent[], to: number) => events.filter((e) => e.start < to);
+const FIRST = 9; // the first bar a cadence can be taken up: the passes at bars 1 and 5 have been heard
+
+describe("the cadence, three ways", () => {
+  it("keeps G7 when the A flat only passes through", () => {
+    const { plans } = jam(passing, { allow: true });
+    for (const p of plans) expect(p.slots!.every((s, i) => s.chord === p.chords[i])).toBe(true);
+    expect(plans.some((p) => p.referenceSlots)).toBe(false);
+    expect(plans.some((p) => p.commit?.plan.reason)).toBe(false);
+  });
+
+  it("colours G7 as G7b9 when the A flat is held, pass after pass, and leads to the G", () => {
+    const { plans } = jam(held, { allow: true });
+    expect(plans.filter((p) => symbols(p).includes("G7b9")).map((p) => p.bar)).toEqual([9, 13]);
+    const p = plans[FIRST];
+    expect(symbols(p)).toEqual(["G7b9"]);
+    expect(p.referenceSlots!.map((s) => s.chord)).toEqual(["G7"]);
+    expect(p.chords).toEqual(["G7"]);
+    expect(p.commit!.plan.reason).toBe("Band coloured G7 as G7♭9");
+    expect(p.commit!.plan.harmony).toEqual([{ slot: 0, kind: "colour", evidence: expect.any(Array) }]);
+  });
+
+  it("takes Db7 for everyone when the player voices it, pass after pass, and substitutions are on", () => {
+    const { plans } = jam(voiced, { allow: true });
+    expect(plans.filter((p) => symbols(p).includes("Db7")).map((p) => p.bar)).toEqual([9, 13]);
+    expect(plans[FIRST].referenceSlots!.map((s) => s.chord)).toEqual(["G7"]);
+    expect(plans[FIRST].commit!.plan.reason).toBe("Band took G7 as D♭7");
+  });
+
+  it("is three distinct outcomes over the same cadence", () => {
+    const outcome = (player: Player) => symbols(jam(player, { allow: true }).plans[FIRST]);
+    expect([outcome(passing), outcome(held), outcome(voiced)]).toEqual([["G7"], ["G7b9"], ["Db7"]]);
+  });
+
+  it("waits for the second pass, and for the passes to agree", () => {
+    // Heard once: nothing yet. Heard twice but turned to another note the second time: the written chord.
+    expect(symbols(jam(heldOnce, { allow: true }).plans[FIRST])).toEqual(["G7"]);
+    expect(symbols(jam(heldAndTurned, { allow: true }).plans[FIRST])).toEqual(["G7"]);
+    expect(jam(held, { allow: true }).plans.slice(0, FIRST).some((p) => p.referenceSlots)).toBe(false);
+  });
+
+  it("goes back to the written chord when the player stops", () => {
+    const stops: Player = (bar) => (bar < 11 ? held(bar) : []);
+    const got = jam(stops, { allow: true, bars: 20 }).plans;
+    expect(got.filter((p) => symbols(p).includes("G7b9")).map((p) => p.bar)).toEqual([9, 13]);
+    expect(symbols(got[17])).toEqual(["G7"]);
+  });
+});
+
+describe("the notes of the three outcomes", () => {
+  const colour = jam(held, { allow: true });
+  const written = jam(quiet, { allow: true });
+
+  it("keeps the bass on G and off the A natural over G7b9", () => {
+    for (const bar of [9, 13]) {
+      const bass = part(colour.plans[bar], "bass");
+      expect(bass.length).toBeGreaterThan(0);
+      expect(pcs(bass).has(9)).toBe(false);
+      expect([...bass].sort((a, b) => a.start - b.start)[0].note % 12).toBe(7);
+    }
+  });
+
+  it("voices the A flat above the third and seventh, then leads it down to the G over Cmaj7", () => {
+    const p = colour.plans[FIRST];
+    const keys = before(part(p, "chords"), 3);
+    expect(keys.length).toBeGreaterThan(0);
+    expect(pcs(keys)).toEqual(new Set([11, 5, 8]));
+    const top = (events: NoteEvent[]) => Math.max(...events.map((e) => e.note));
+    const above = (events: NoteEvent[], pc: number) => events.filter((e) => e.note % 12 === pc).every((e) => e.note > Math.min(...events.filter((x) => x.note % 12 === 11).map((x) => x.note)));
+    expect(above(keys, 8)).toBe(true);
+    expect(top(keys) % 12).toBe(8);
+    // The tonic's first chord carries the same voice a semitone down, on the 5th.
+    const next = part(colour.plans[FIRST + 1], "chords").filter((e) => e.start < 0.5);
+    expect(next.length).toBeGreaterThan(0);
+    expect(Math.max(...next.map((e) => e.note))).toBe(top(keys) - 1);
+    expect(Math.max(...next.map((e) => e.note)) % 12).toBe(7);
+  });
+
+  it("leaves a bar of the written G7 as it was", () => {
+    // The same bar, with nothing played: G7 is what the roles are given.
+    expect(symbols(written.plans[FIRST])).toEqual(["G7"]);
+    expect(part(written.plans[FIRST], "bass").length).toBeGreaterThan(0);
+  });
+});
+
+describe("a b9 has no natural 9 to its scale", () => {
+  const slot = (symbol: string) => ({ start: 0, dur: BPB, chord: parseChord(symbol) });
+  const ctxFor = (seed: number, symbol: string, harmony: boolean): BarContext => {
+    const genre = getGenre("jazz");
+    return {
+      bar: 3, kind: "play", section: "A", barInSection: 3, sectionBars: 8, barInPhrase: 3, phraseBars: 4, lastBarOfSection: false, level: 2, feel: "normal",
+      parts: ["bass"], band: defaultBand(["bass"]), slots: [slot(symbol)], next: parseChord("Cmaj7"), bpb: BPB, genre, seed, stingers: [], cymbal: "ride", ending: null, firstChord: parseChord("Cmaj7"),
+      ...(harmony ? { harmony: true } : {}),
+    };
+  };
+  const bassPcs = (symbol: string, harmony: boolean) => {
+    const seen = new Set<number>();
+    for (let seed = 1; seed <= 60; seed++) for (let bar = 0; bar < 6; bar++) {
+      const gen = new GrooveGenerator();
+      const ctx = { ...ctxFor(seed, symbol, harmony), bar };
+      for (const e of gen.generate(ctx).bass ?? []) if (e.start < BPB - 0.5) seen.add(e.note % 12);
+    }
+    return seen;
+  };
+
+  it("keeps the walking bass off the A natural over G7b9, and still plays it over the older plain G7 (the band before version 3)", () => {
+    expect(bassPcs("G7b9", true).has(9)).toBe(false);
+    expect(bassPcs("G7b9", false).has(9)).toBe(true);
+    // The tones the band does play are G7's, and the b9.
+    for (const pc of bassPcs("G7b9", true)) expect([7, 8, 10, 11, 1, 2, 4, 5, 3].includes(pc)).toBe(true);
+  });
+
+  it("plays a plain G7 the same with or without the performed harmony", () => {
+    expect([...bassPcs("G7", true)].sort()).toEqual([...bassPcs("G7", false)].sort());
+  });
+});
+
+describe("with substitutions off", () => {
+  const off = jam(voiced, { allow: false });
+  const on = jam(voiced, { allow: true });
+
+  it("keeps G7 in the plan and says so", () => {
+    expect(symbols(off.plans[FIRST])).toEqual(["G7"]);
+    expect(off.plans[FIRST].referenceSlots).toBeUndefined();
+    expect(off.plans[FIRST].slots![0].voicing).toBe("guide");
+    expect(off.plans[FIRST].commit!.plan.reason).toBe("Keys kept to the guide tones of G7");
+  });
+
+  it("has the compers play only B and F against the D flat 7, and the written bass on G", () => {
+    for (const bar of [9, 13]) {
+      const keys = before(part(off.plans[bar], "chords"), 3);
+      expect(keys.length).toBeGreaterThan(0);
+      expect(pcs(keys)).toEqual(new Set([11, 5]));
+      const bass = part(off.plans[bar], "bass").sort((a, b) => a.start - b.start);
+      expect(bass[0].note % 12).toBe(7);
+      // Not the 9th (A) or the 13th (E), which would sound against the player's A flat and C flat.
+      expect(pcs(before(part(off.plans[bar], "chords"), 3)).has(9)).toBe(false);
+      expect(pcs(before(part(off.plans[bar], "chords"), 3)).has(4)).toBe(false);
+    }
+  });
+
+  it("changes the bass root, with the same slot for the compers, when they are on", () => {
+    const bass = part(on.plans[FIRST], "bass").sort((a, b) => a.start - b.start);
+    expect(bass[0].note % 12).toBe(1);
+    // Db7's third, seventh, 9th and 13th (the shell voicing leaves the root to the bass), and none of G7's.
+    expect(pcs(before(part(on.plans[FIRST], "chords"), 3))).toEqual(new Set([5, 11, 3, 10]));
+    expect(symbols(on.plans[FIRST])).toEqual(["Db7"]);
+  });
+
+  it("is a recorded control, and lands on the next eligible bar", () => {
+    const e = jam(voiced, { allow: false, bars: 11, steps: (engine, b) => void (b === 10 && engine.setSubstitutions(true)) });
+    expect(e.engine.controls.filter((c) => c.kind === "substitutions")).toEqual([{ at: 10, kind: "substitutions", on: true }]);
+    // Switched on after bar 10 was prepared: bar 11 is the first the band can take Db7 in... but the cadence is in bars 13, 17.
+    const later = jam(voiced, { allow: false, bars: 18, steps: (engine, b) => void (b === 10 && engine.setSubstitutions(true)) });
+    expect(symbols(later.plans[9])).toEqual(["G7"]);
+    expect(symbols(later.plans[13])).toEqual(["Db7"]);
+    expect(symbols(later.plans[17])).toEqual(["Db7"]);
+  });
+
+  it("is off to start with, and only a genre that permits it can take it", () => {
+    expect(new Engine(loadChart(CADENCE), { genre: getGenre("jazz") }).allowsSubstitutions).toBe(false);
+    // The same jam in funk: the pack lists no substitutions, so the band keeps the written roots even with the setting on.
+    const funk = jam(voiced, { allow: true, genre: "funk", raw: { ...CADENCE, genre: "funk", band: undefined } as ChartJSON });
+    expect(funk.plans.some((p) => symbols(p).includes("Db7"))).toBe(false);
+  });
+});
+
+describe("every reader hears the band's chords", () => {
+  const sub = jam(voiced, { allow: true });
+  const plan = sub.plans[FIRST];
+  const played: PlayedNote[] = DB7.map((note, i) => ({ start: i * 0.01, dur: 2, note, vel: 90 }));
+
+  it("scores Db7 inside when the band played Db7, and outside the chart's G7 when it did not", () => {
+    const harmonyOf = (p: BarPlan) => {
+      const conductor = new Conductor(new Engine(sub.chart, { genre: getGenre("jazz"), config: { loop: true } }), null);
+      conductor.barFinished(p, played);
+      return conductor.heard(p).harmony;
+    };
+    const performed = harmonyOf(plan);
+    const written = harmonyOf({ ...plan, slots: undefined, referenceSlots: undefined });
+    expect(performed.inside).toBe(1);
+    expect(written.inside!).toBeLessThan(1);
+    expect(written.outside! + written.colour!).toBeGreaterThan(0);
+  });
+
+  it("shows Db7 on the fretboard, and gives the guitar listener Db7 as its chord prior, in the bar and the beat before the next", () => {
+    expect(chordView(sub.chart, plan, 1, sub.plans[FIRST + 1]).chord?.symbol).toBe("Db7");
+    expect(chordView(sub.chart, plan, 3.5, sub.plans[FIRST + 1])).toMatchObject({ chord: { symbol: "Db7" }, next: { symbol: "Cmaj7" } });
+    expect(chordView(sub.chart, { ...plan, slots: undefined }, 1).chord?.symbol).toBe("G7");
+    // The bar before the cadence looks ahead to what the next bar is performed as.
+    expect(chordView(sub.chart, sub.plans[FIRST - 1], 3.5, plan).next?.symbol).toBe("Db7");
+  });
+
+  it("reads plans without slots exactly as before", () => {
+    const old = jam(held, { version: LISTENING_VERSION, bars: 12 });
+    for (const p of old.plans) {
+      expect(p.slots).toBeUndefined();
+      expect(chordView(old.chart, p, 0.5).chord?.symbol).toBe(old.chart.sections.get(p.section)!.barChords(p.barInSection)[0].chord.symbol);
+    }
+    expect(jam(held, { version: PASS_THROUGH_VERSION, bars: 12 }).plans.some((p) => p.slots)).toBe(false);
+  });
+});
