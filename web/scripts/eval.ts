@@ -1,6 +1,7 @@
 // npm run eval -- [--brains rules,jev,claude,qwen,laya] [--seeds 3] [--only E1,E5] [--songs night-shift,...]
 //                 [--out dir] [--label host] [--parallel 4] [--url U] [--model M] [--claude-model M] [--laya-url U]
 //                 [--listening default|none|all|position,harmony,...] [--slots qwen=1,laya=1] [--input midi|audio]
+//                 [--musicians]
 //
 // The leader eval (docs/eval/scenarios.md). Every scenario runs on its songs,
 // with each seed, for each brain: a pretend player plays and the brain leads
@@ -49,6 +50,8 @@ const TIMEOUT_MS = Number(opt("timeout") ?? 20_000);
 const listening = parseListening(opt("listening") ?? "default");
 // audio: the pretend player rendered as a guitar and heard through the audio listener (v0.5).
 const input = opt("input") ?? "midi";
+// musicians: the band plays through musician policies (v0.7.1) instead of the v0.7 generators.
+const musicians = args.includes("--musicians");
 const slots: Record<string, number> = { qwen: 1, laya: 1 };
 for (const kv of (opt("slots") ?? "").split(",").filter(Boolean)) {
   const [k, v] = kv.split("=");
@@ -143,7 +146,7 @@ for (const c of contenders)
     for (const { scenario, run } of scenariosFor(song, only))
       for (let seed = 1; seed <= seeds; seed++)
         jobs.push(async () => {
-          const res: RunResult = await runScenario({ chart: song.chart, modes: run.modes, bars: run.bars, cues: run.cues, followTempo: run.followTempo, personality: run.personality, trade: run.trade, genre: run.genre, leader: c.leader(), everyBars: c.everyBars(song), seed, listening, audio: input === "audio", jam: run.jam ? jamSession(run.jam, song) : undefined });
+          const res: RunResult = await runScenario({ chart: song.chart, modes: run.modes, bars: run.bars, cues: run.cues, followTempo: run.followTempo, personality: run.personality, trade: run.trade, genre: run.genre, leader: c.leader(), everyBars: c.everyBars(song), seed, listening, audio: input === "audio", musicians, jam: run.jam ? jamSession(run.jam, song) : undefined });
           const checks = judge(run, new RunView(res.plans, song.chart.bpm));
           return {
             brain: c.name,

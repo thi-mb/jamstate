@@ -2,6 +2,8 @@
 // micro-timing) draws from a generator seeded by the session seed plus where
 // we are in the song, so a recorded session replays note for note.
 
+import type { NoteEvent } from "./types";
+
 /** Small deterministic PRNG (mulberry32). Returns floats in [0, 1). */
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -27,6 +29,13 @@ export function hash(...parts: (string | number)[]): number {
     h = Math.imul(h, 0x01000193);
   }
   return h >>> 0;
+}
+
+/** A stable hash of a bar's notes (order-independent, rounded to 0.1 ms at 60 bpm). */
+export function barHash(events: NoteEvent[]): string {
+  const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
+  const rows = events.map((e) => `${e.part}:${e.note}:${e.vel}:${r4(e.start)}:${r4(e.dur)}`).sort();
+  return hash(...rows).toString(16).padStart(8, "0");
 }
 
 /** A generator for one decision, keyed by the session seed and a place in the song. */
