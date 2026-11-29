@@ -103,6 +103,8 @@ export async function runScenario(spec: RunSpec): Promise<RunResult> {
   conductor.trader = new Trader(engine);
   const sim = new SimPlayer(spec.seed & 0xffff);
   const tracker = new NoteTracker();
+  // The musicians hear the player through the same tracker the conductor reads, as the page does.
+  engine.listenTo(tracker);
   const ear = spec.audio ? new GuitarEar(chart, spec.seed) : null;
   const jam = spec.jam ? jamBars(spec.jam) : null;
   const bpb = chart.beatsPerBar;

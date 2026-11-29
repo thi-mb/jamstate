@@ -76,6 +76,18 @@ export interface Observation {
   dur: number;
 }
 
+/**
+ * Where the policies get the player's notes from. Reading never takes anything
+ * away: the conductor's own reading of the same notes is unaffected.
+ */
+export interface Hearing {
+  /** The notes available by `cutoff` (beats from the start of bar 0), none older than `since`; a held note is cut at the cutoff. */
+  observe(cutoff: number, since?: number): Observation[];
+}
+
+/** How many bars of the player's playing a snapshot carries: what a role could notice repeating. */
+export const HISTORY_BARS = 12;
+
 /** A break the player cued, which holds the drums and percussion out or alone. */
 export type BreakCue = "drums_break" | "drums_only";
 
@@ -294,6 +306,20 @@ export class Ensemble {
     return this.memory[part] ?? frozenCopy(initialMemory(part));
   }
 
+  /**
+   * The player's notes a snapshot may carry: those available by the cutoff,
+   * cut where it falls. The coordinator enforces the cutoff itself, so whoever
+   * delivers observations (the tracker, a test, a later recording) can't let
+   * a note's future end, or a late arrival, count as evidence before its time.
+   */
+  private heardBy(input: DraftInput): Observation[] {
+    const cutoff = input.cutoff ?? Infinity;
+    return (input.observations ?? [])
+      .filter((o) => o.onset <= cutoff && o.available <= cutoff)
+      .map((o) => ({ ...o, dur: Math.max(0, Math.min(o.dur, cutoff - o.onset)) }))
+      .sort((a, b) => a.onset - b.onset || a.note - b.note);
+  }
+
   /** Step 1: what every role may know about the bar. */
   snapshot(ctx: BarContext, input: DraftInput = {}): Snapshot {
     const slot = (s: { start: number; dur: number; chord: { symbol: string } }): SlotSpan => ({ start: s.start, dur: s.dur, chord: s.chord.symbol });
@@ -306,7 +332,7 @@ export class Ensemble {
       slots: ctx.slots.map(slot), referenceSlots: ctx.slots.map(slot), next: ctx.next?.symbol ?? null,
       stingers: [...ctx.stingers], ending: !!ctx.ending, active, heard: [...active], trade: input.trade ?? null, trading: !!input.trading, cue: input.cue ?? null,
       recent: frozenCopy(this.sounded), ...(input.cutoff !== undefined ? { cutoff: input.cutoff } : {}),
-      observations: (input.observations ?? []).map((o) => ({ ...o })), answered,
+      observations: this.heardBy(input), answered,
     }) as Snapshot;
   }
 
