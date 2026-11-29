@@ -74,6 +74,8 @@ export interface RoleMemory {
   last?: number;
   /** Keys, guitar, pad: the last voicing, which the next chord is voice-led from. */
   voicing?: number[] | null;
+  /** Guitar: the root of its last grip, kept only while the last voicing was a hinted one (guide tones) with no root at its foot. */
+  root?: number;
   /**
    * The bar of the role's last foreground reply (increment 2). The one record
    * of reply history: the coordinator reads it to ration replies and rank

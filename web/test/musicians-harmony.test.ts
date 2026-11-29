@@ -13,7 +13,7 @@ import { FollowMeController, freeJamChart } from "../src/core/follow";
 import { chordView } from "../src/core/fretboard";
 import { loadGenre } from "../src/core/genre";
 import { getGenre } from "../src/core/genres";
-import { GrooveGenerator } from "../src/core/groove";
+import { GrooveGenerator, realizeRole } from "../src/core/groove";
 import { performedChords, performedContext, proposeHarmony, settleHarmony, type Resolving } from "../src/core/harmony";
 import { HARMONY_VERSION, LISTENING_VERSION, PASS_THROUGH_VERSION, type HarmonyChoice, type RoleIntention, type SlotSpan, type Snapshot } from "../src/core/musicians";
 import { replaySession, SessionRecorder } from "../src/core/session";
@@ -773,5 +773,166 @@ describe("Allow chord substitutions, recorded", () => {
     expect(engine.controls.some((c) => c.kind === "substitutions")).toBe(false);
     expect(live.some((p) => symbols(p).includes("Db7"))).toBe(false);
     expect((await replaySession(rec.finish(engine))).mismatches).toEqual([]);
+  });
+});
+
+describe("review of the harmony (increment 3a)", () => {
+  const c = parseChord;
+  const span = (start: number, dur: number, chord: string): SlotSpan => ({ start, dur, chord });
+  const choice = (slot: number, kind: HarmonyChoice["kind"], chord: string): HarmonyChoice => ({ slot, kind, chord, reason: "", evidence: ["n1"] });
+  const intention = (role: Part, harmony?: HarmonyChoice[]) => ({ role, harmony }) as unknown as RoleIntention;
+  const snap = (slots: SlotSpan[], over: Partial<Record<keyof Snapshot, unknown>> = {}) =>
+    ({ bar: 9, slots, referenceSlots: slots, next: "Cmaj7", active: ["drums", "bass", "chords"], substitutions: ["tritone"], live: false, harmony: true, ...over }) as unknown as Snapshot;
+  const DOM = [span(0, 4, "G7")];
+  const bass = (kind: HarmonyChoice["kind"], chord: string) => ({ bass: intention("bass", [choice(0, kind, chord)]) });
+
+  describe("who is there to play a colour or the guide tones", () => {
+    it("claims neither when no role in the bar comps: a bass and drums alone have nothing of them to play", () => {
+      const lonely = { active: ["drums", "bass"] };
+      for (const [kind, chord] of [["colour", "G7b9"], ["guide", "G7"]] as const) {
+        const d = settleHarmony(snap(DOM, lonely), bass(kind, chord), null);
+        expect(d.slots).toEqual(DOM);
+        expect(d.changes).toEqual([]);
+        expect(d.reason).toBeUndefined();
+        expect(d.resolving).toBeNull();
+      }
+      // A root change is the bass's own when it is the only pitched role: that one is still taken.
+      expect(settleHarmony(snap(DOM, lonely), bass("tritone", "Db7"), null).slots[0].chord).toBe("Db7");
+    });
+
+    it("claims them when the bar has a guitar and no keys, and names the guitar", () => {
+      const withGuitar = { active: ["drums", "bass", "guitar"] };
+      const colour = settleHarmony(snap(DOM, withGuitar), bass("colour", "G7b9"), null);
+      expect(colour.slots[0]).toEqual({ start: 0, dur: 4, chord: "G7b9", voicing: "colour" });
+      expect(colour.reason).toBe("Band coloured G7 as G7♭9");
+      const guide = settleHarmony(snap(DOM, { ...withGuitar, substitutions: [] }), bass("guide", "G7"), null);
+      expect(guide.slots[0].voicing).toBe("guide");
+      expect(guide.reason).toBe("Guitar kept to the guide tones of G7");
+    });
+
+    it("names every role that comps, and only those", () => {
+      const keys = { bass: intention("bass", [choice(0, "guide", "G7")]), chords: intention("chords", [choice(0, "guide", "G7")]) };
+      const named = (active: string[]) => settleHarmony(snap(DOM, { active, substitutions: [] }), keys, null).reason;
+      expect(named(["drums", "bass", "chords"])).toBe("Keys kept to the guide tones of G7");
+      expect(named(["drums", "bass", "chords", "guitar"])).toBe("Keys and guitar kept to the guide tones of G7");
+      expect(named(["drums", "bass", "chords", "guitar", "pad", "percussion"])).toBe("Keys, guitar and pad kept to the guide tones of G7");
+    });
+
+    it("plays out the same in a song: a bass and drums alone leave the written G7 and say nothing; with a guitar the b9 is the guitar's", () => {
+      const lonely = jam(held, { allow: true, band: ["drums", "bass"] });
+      expect(symbols(lonely.plans[FIRST])).toEqual(["G7"]);
+      expect(lonely.plans.some((p) => p.commit?.plan.reason || p.commit?.plan.harmony)).toBe(false);
+      const guitar = jam(held, { allow: true, band: ["drums", "bass", "guitar"] });
+      expect(symbols(guitar.plans[FIRST])).toEqual(["G7b9"]);
+      expect(guitar.plans[FIRST].commit!.plan.reason).toBe("Band coloured G7 as G7♭9");
+      // The b9 (A flat) is in the guitar's notes; the bass stays on the G.
+      expect(pcs(part(guitar.plans[FIRST], "guitar")).has(8)).toBe(true);
+      expect(pcs(before(part(guitar.plans[FIRST], "bass"), 3)).has(8)).toBe(false);
+    });
+  });
+
+  describe("what a dominant resolves to", () => {
+    it("is a major chord with its root in the bass: over another bass the b9 does not fall to the tonic's fifth", () => {
+      expect(resolvesTo(c("G7"), c("C"))).toBe(true);
+      expect(resolvesTo(c("G7"), c("Cmaj7"))).toBe(true);
+      expect(resolvesTo(c("G7"), c("C/E"))).toBe(false);
+      expect(resolvesTo(c("G7"), c("Cmaj7/G"))).toBe(false);
+      expect(resolvesTo(c("G7"), c("C/C"))).toBe(true);
+    });
+
+    it("leaves the written G7 alone ahead of a C/E, whoever proposes", () => {
+      const both = { bass: intention("bass", [choice(0, "colour", "G7b9")]), chords: intention("chords", [choice(0, "colour", "G7b9")]) };
+      expect(settleHarmony(snap(DOM, { next: "C/E" }), both, null).slots).toEqual(DOM);
+      expect(settleHarmony(snap(DOM, { next: "C" }), both, null).slots[0].chord).toBe("G7b9");
+    });
+  });
+
+  describe("a sharp key keeps its sharps", () => {
+    it("spells the colour and the substitute after the chord as it was written", () => {
+      expect(flat9Symbol(c("F#7"))).toBe("F#7b9");
+      expect(flat9Symbol(c("C#7"))).toBe("C#7b9");
+      expect(flat9Symbol(c("Gb7"))).toBe("Gb7b9");
+      expect(flat9Symbol(c("G7"))).toBe("G7b9");
+      expect(tritoneSymbol(c("F#7"))).toBe("C7");
+      expect(tritoneSymbol(c("C#7"))).toBe("G7");
+      expect(tritoneSymbol(c("G#7"))).toBe("D7");
+      // A natural root still takes the flat name, as before.
+      expect(tritoneSymbol(c("G7"))).toBe("Db7");
+      expect(tritoneSymbol(c("A7"))).toBe("Eb7");
+      // Spelled either way it is the same chord.
+      expect(c(flat9Symbol(c("F#7"))).root).toBe(6);
+      expect(displayChord(flat9Symbol(c("F#7")))).toBe("F♯7♭9");
+    });
+
+    it("colours F#7 into Bmaj7 and C#7 into F#maj7 as written, and resolves the b9 into the tonic", () => {
+      for (const [chords, written, tonic, bar] of [
+        [["C#m7", "F#7", "Bmaj7", "Bmaj7"], "F#7", "Bmaj7", { b9: 67, arrive: 66 }],
+        [["G#m7", "C#7", "F#maj7", "F#maj7"], "C#7", "F#maj7", { b9: 62, arrive: 61 }],
+      ] as const) {
+        const raw: ChartJSON = { ...CADENCE, key: `${tonic.slice(0, 2)} major`, sections: [{ name: "A", bars: 4, chords: [...chords] }] };
+        const player: Player = (n) => (inDominant(n) ? [{ at: 0, note: bar.b9, dur: 2 }] : inTonic(n) ? [{ at: 0, note: bar.arrive, dur: 2 }] : []);
+        const got = jam(player, { allow: true, raw }).plans[FIRST];
+        expect(symbols(got)).toEqual([`${written}b9`]);
+        expect(got.referenceSlots!.map((s) => s.chord)).toEqual([written]);
+        expect(got.commit!.plan.reason).toBe(`Band coloured ${displayChord(written)} as ${displayChord(`${written}b9`)}`);
+        expect(got.commit!.plan.reason).not.toMatch(/[♭]7/);
+      }
+    });
+
+    it("settles the substitute with its sharp-key spelling too", () => {
+      const sharp = [span(0, 4, "F#7")];
+      const both = (chord: string) => ({ bass: intention("bass", [choice(0, "tritone", chord)]), chords: intention("chords", [choice(0, "tritone", chord)]) });
+      const d = settleHarmony(snap(sharp, { next: "Bmaj7" }), both("C7"), null);
+      expect(d.slots[0].chord).toBe("C7");
+      expect(d.reason).toBe("Band took F♯7 as C7");
+      // The old flat spelling of the written chord is not what was proposed.
+      expect(settleHarmony(snap(sharp, { next: "Bmaj7" }), both("Gb7"), null).slots).toEqual(sharp);
+    });
+  });
+
+  describe("a guitar's grip after a hinted slot", () => {
+    const g = getGenre("jazz");
+    const lo = g.guitar!.range[0];
+    const ctxOf = (chord: string, hint?: "colour"): BarContext => ({
+      bar: 5, kind: "play", section: "A", barInSection: 1, sectionBars: 8, barInPhrase: 1, phraseBars: 4, lastBarOfSection: false, level: 2,
+      feel: "normal", parts: ["guitar"], band: g.band, slots: [{ start: 0, dur: 4, chord: c(chord), ...(hint ? { voicing: hint } : {}) }], next: c("Cmaj7"),
+      bpb: 4, genre: g, seed: 3, stingers: [], cymbal: "ride", ending: null, firstChord: c("Dm7"),
+    });
+
+    it("keeps the root of the grip it was last in, and picks the next grip near that, not near a guide tone", () => {
+      // A G7 grip, a hinted D7b9 (its lowest note is a guide tone, F sharp or C), then an A minor grip: the A has two octaves to be played from.
+      const a = realizeRole("guitar", ctxOf("G7"));
+      const grip = a.nextMemory.voicing![0];
+      expect(grip % 12).toBe(7);
+      expect(a.nextMemory.root).toBeUndefined();
+
+      const b = realizeRole("guitar", ctxOf("D7b9", "colour"), a.nextMemory);
+      // The hinted voicing is the guide tones and the b9: its lowest note is not a root.
+      const guide = b.nextMemory.voicing![0];
+      expect([0, 6]).toContain(guide % 12);
+      expect(b.nextMemory.root).toBe(grip);
+      // A second hinted slot in a row carries it on.
+      expect(realizeRole("guitar", ctxOf("D7b9", "colour"), b.nextMemory).nextMemory.root).toBe(grip);
+
+      const next = realizeRole("guitar", ctxOf("Am7"), b.nextMemory);
+      const root = next.nextMemory.voicing![0];
+      expect(root % 12).toBe(9);
+      expect(next.nextMemory.root).toBeUndefined();
+      // The octave of A nearest the G7 grip's root, among those a guitarist plays a grip from.
+      const low = lo + ((((9 - lo) % 12) + 12) % 12);
+      const candidates = [low, low + 12];
+      const near = (to: number) => candidates.reduce((x, y) => (Math.abs(y - to) < Math.abs(x - to) ? y : x));
+      expect(root).toBe(near(grip));
+      // Chosen near the guide tone instead (what the lowest note of the last voicing used to stand for), it would have been the other octave.
+      expect(near(guide)).not.toBe(root);
+    });
+
+    it("leaves memory as it was for a guitar that never meets a hint", () => {
+      let memory = realizeRole("guitar", ctxOf("Dm7")).nextMemory;
+      for (const chord of ["G7", "Cmaj7", "Dm7"]) {
+        memory = realizeRole("guitar", ctxOf(chord), memory).nextMemory;
+        expect(Object.keys(memory).sort()).toEqual(["voicing"]);
+      }
+    });
   });
 });
