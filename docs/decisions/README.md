@@ -35,5 +35,6 @@ Status values: **Proposed** (recommended, not yet decided), **Accepted**,
 | [0024](0024-chord-detection.md) | Chord detection: chroma templates first, Basic Pitch measured beside it | Proposed |
 | [0025](0025-bleed-gating.md) | Bleed gating: the band's own output as the reference | Proposed |
 | [0026](0026-voice-cues.md) | Voice cues: a small grammar recogniser in the page | Proposed |
+| [0027](0027-musician-policies.md) | Musician policies: each role decides its own bar, an ensemble settles what they share | Proposed |
 
 New record: copy [template.md](template.md).
