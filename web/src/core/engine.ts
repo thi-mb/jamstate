@@ -951,7 +951,7 @@ export class Engine {
     const cutoff = this.cutoffFor(ctx.bar);
     const harmony = this.musiciansVersion >= HARMONY_VERSION;
     const observations = this.hearing?.observe(cutoff, cutoff - (harmony ? HARMONY_BARS : HISTORY_BARS) * ctx.bpb) ?? [];
-    const input = { trade: around.trade ?? null, cue: around.cue ?? null, trading: this.trading, cutoff, observations, harmony, comping: this.musiciansVersion >= COMPING_VERSION, live: this.liveChord !== null, allowSubstitutions: this.substitutions, silenced: this.silenced };
+    const input = { trade: around.trade ?? null, cue: around.cue ?? null, trading: this.trading, cutoff, observations, bpm: this.lastBarBpm ?? this.bpm, harmony, comping: this.musiciansVersion >= COMPING_VERSION, live: this.liveChord !== null, allowSubstitutions: this.substitutions, silenced: this.silenced };
     // A bar with a record plays from it; a record that isn't this bar's (another lineup) leaves the bar to the policies.
     const recorded = this.commits?.get(ctx.bar);
     const draft = (recorded && this.ensemble.replay(ctx, recorded, input)) || this.ensemble.draft(ctx, input);

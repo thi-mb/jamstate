@@ -26,16 +26,32 @@ const MIN_ATTACKS = 3;
 const MIN_RECALL = 2;
 /** Bars the drummer waits after a catch before listening for the next. */
 const COOLDOWN_BARS = 2;
-/** Notes this close together, in beats, are one attack: a chord's notes, a strum. */
-const CHORD_SPREAD = 0.1;
+/**
+ * Notes this close together are one attack: a chord's notes, a strum. A strum
+ * is the hand's, so it is measured in time and not in beats: each string
+ * follows the one before within `STRUM_GAP` seconds (a slow strum, or a late
+ * pitch estimate, still chains; a sixteenth at any tempo a player plays at is
+ * further apart than that), and the whole strum is over within `STRUM_SPAN`.
+ * Beats set the ceiling of both, so that at a fast tempo a run of short notes
+ * is never taken for a strum: a gap is under a thirty-second, a strum under a
+ * sixteenth.
+ */
+const STRUM_GAP = 0.05;
+const STRUM_SPAN = 0.18;
+const MAX_GAP_BEATS = 0.1;
+const MAX_SPAN_BEATS = 0.2;
 /**
  * Two attacks, in two passes, are the same attack when they fall this close
  * (beats from the bar line): a player's timing, not another rhythm. Passes are
  * compared by the player's own onsets rather than by a grid, so a constant lag
  * (nobody compensates the output latency) and swung eighths cancel out between
- * passes, and a little jitter does not move an attack to another step.
+ * passes, and a little jitter does not move an attack to another step. It is
+ * as wide as two attacks each wobbling by 0.08 of a beat (43 ms at 112 bpm) in
+ * opposite ways, so a loose player is still caught, and short of a sixteenth
+ * (0.25), which is another rhythm. It stays under DUE_LEAD, so an attack due
+ * in the pass under way has been heard, played this late, by the cutoff.
  */
-const MATCH = 0.125;
+const MATCH = 0.17;
 /** An attack this far before a bar line (a rushed downbeat) still belongs to the bar it leads into. */
 const BAR_SLACK = 0.125;
 /**
@@ -61,19 +77,30 @@ export interface Figure {
 }
 
 /** One attack of the player's: a chord's notes together, when they began and when the last of them stopped sounding (beats from the start of bar 0). */
-interface Attack {
+export interface Attack {
   start: number;
   end: number;
   ids: string[];
 }
 
-/** The attacks of each bar, in order, a chord's notes together counting once. A note's length is what has been heard of it by the cutoff. */
-function attacksByBar(snap: Snapshot): Map<number, Attack[]> {
+/**
+ * The attacks of each bar, in order, a chord's notes together counting once: a
+ * note follows the attack under way when it comes within a strum's gap of the
+ * one before it, and the attack is no longer than a strum. A note's length is
+ * what has been heard of it by the cutoff.
+ */
+export function attacksByBar(snap: Snapshot): Map<number, Attack[]> {
   const out = new Map<number, Attack[]>();
+  const beat = 60 / snap.bpm;
+  const gap = Math.min(MAX_GAP_BEATS, STRUM_GAP / beat);
+  const span = Math.min(MAX_SPAN_BEATS, STRUM_SPAN / beat);
   let open: Attack | null = null;
+  let previous = -Infinity;
   for (const o of snap.observations) {
     const end = o.onset + o.dur;
-    if (open && o.onset - open.start <= CHORD_SPREAD) {
+    const joins = open && o.onset - previous <= gap && o.onset - open.start <= span;
+    previous = o.onset;
+    if (open && joins) {
       open.end = Math.max(open.end, end);
       open.ids.push(o.id);
       continue;
