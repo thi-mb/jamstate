@@ -736,8 +736,11 @@ describe("the harmony, with every pitched role voting", () => {
   const choice = (slot: number, kind: HarmonyChoice["kind"], chord: string): HarmonyChoice => ({ slot, kind, chord, reason: "", evidence: ["n1"] });
   const intention = (role: Part, harmony?: HarmonyChoice[]) => ({ role, harmony }) as unknown as RoleIntention;
   const DOM = [span(0, 4, "G7")];
-  const snap = (over: Partial<Record<keyof Snapshot, unknown>> = {}) =>
-    ({ bar: 9, slots: DOM, referenceSlots: DOM, next: "Cmaj7", active: ["drums", "bass", "chords", "guitar", "pad"], substitutions: ["tritone"], live: false, harmony: true, comping: true, ...over }) as unknown as Snapshot;
+  const snap = (over: Partial<Record<keyof Snapshot, unknown>> = {}) => {
+    const base = { bar: 9, slots: DOM, referenceSlots: DOM, next: "Cmaj7", active: ["drums", "bass", "chords", "guitar", "pad"], substitutions: ["tritone"], live: false, harmony: true, comping: true, ...over };
+    // Everyone in the bar is heard unless a test says who isn't.
+    return { heard: base.active, ...base } as unknown as Snapshot;
+  };
   const vote = (...roles: Part[]) => Object.fromEntries(roles.map((r) => [r, intention(r, [choice(0, "tritone", "Db7")])]));
 
   it("takes a tritone substitute only when the bass, the keys, the guitar and the pad all propose it", () => {

@@ -185,6 +185,9 @@ export function settleHarmony(snap: Snapshot, intentions: Partial<Record<Part, R
   const decision: HarmonyDecision = { slots, differs: false, rootChange: false, changes: [], resolving: null };
   const voters = (snap.comping ? PITCHED_VOTERS : VOTERS).filter((r) => snap.active.includes(r));
   const compers = COMPING.filter((r) => snap.active.includes(r));
+  // The band performs the chord whoever is heard (a Stage mute is post-engine), but the line that says who kept to it names only the
+  // compers the player can hear: a muted guitar isn't something the player was given.
+  const heardCompers = compers.filter((r) => snap.heard.includes(r));
   const reasons: string[] = [];
 
   if (voters.length && !snap.live) {
@@ -204,9 +207,9 @@ export function settleHarmony(snap: Snapshot, intentions: Partial<Record<Part, R
       slots[spot.slot] = { ...slots[spot.slot], chord: first.chord, ...(first.kind === "colour" ? { voicing: "colour" as const } : first.kind === "guide" ? { voicing: "guide" as const } : {}) };
       decision.changes.push({ slot: spot.slot, kind: first.kind, evidence: [...first.evidence] });
       if (first.kind === "tritone") decision.rootChange = true;
-      reasons.push(
-        first.kind === "colour" ? `Band coloured ${displayChord(written)} as ${displayChord(first.chord)}` : first.kind === "tritone" ? `Band took ${displayChord(written)} as ${displayChord(first.chord)}` : `${nameRoles(compers)} kept to the guide tones of ${displayChord(written)}`,
-      );
+      if (first.kind === "colour") reasons.push(`Band coloured ${displayChord(written)} as ${displayChord(first.chord)}`);
+      else if (first.kind === "tritone") reasons.push(`Band took ${displayChord(written)} as ${displayChord(first.chord)}`);
+      else if (heardCompers.length) reasons.push(`${nameRoles(heardCompers)} kept to the guide tones of ${displayChord(written)}`);
       // A b9 is led down into the tonic: in this bar when the tonic follows in it, else in the next.
       if (first.kind === "colour") {
         const from = (spot.dominant.root + 1) % 12;
