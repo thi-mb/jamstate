@@ -12,6 +12,7 @@
     "test": "vitest run",
     "simulate": "vite-node scripts/simulate.ts",
     "replay": "vite-node scripts/replay.ts",
+    "blind": "node scripts/blind.mjs",
     "dump": "vite-node scripts/dump.ts",
     "make-sessions": "vite-node scripts/make-sessions.ts",
     "bakeoff": "vite-node scripts/bakeoff.ts",

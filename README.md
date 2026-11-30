@@ -488,6 +488,7 @@ npm run replay -- <file>.json --leader rules                                    
 npm run replay -- <file>.json --compare --musicians off                        # run the musicians again (or another version); lists the bars that differ
 npm run replay -- <file>.json --leader openai --url http://127.0.0.1:8080/v1   # or any brain: openai, claude, jev (keys from env)
 npm run bakeoff -- <sessions dir> --brains rules,jev,openai --label local       # the brain bake-off (docs/bakeoff/)
+npm run blind                                                                   # blind A/B of the musicians' listening from your synced jams (docs/testing/v0.7.1.md)
 ```
 
 ## Repository layout
