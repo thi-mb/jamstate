@@ -254,7 +254,7 @@ player's notes with the chord the band *performed*, which is the written one
 unless the band agreed on another. A player who plays D♭7 with a band that
 played D♭7 reads as inside, not outside. In Follow Me the follower owns the
 chords and the musicians play within them. Nothing else about the summary
-changes, and a brain that ignores the musicians still gets them.
+changes. The musicians play under any leader, rules or a model.
 
 Timing. The leader's moves land on the arranger and go into the next bar's
 snapshot. A move that arrives after the commit deadline waits for the next

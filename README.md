@@ -320,14 +320,14 @@ What you'll see and hear:
   recap show the chord it played with the written one beside it, and a
   short reason ("Keys left beat four to the drums").
 - A note you play after the band has committed the next bar first shapes the
-  bar after that. Follow Me pivots still land two bars after you play a new
+  bar after that. Follow Me pivots still land about two bars after you play a new
   chord.
 - Both switches take effect from the next bar and are remembered in the
   browser. Recordings keep what each musician decided, so they replay, seek
   and export exactly as played.
 
 ([ADR-0027](docs/decisions/0027-musician-policies.md),
-[release notes and test plan](docs/testing/v0.7.1.md))
+[test plan](docs/testing/v0.7.1.md))
 
 ## With the jamstate server (optional companion)
 
