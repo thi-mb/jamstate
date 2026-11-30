@@ -10,7 +10,7 @@ import { bandParts, type Band } from "./core/band";
 import { loadChart, type ChartJSON } from "./core/chart";
 import { Engine, type BarPlan } from "./core/engine";
 import { getGenre } from "./core/genres";
-import { sessionBand, sessionEngine, type SessionFile } from "./core/session";
+import { sessionBand, SessionPlayer, type SessionFile } from "./core/session";
 import { parseScript, SimPlayer } from "./core/simplayer";
 import type { Move } from "./core/moves";
 
@@ -101,14 +101,15 @@ export async function renderSession(
   opts: { includePlayer?: boolean; rawWav?: Uint8Array | null; playerInstrument?: string; rate?: number } = {},
 ): Promise<Uint8Array> {
   const rate = opts.rate ?? 44100;
-  const engine = sessionEngine(file, file.controls);
-  const bpb = engine.chart.beatsPerBar;
+  // The band as it was played: stepped as live, the musicians hearing the player and playing from their records.
+  const player = new SessionPlayer(file);
+  const bpb = player.engine.chart.beatsPerBar;
   const plans: BarPlan[] = [];
   const barTimes: number[] = [];
   let time = 0.05;
   let lastEnd = 0.05;
   for (let k = 0; k < file.bars.length; k++) {
-    const plan = engine.nextBar();
+    const plan = player.nextBar();
     if (!plan) break;
     plans.push(plan);
     barTimes.push(time);

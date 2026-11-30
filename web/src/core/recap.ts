@@ -3,9 +3,9 @@
 // deterministic fallback summary) from any recorded SessionFile. DOM-free.
 
 import type { BarKind } from "./engine";
-import { barFeatures, NoteTracker, type BarFeatures } from "./features";
+import { barFeatures, type BarFeatures } from "./features";
 import { getGenre } from "./genres";
-import { harmonyNote, PLAYER_SOURCES, sessionEngine, type SessionFile } from "./session";
+import { harmonyNote, PLAYER_SOURCES, SessionPlayer, type SessionFile } from "./session";
 
 export interface RecapBar {
   /** Zero-based index in the recorded session (matches session.bars[k] and replay startBar). */
@@ -74,34 +74,31 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 /**
  * Reconstruct the full recap timeline from a recorded session.
  * Runs the session's exact engine synchronously so per-bar tempos and full
- * move reasons are recovered even for sessions imported from disk.
+ * move reasons are recovered even for sessions imported from disk. The band is
+ * stepped as live (the musicians hear the player, play from their records), so
+ * what the recap shows of a bar is what that bar was.
  */
 export function buildRecap(file: SessionFile): RecapData {
-  const engine = sessionEngine(file, file.controls);
+  const player = new SessionPlayer(file);
+  const { engine, tracker } = player;
   const bpb = engine.chart.beatsPerBar;
   const genreName = getGenre(file.genre).name.toLowerCase();
-  const tracker = new NoteTracker();
   const prevFeatures: BarFeatures[] = [];
 
   const bars: RecapBar[] = [];
   const moves: RecapMove[] = [];
   const sections: RecapSection[] = [];
-  let pi = 0;
   let durationSec = 0;
   let tradedSolos = 0;
   let inSolo = false;
 
   const total = file.bars.length;
   for (let k = 0; k < total; k++) {
-    const plan = engine.nextBar();
+    const plan = player.nextBar();
     if (!plan) break;
     const startBeat = k * bpb;
     const endBeat = (k + 1) * bpb;
-    for (; pi < file.player.length && file.player[pi][0] < endBeat; pi++) {
-      const [beat, note, vel] = file.player[pi];
-      if (vel > 0) tracker.noteOn(beat, note, vel);
-      else tracker.noteOff(beat, note);
-    }
+    player.feed((beat) => beat < endBeat);
     const notes = plan.kind === "count_in" ? [] : tracker.bar(startBeat, bpb);
     const feat = plan.kind === "count_in" ? null : barFeatures(notes, bpb, prevFeatures);
     if (feat) {
