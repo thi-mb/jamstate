@@ -4,10 +4,14 @@
 // settings, from the player's notes alone.
 import { describe, expect, it } from "vitest";
 import { defaultBand } from "../src/core/band";
-import type { BarPlan } from "../src/core/engine";
+import { loadChart, type ChartJSON } from "../src/core/chart";
+import { Engine, type BarPlan } from "../src/core/engine";
 import { NoteTracker } from "../src/core/features";
+import { getGenre } from "../src/core/genres";
 import { COMMITS_FORMAT, fromSessionCommit, toSessionCommit } from "../src/core/commits";
-import { COMPING_VERSION, LISTENING_VERSION, type Policies } from "../src/core/musicians";
+import { exportSessionMidi } from "../src/core/midi-export";
+import { buildRecap } from "../src/core/recap";
+import { COMPING_VERSION, HARMONY_VERSION, LISTENING_VERSION, type Policies } from "../src/core/musicians";
 import { LISTENING_POLICIES } from "../src/core/policies";
 import { availableOf, checkSession, playTo, replaySession, SessionPlayer, SessionRecorder, type PlayerEvent, type SessionFile } from "../src/core/session";
 import { applySteps, barHashes, CHARTS, engineFor, planWithoutCommit, SONGS, type SongSpec, type Step } from "./musicians-songs";
@@ -380,5 +384,70 @@ describe("stepping a recording the way the band met it live", () => {
       }
       expect(barHashes(rest), `seek to ${k}`).toEqual(barHashes(jam.plans.slice(k)));
     }
+  });
+});
+
+/** A cadence in C, looped, and a player who holds an A flat through the dominant: the band colours it, but only when it hears. */
+const CADENCE: ChartJSON = {
+  version: "0.2", title: "Cadence", bpm: 120, time_sig: "4/4", key: "C major", genre: "jazz", phrase_bars: 4,
+  band: { drums: "brushes", bass: "upright", chords: "piano" },
+  sections: [{ name: "A", bars: 4, chords: ["Dm7", "G7", "Cmaj7", "Cmaj7"] }],
+  form: ["A"],
+};
+
+function cadence(bars = 16): SessionFile {
+  const engine = new Engine(loadChart(CADENCE), { seed: 5, genre: getGenre("jazz"), config: { loop: true }, countIn: 0, musicians: { version: HARMONY_VERSION } });
+  const rec = new SessionRecorder({ chart: CADENCE, genre: "jazz", swing: null, band: engine.band, seed: 5, countIn: 0, config: { loop: true }, leader: "none", everyBars: 1, musicians: { version: HARMONY_VERSION } });
+  engine.setSubstitutions(true);
+  const tracker = new NoteTracker();
+  engine.listenTo(tracker);
+  for (let b = 0; b < bars; b++) {
+    const plan = engine.nextBar()!;
+    rec.bar(plan);
+    const held = plan.bar % 4 === 1 ? [[0, 68, 2]] : plan.bar % 4 === 2 ? [[0, 67, 2]] : [];
+    for (const [at, note, dur] of held) {
+      tracker.noteOn(plan.bar * BPB + at, note, 90);
+      tracker.noteOff(plan.bar * BPB + at + dur, note);
+      rec.note(plan.bar * BPB + at, note, 90);
+      rec.note(plan.bar * BPB + at + dur, note, 0);
+    }
+  }
+  return JSON.parse(JSON.stringify(rec.finish(engine))) as SessionFile;
+}
+
+describe("what a recap and an export make of a recording", () => {
+  it("shows what the band performed, having heard the player as it did, whether or not the file has its records", () => {
+    const file = cadence();
+    const performed = file.bars.map((b) => b.performed?.join(" ") ?? null);
+    expect(performed.filter(Boolean)).toHaveLength(2); // the A flat held on the second and third pass
+    expect(file.bars.find((b) => b.performed)!.reason).toBe("Band coloured G7 as G7♭9");
+    expect(buildRecap(file).bars.map((b) => b.performed?.join(" ") ?? null)).toEqual(performed);
+    const { commits: _, ...old } = file;
+    expect(buildRecap(old).bars.map((b) => b.performed?.join(" ") ?? null)).toEqual(performed);
+    // The same recap as the replay's bars: one band, whoever asks for it.
+    return replaySession(file).then((r) => {
+      expect(r.mismatches).toEqual([]);
+      expect(buildRecap(file).bars.map((b) => b.reason)).toEqual(r.bars.map((b) => b.reason));
+    });
+  });
+
+  it("shows the bars no policy would play now, as they were recorded", () => {
+    const jam = record({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), policies: RESTING, bars: 12 });
+    expect(buildRecap(jam.file).bars.map((b) => b.performed ?? null)).toEqual(jam.file.bars.map((b) => b.performed ?? null));
+  });
+
+  it("exports the notes the band played: the same with the records as from the player, and as recorded where they say more", () => {
+    const jam = record({ version: COMPING_VERSION, player: riffFrom(FIRST_BAR), bars: 20 });
+    const { commits: _, ...old } = jam.file;
+    expect(exportSessionMidi(old)).toEqual(exportSessionMidi(jam.file));
+    expect(exportSessionMidi(checkSession(JSON.parse(JSON.stringify(jam.file))))).toEqual(exportSessionMidi(jam.file));
+    // A bar the policies of this build wouldn't play is in the export as it was recorded.
+    const odd = record({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), policies: RESTING, bars: 12 });
+    const { commits: __, ...oddOld } = odd.file;
+    expect(exportSessionMidi(odd.file)).not.toEqual(exportSessionMidi(oddOld));
+    // And the export of a recording is the export of its band as the page played it: a catch-less hearing would play other notes.
+    const cad = cadence();
+    const { commits: ___, ...cadOld } = cad;
+    expect(exportSessionMidi(cadOld)).toEqual(exportSessionMidi(cad));
   });
 });
