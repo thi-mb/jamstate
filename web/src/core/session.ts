@@ -47,8 +47,25 @@ export interface SessionBar {
   hash: string;
 }
 
-/** [beat, note, velocity]; velocity 0 is a note off. Beats count from the start of bar 0 (the count-in, if any). */
-export type PlayerEvent = [number, number, number];
+/**
+ * [beat, note, velocity, availableBeat?]; velocity 0 is a note off. Beats count
+ * from the start of bar 0 (the count-in, if any). The fourth is the beat the
+ * event reached the band, when that was later than the event itself (a late
+ * pitch estimate from the audio input, a MIDI message that took a moment): it
+ * is left out when the event was available as it happened, and in every file
+ * from before v0.7.1.
+ */
+export type PlayerEvent = [beat: number, note: number, vel: number, available?: number];
+
+/** The beat a recorded player event became available to the band: its own, unless the file says later. */
+export const availableOf = (e: PlayerEvent): number => Math.max(e[0], e[3] ?? e[0]);
+
+/** Hand a recorded player event to a tracker the way the page did live, with the beat it was heard. */
+export function playTo(tracker: NoteTracker, e: PlayerEvent): void {
+  const [beat, note, vel] = e;
+  if (vel > 0) tracker.noteOn(beat, note, vel, availableOf(e));
+  else tracker.noteOff(beat, note, availableOf(e));
+}
 
 /** How the player played (v0.5). Missing in older files: MIDI or the computer keys. */
 export interface SessionInput {
@@ -182,8 +199,11 @@ export class SessionRecorder {
     this.listeningLog.push({ at, groups });
   }
 
-  note(beat: number, note: number, vel: number): void {
-    this.player.push([r4(beat), note, vel]);
+  /** `available`: the beat the note reached the band, when later than `beat`. */
+  note(beat: number, note: number, vel: number, available?: number): void {
+    const at = r4(beat);
+    const heard = available === undefined ? at : r4(available);
+    this.player.push(heard > at ? [at, note, vel, heard] : [at, note, vel]);
   }
 
   bar(plan: BarPlan): void {
@@ -308,11 +328,7 @@ export async function replaySession(f: SessionFile, opts: { leader?: Leader; eve
   const tracker = new NoteTracker();
   let pi = 0;
   const feed = (until: (beat: number) => boolean) => {
-    for (; pi < f.player.length && until(f.player[pi][0]); pi++) {
-      const [beat, note, vel] = f.player[pi];
-      if (vel > 0) tracker.noteOn(beat, note, vel);
-      else tracker.noteOff(beat, note);
-    }
+    for (; pi < f.player.length && until(f.player[pi][0]); pi++) playTo(tracker, f.player[pi]);
   };
   // The musicians hear what the player had played by each bar's commit deadline, as live. The recording stands in for the
   // player, so the same notes are given them early; a session without musicians feeds only what the conductor reads.
