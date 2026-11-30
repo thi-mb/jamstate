@@ -3,7 +3,9 @@
 // notes as v0.7; the golden hashes in fixtures/musicians-baseline.json come
 // from the v0.7 engine, before role memory moved out of the generator.
 // Regenerate them only from the v0.7 tree (f8abd2b), never from this one: they
-// are what "unchanged" is measured against.
+// are what "unchanged" is measured against. (Once, the plan hashes were re-taken
+// with numbers rounded to a millionth, so arm64 and x64 agree; that was done only
+// after this tree still gave v0.7's exact hashes for every song.)
 import { describe, expect, it } from "vitest";
 import { defaultBand } from "../src/core/band";
 import type { BarContext } from "../src/core/engine";
