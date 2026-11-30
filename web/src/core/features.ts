@@ -169,6 +169,8 @@ interface Heard {
   note: number;
   vel: number;
   available: number;
+  /** The beat the note-off became known; the note's end is not evidence before it. Left out when it was known as it happened. */
+  endAvailable?: number;
 }
 
 const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
@@ -198,13 +200,17 @@ export class NoteTracker implements Hearing {
     if (this.log.length > 64 && this.log[0].onset < beat - KEEP_BEATS) this.log = this.log.filter((x) => (x.end ?? x.onset) >= beat - KEEP_BEATS);
   }
 
-  noteOff(beat: number, note: number): void {
+  /** `available`: the beat the release became known to the band, when later than the release itself (a late detection). */
+  noteOff(beat: number, note: number, available: number = beat): void {
     const o = this.open.get(note);
     if (!o) return;
     this.open.delete(note);
     this.closed.push({ start: o.beat, end: Math.max(beat, o.beat), note, vel: o.vel });
     const h = this.logOpen.get(note);
-    if (h) h.end = Math.max(beat, o.beat);
+    if (h) {
+      h.end = Math.max(beat, o.beat);
+      if (available > h.end) h.endAvailable = available;
+    }
     this.logOpen.delete(note);
   }
 
@@ -223,8 +229,9 @@ export class NoteTracker implements Hearing {
    * What the player played that the band could know by beat `cutoff`: notes
    * that began at or after `since` and were available by the cutoff, in onset
    * order. A note still held at the cutoff is clipped there, whether or not its
-   * note-off is already known (a simulator hands over a whole bar at once); a
-   * note that begins or becomes available after the cutoff is not evidence yet.
+   * note-off is already known (a simulator hands over a whole bar at once) or
+   * only became known after it; a note that begins or becomes available after
+   * the cutoff is not evidence yet.
    * Reads only; the conductor's bars are not touched.
    */
   observe(cutoff: number, since: number = -Infinity): Observation[] {
@@ -232,7 +239,8 @@ export class NoteTracker implements Hearing {
     for (const h of this.log) {
       if (h.onset > cutoff || h.available > cutoff || h.onset < since) continue;
       const onset = r4(h.onset);
-      out.push({ id: `${onset}:${h.note}`, onset, available: r4(h.available), note: h.note, vel: h.vel, dur: r4(Math.max(0, Math.min(h.end ?? Infinity, cutoff) - h.onset)) });
+      const end = h.end !== null && (h.endAvailable ?? -Infinity) <= cutoff ? h.end : Infinity;
+      out.push({ id: `${onset}:${h.note}`, onset, available: r4(h.available), note: h.note, vel: h.vel, dur: r4(Math.max(0, Math.min(end, cutoff) - h.onset)) });
     }
     return out.sort((a, b) => a.onset - b.onset || a.note - b.note);
   }

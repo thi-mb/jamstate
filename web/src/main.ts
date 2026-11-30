@@ -1079,18 +1079,22 @@ function playerNote(on: boolean, note: number, vel: number, audioTime?: number, 
     return;
   }
   if (!audio || !session || session.replay) return;
-  const beat = session.transport.beatAt(audioTime ?? audio.currentTime);
-  session.recorder?.note(beat, note, on ? vel : 0);
+  const now = audio.currentTime;
+  const beat = session.transport.beatAt(audioTime ?? now);
+  // When the note reached the engine: now. A MIDI timestamp or an audio detection is back-dated to when it was played, so the band knows it
+  // a little later, and what the musicians may hear at the commit deadline is decided by that beat, in a replay as live.
+  const heard = Math.max(beat, session.transport.beatAt(now));
+  session.recorder?.note(beat, note, on ? vel : 0, heard);
   fretboard.note(on, note, place);
   if (on) {
     held.get(note)?.();
     // Built-in sound off (playing through Ableton or another synth): the page doesn't sound the player either.
     if ($<HTMLInputElement>("builtin").checked && from === "midi") held.set(note, session.synth.liveNote(note, vel));
-    session.tracker.noteOn(beat, note, vel);
+    session.tracker.noteOn(beat, note, vel, heard);
   } else {
     held.get(note)?.();
     held.delete(note);
-    session.tracker.noteOff(beat, note);
+    session.tracker.noteOff(beat, note, heard);
   }
 }
 
