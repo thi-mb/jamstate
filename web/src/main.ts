@@ -18,7 +18,7 @@ import { allGenres, getGenre } from "./core/genres";
 import { exportSessionMidi } from "./core/midi-export";
 import type { Move } from "./core/moves";
 import { RuleLeader } from "./core/rules";
-import { checkSession, replaySession, sessionBand, sessionEngine, SessionRecorder, summarizeBar, type SessionFile } from "./core/session";
+import { checkSession, replaySession, sessionBand, SessionPlayer, SessionRecorder, summarizeBar, type SessionFile } from "./core/session";
 import { DEMO_SCRIPT, parseScript, SimPlayer, type SimMode } from "./core/simplayer";
 import { createBlankChart, PlayInCapture, SavedChartStore } from "./core/song-editor";
 import { Transport, type Sink } from "./core/transport";
@@ -1437,9 +1437,10 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   const seed = (Math.random() * 0x7fffffff) | 0;
   const config = { loop: followInit ? true : $<HTMLInputElement>("loop").checked };
   const swing = pickedSwing();
-  const engine = replay
-    ? sessionEngine(replay, replay.controls)
-    : new Engine(c, { config, seed, genre, swing, countIn: c.countIn, band: startBand, personality, sensitivity });
+  // A recording is played back by the same stepper as the replay, the recap and the export: the musicians hear the
+  // recorded player and play from the file's records, and a seek leaves them where playing straight through would.
+  const player = replay ? new SessionPlayer(replay) : null;
+  const engine = player ? player.engine : new Engine(c, { config, seed, genre, swing, countIn: c.countIn, band: startBand, personality, sensitivity });
   const followCtrl = followInit ? new FollowMeController(genre.id, followInit.bpm) : null;
   if (followCtrl) {
     activeFollow = followCtrl;
@@ -1464,7 +1465,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     voice.setBand(synth.output);
   }
   if (recorder) lastJam = { recorder, engine };
-  const tracker = new NoteTracker();
+  const tracker = player ? player.tracker : new NoteTracker();
   // The musicians hear the player through the tracker the conductor reads (live notes, the pretend player, a replay).
   engine.listenTo(tracker);
   const sim = new SimPlayer(seed & 0xffff);
@@ -1496,11 +1497,10 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   let heardBand = startBand;
   let heardGenre = replay?.genre;
   const seekBar = replay ? Math.max(0, Math.min(Math.max(0, replay.bars.length - 1), Math.floor(startBar))) : 0;
-  if (replay && seekBar > 0) {
-    // Deterministically fast-forward the engine to seekBar so band/genre/seed match 100%.
-    for (let k = 0; k < seekBar; k++) {
-      const skipped = engine.nextBar();
-      if (!skipped) break;
+  if (player && seekBar > 0) {
+    // Deterministically fast-forward the engine to seekBar so band/genre/seed match 100%, and the musicians remember
+    // and have heard what they would have playing straight through.
+    for (const skipped of player.fastForward(seekBar)) {
       if (skipped.band !== heardBand) heardBand = skipped.band;
       if (skipped.genre !== heardGenre) heardGenre = skipped.genre;
     }
@@ -1529,9 +1529,10 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
             if (n.start < startBeat || n.start >= startBeat + c.beatsPerBar) continue;
             // Notes heard from an instrument (audio input) were never sounded by the page; a replay doesn't either.
             if (replay.input?.kind !== "audio") transport.inject({ start: 0, dur: n.dur, note: n.note, vel: n.vel, part: "player" }, n.start);
-            tracker.noteOn(n.start, n.note, n.vel);
-            tracker.noteOff(n.start + n.dur, n.note);
           }
+          // What the band hears of the player is the recording's own events, with when each reached it (the musicians read
+          // only what had arrived by each bar's deadline, so giving them the bar early changes nothing).
+          player!.feed((beat) => beat < startBeat + c.beatsPerBar);
           return;
         }
         if (plan.kind === "count_in") return;
