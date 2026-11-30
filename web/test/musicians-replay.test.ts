@@ -14,6 +14,7 @@ import { buildRecap } from "../src/core/recap";
 import { COMPING_VERSION, HARMONY_VERSION, LISTENING_VERSION, type Policies } from "../src/core/musicians";
 import { LISTENING_POLICIES } from "../src/core/policies";
 import { availableOf, checkSession, playTo, replaySession, SessionPlayer, SessionRecorder, type PlayerEvent, type SessionFile } from "../src/core/session";
+import { r4 } from "../src/core/rand";
 import { applySteps, barHashes, CHARTS, engineFor, planWithoutCommit, SONGS, type SongSpec, type Step } from "./musicians-songs";
 
 const TRIO = SONGS.find((s) => s.name === "funk trio")!;
@@ -551,6 +552,25 @@ describe("a recording whose commit record is damaged inside", () => {
     expect(back.mismatches).toEqual([]);
     expect(back.plans.map((p) => p.events)).toEqual(take.plans.map((p) => p.events));
     expect(caught(back.plans)).toEqual(caught(take.plans));
+  });
+});
+
+describe("a note that reaches the band a hair either side of the cutoff", () => {
+  // A session keeps every beat to a ten-thousandth, so the band has to hear on that grid too: a note that arrives a hundred-thousandth after the
+  // cutoff is a note the file says arrived on it, and a replay would then use what the live band didn't.
+  const cutoff = engineFor({ ...TRIO, steps: {} }, { musicians: { version: COMPING_VERSION } }).cutoffFor(9);
+
+  it("is the grid the file keeps: the cutoff is stored to a ten-thousandth of a beat, as every beat in the file is", () => {
+    expect(r4(cutoff)).toBe(cutoff);
+  });
+
+  it.each([0.00001, 0.00004, 0.00006, 0.0001, -0.00001, -0.00004, -0.00006])("is heard the same live and from the file when it is %s beats after the cutoff", async (delta) => {
+    const take = record({ player: riffFrom(FIRST_BAR), version: COMPING_VERSION, bars: 20, touch: { available: (bar) => (bar === 8 ? cutoff + delta : undefined) } });
+    // Bar 9 is the bar the delayed attacks decide; the file has them at the beat it kept.
+    expect(take.file.player.some((e) => e.length === 4 && e[3]! >= 8 * BPB)).toBe(true);
+    expect((await replaySession(take.file)).mismatches).toEqual([]);
+    const again = await replaySession(take.file, { compare: {} });
+    expect(again.differences).toEqual([]);
   });
 });
 

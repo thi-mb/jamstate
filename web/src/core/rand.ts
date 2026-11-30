@@ -31,9 +31,11 @@ export function hash(...parts: (string | number)[]): number {
   return h >>> 0;
 }
 
+/** A beat to a ten-thousandth, the grid a session file keeps every beat on: what the band hears and what a replay reads agree on it. */
+export const r4 = (x: number): number => Math.round(x * 1e4) / 1e4;
+
 /** A stable hash of a bar's notes (order-independent, rounded to 0.1 ms at 60 bpm). */
 export function barHash(events: NoteEvent[]): string {
-  const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
   const rows = events.map((e) => `${e.part}:${e.note}:${e.vel}:${r4(e.start)}:${r4(e.dur)}`).sort();
   return hash(...rows).toString(16).padStart(8, "0");
 }

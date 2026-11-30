@@ -1,6 +1,7 @@
 // Player features, per bar, and the rolled-up summary the bandleader reads.
 
 import type { Hearing, Observation } from "./musicians";
+import { r4 } from "./rand";
 import { clamp } from "./types";
 
 /** Pitch of a hit with no pitch to hear (audio input: a muted strum, a slap; ADR-0023). */
@@ -173,8 +174,6 @@ interface Heard {
   endAvailable?: number;
 }
 
-const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
-
 /** Collects live note on/off in absolute beats and cuts them into bars. */
 export class NoteTracker implements Hearing {
   private open = new Map<number, { beat: number; vel: number }>();
@@ -235,12 +234,17 @@ export class NoteTracker implements Hearing {
    * Reads only; the conductor's bars are not touched.
    */
   observe(cutoff: number, since: number = -Infinity): Observation[] {
+    // Everything is compared on the grid a session file keeps its beats on (a ten-thousandth), so a note that reaches the band a hair
+    // after the cutoff, but rounds to it, is heard live exactly as it is from the file the replay reads.
+    const at = r4(cutoff);
+    const from = r4(since);
     const out: Observation[] = [];
     for (const h of this.log) {
-      if (h.onset > cutoff || h.available > cutoff || h.onset < since) continue;
       const onset = r4(h.onset);
-      const end = h.end !== null && (h.endAvailable ?? -Infinity) <= cutoff ? h.end : Infinity;
-      out.push({ id: `${onset}:${h.note}`, onset, available: r4(h.available), note: h.note, vel: h.vel, dur: r4(Math.max(0, Math.min(end, cutoff) - h.onset)) });
+      const available = r4(h.available);
+      if (onset > at || available > at || onset < from) continue;
+      const end = h.end !== null && r4(h.endAvailable ?? -Infinity) <= at ? r4(h.end) : Infinity;
+      out.push({ id: `${onset}:${h.note}`, onset, available, note: h.note, vel: h.vel, dur: r4(Math.max(0, Math.min(end, at) - onset)) });
     }
     return out.sort((a, b) => a.onset - b.onset || a.note - b.note);
   }

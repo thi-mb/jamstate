@@ -22,6 +22,7 @@ import { getGenre } from "../src/core/genres";
 import { DRUM } from "../src/core/groove";
 import { ACCENT_VEL, COMPING_VERSION, Ensemble, HARMONY_VERSION, LISTENING_VERSION, MUSICIANS_VERSION, PASS_THROUGH_VERSION, type Draft, type Policies } from "../src/core/musicians";
 import { COMPING_POLICIES, LISTENING_POLICIES } from "../src/core/policies";
+import { r4 } from "../src/core/rand";
 import { buildRecap } from "../src/core/recap";
 import { replaySession, SessionPlayer, SessionRecorder, type SessionFile } from "../src/core/session";
 import { shownChords, shownReason, stageChords } from "../src/core/shown";
@@ -942,7 +943,7 @@ describe("rehearsal 6 · cutoff and fallback", () => {
 
   it("a note whose onset is before the cutoff counts if it is heard by it, and not a hair after: the first affected bar moves", () => {
     // The cutoff is the commit deadline: the start of the last beat of the bar before, less the lookahead, at the tempo of that bar.
-    expect(cutoff9).toBeCloseTo(9 * BPB - 1 - (DEFAULT_LOOKAHEAD * 112) / 60, 9);
+    expect(cutoff9).toBe(r4(9 * BPB - 1 - (DEFAULT_LOOKAHEAD * 112) / 60));
     expect(caught(prompt.plans).slice(0, 2)).toEqual([9, 13]);
     expect(caught(inside.plans).slice(0, 2)).toEqual([9, 13]);
     // Every attack of bar 8 has its onset before the cutoff; with the band hearing them 2 ms later than the nearest side, bar 9 cannot use them.

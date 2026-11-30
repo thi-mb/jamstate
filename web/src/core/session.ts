@@ -26,7 +26,7 @@ import { getGenre } from "./genres";
 import type { Personality } from "./leading";
 import { NO_LISTENING, parseListening } from "./listening";
 import type { Calibration } from "./audio/listener";
-import { barHash } from "./rand";
+import { barHash, r4 } from "./rand";
 import { V01_PARTS } from "./types";
 
 export const SESSION_FORMAT = "jamstate-session/0.1";
@@ -163,7 +163,6 @@ export interface SessionSetup {
   input?: SessionInput;
 }
 
-const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
 
 export { barHash };
 
