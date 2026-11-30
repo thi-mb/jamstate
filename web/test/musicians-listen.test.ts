@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { Engine } from "../src/core/engine";
 import { NoteTracker } from "../src/core/features";
 import { HISTORY_BARS, MUSICIANS_VERSION, passThrough, type Observation, type Policy, type Snapshot } from "../src/core/musicians";
+import { r4 } from "../src/core/rand";
 import { applySteps, engineFor, SONGS } from "./musicians-songs";
 
 const song = (name: string) => SONGS.find((s) => s.name === name)!;
@@ -100,8 +101,9 @@ describe("the cutoff", () => {
     const e = engineFor(TRIO);
     // 112 beats per minute, and a tenth of a second ahead: 0.1 * 112 / 60 of a beat.
     const ahead = (0.1 * e.chart.bpm) / 60;
-    expect(e.cutoffFor(5)).toBeCloseTo(5 * 4 - 1 - ahead, 9);
-    expect(engineFor(TRIO, { lookahead: 0.25 }).cutoffFor(5)).toBeCloseTo(5 * 4 - 1 - (0.25 * e.chart.bpm) / 60, 9);
+    // (To the ten-thousandth of a beat, the grid a session file keeps its beats on.)
+    expect(e.cutoffFor(5)).toBe(r4(5 * 4 - 1 - ahead));
+    expect(engineFor(TRIO, { lookahead: 0.25 }).cutoffFor(5)).toBe(r4(5 * 4 - 1 - (0.25 * e.chart.bpm) / 60));
   });
 
   it("follows the tempo of the bar before it", () => {
@@ -109,9 +111,9 @@ describe("the cutoff", () => {
     e.nextBar();
     e.setTempo(150);
     // Bar 1 plays at 150, but it is prepared at the deadline in bar 0, which sounds at the chart's tempo.
-    expect(e.cutoffFor(1)).toBeCloseTo(1 * 4 - 1 - (0.1 * e.chart.bpm) / 60, 9);
+    expect(e.cutoffFor(1)).toBe(r4(1 * 4 - 1 - (0.1 * e.chart.bpm) / 60));
     expect(e.nextBar()!.bpm).toBe(150);
-    expect(e.cutoffFor(2)).toBeCloseTo(2 * 4 - 1 - (0.1 * 150) / 60, 9);
+    expect(e.cutoffFor(2)).toBe(r4(2 * 4 - 1 - (0.1 * 150) / 60));
   });
 });
 
@@ -141,7 +143,7 @@ describe("what a bar hears", () => {
     expect(seen.length).toBe(8);
     for (const s of seen) {
       const cutoff = e.cutoffFor(s.bar);
-      expect(s.cutoff).toBeCloseTo(cutoff, 9);
+      expect(s.cutoff).toBe(cutoff);
       expect(s.observations.every((o) => o.onset <= cutoff && o.available <= cutoff)).toBe(true);
       const long = s.observations.filter((o) => o.note !== 80);
       // Every long note the player had started by now, in order; the one from the bar before is cut where the cutoff falls.

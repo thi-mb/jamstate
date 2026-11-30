@@ -14,7 +14,7 @@ import { describeMove, parseMove, type Move } from "./moves";
 import { COMPING_VERSION, Ensemble, HARMONY_BARS, HARMONY_VERSION, HISTORY_BARS, MUSICIAN_VERSIONS, MUSICIANS_VERSION, PASS_THROUGH_VERSION, type BreakCue, type CommitRecord, type Draft, type Hearing, type Memories, type Policies, type SlotSpan } from "./musicians";
 import { performedContext } from "./harmony";
 import { policiesFor } from "./policies";
-import { barHash, rngFor } from "./rand";
+import { barHash, r4, rngFor } from "./rand";
 import { Soloist, type Solo } from "./solo";
 import { noteName, parseChord, parseKey, type Chord } from "./theory";
 import { clamp, levelFor, PARTS, type Feel, type NoteEvent, type Part, type Stinger } from "./types";
@@ -438,7 +438,8 @@ export class Engine {
    * played by then is what can shape it, live and in every replay alike.
    */
   cutoffFor(bar: number): number {
-    return bar * this.chart.beatsPerBar - 1 - (this.lookahead * (this.lastBarBpm ?? this.bpm)) / 60;
+    // On the grid a session file keeps its beats on, so the cutoff a bar's record stores is the one its replay reads.
+    return r4(bar * this.chart.beatsPerBar - 1 - (this.lookahead * (this.lastBarBpm ?? this.bpm)) / 60);
   }
 
   /** The musicians (v0.7.1) are playing, instead of the part generators. */

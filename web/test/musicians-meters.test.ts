@@ -10,6 +10,7 @@ import { DEFAULT_LOOKAHEAD, Engine, type BarPlan } from "../src/core/engine";
 import { NoteTracker } from "../src/core/features";
 import { getGenre } from "../src/core/genres";
 import { MUSICIANS_VERSION } from "../src/core/musicians";
+import { r4 } from "../src/core/rand";
 import { buildRecap } from "../src/core/recap";
 import { replaySession, SessionPlayer, SessionRecorder, type SessionFile } from "../src/core/session";
 import { shownReason } from "../src/core/shown";
@@ -127,7 +128,7 @@ describe.each(METERS)("a bar of %i beats", (n) => {
 
     it("sets the cutoff one beat and a lookahead before the bar, and a note heard a hair after it is the next bar's to use", () => {
       const first = caught(call.plans)[0];
-      expect(call.engine.cutoffFor(first)).toBeCloseTo(first * n - 1 - (DEFAULT_LOOKAHEAD * BPM) / 60, 9);
+      expect(call.engine.cutoffFor(first)).toBe(r4(first * n - 1 - (DEFAULT_LOOKAHEAD * BPM) / 60));
       const cutoff = call.engine.cutoffFor(first);
       // Every attack of the bar before has its onset before the cutoff; the band hears them either side of it.
       const heardAround = (delta: number) => (bar: number) => riffFrom(n)(bar)?.map((at): Hit => (bar === first - 1 ? { at, heard: cutoff + delta } : { at })) ?? null;
