@@ -11,10 +11,16 @@ import { getGenre } from "./genres";
 import { GrooveGenerator } from "./groove";
 import { DEFAULT_PERSONALITY, leadingStyle, type LeadingStyle, type Personality } from "./leading";
 import { describeMove, parseMove, type Move } from "./moves";
-import { rngFor } from "./rand";
+import { COMPING_VERSION, Ensemble, HARMONY_BARS, HARMONY_VERSION, HISTORY_BARS, MUSICIAN_VERSIONS, MUSICIANS_VERSION, PASS_THROUGH_VERSION, type BreakCue, type CommitRecord, type Draft, type Hearing, type Memories, type Policies, type SlotSpan } from "./musicians";
+import { performedContext } from "./harmony";
+import { policiesFor } from "./policies";
+import { barHash, r4, rngFor } from "./rand";
 import { Soloist, type Solo } from "./solo";
 import { noteName, parseChord, parseKey, type Chord } from "./theory";
-import { clamp, levelFor, type Feel, type NoteEvent, type Part, type Stinger } from "./types";
+import { clamp, levelFor, PARTS, type Feel, type NoteEvent, type Part, type Stinger } from "./types";
+
+/** Seconds before the last beat of a bar that the next bar is prepared (the transport's own lookahead). */
+export const DEFAULT_LOOKAHEAD = 0.1;
 
 /** Governor rules. Starting points, to be tuned by ear (see docs/decisions). */
 export interface GovernorConfig {
@@ -106,6 +112,10 @@ export interface BarContext {
   firstChord: Chord | null;
   /** Drums are out but a stinger still plays: drums generate the stinger alone. */
   stingersOnly?: boolean;
+  /** The band plays the performed harmony (policy version 3): `slots` are the chords it agreed on, and its scales know a b9. */
+  harmony?: boolean;
+  /** Policy version 4: keys and guitar share the comping slots, the guitar and pad clear a reserved window, the percussion leaves out the kit's accents. */
+  comping?: boolean;
 }
 
 /**
@@ -116,6 +126,12 @@ export interface BarContext {
  */
 export interface PartGenerator {
   generate(ctx: BarContext): Partial<Record<Part, NoteEvent[] | null>>;
+  /**
+   * What each role remembers between bars, if the generator keeps it where the
+   * engine can see. The musicians take it over when they come on mid-song and
+   * give it back when they go, so the switch doesn't change the next bar.
+   */
+  memory?: Memories;
 }
 
 export interface BarPlan {
@@ -152,6 +168,17 @@ export interface BarPlan {
   key?: string;
   /** True when bar chords came from live Follow Me harmony instead of the static chart. */
   liveHarmony?: boolean;
+  /** What the musicians left behind when this bar was published (v0.7.1); missing when they're off. */
+  commit?: CommitRecord;
+  /**
+   * The chords every reader should hear and show for the bar (policy version 3):
+   * the performed slots with their beat spans, which are the written ones
+   * unless the band agreed on something else. Without it, a reader keeps to
+   * `chords` and the chart as before.
+   */
+  slots?: SlotSpan[];
+  /** The written slots, when the performed ones differ; the source chart is never changed. */
+  referenceSlots?: SlotSpan[];
 }
 
 /**
@@ -170,6 +197,9 @@ export type Control =
   | { at: number; kind: "sensitivity"; sensitivity: number }
   | { at: number; kind: "trade"; on: boolean }
   | { at: number; kind: "solo"; solo: Solo | null }
+  | { at: number; kind: "musicians"; on: boolean; version?: number }
+  | { at: number; kind: "substitutions"; on: boolean }
+  | { at: number; kind: "stage"; muted: Part[]; solo: Part[] }
   | { at: number; kind: "chord"; chord: string; next?: string | null; key?: string | null };
 
 /**
@@ -193,6 +223,18 @@ export const cueForKey = (key: string): Cue | undefined => CUES[Number(key) - 1]
 /** How far build and take it down move the target. */
 export const CUE_STEP = 0.25;
 const PERC: Part[] = ["drums", "percussion"];
+
+/** What the player has chosen, as the page holds it: Studio's musicians and substitutions, Follow Me, and what is muted or soloed on Stage. */
+export interface PlayerSettings {
+  /** Whether the musicians listen to each other. */
+  musicians: boolean;
+  /** Whether the player allows chord substitutions. */
+  substitutions: boolean;
+  /** Follow Me is on: the follower owns the harmony, so the band has no chords to substitute. */
+  followMe: boolean;
+  muted: readonly Part[];
+  solo: readonly Part[];
+}
 
 export interface EngineOptions {
   config?: Partial<GovernorConfig>;
@@ -219,6 +261,30 @@ export interface EngineOptions {
   personality?: Personality;
   /** How much the player's energy counts for the bandleader (1 = as played; v0.7). */
   sensitivity?: number;
+  /**
+   * Musician policies (v0.7.1) from the first bar: each role plays through its
+   * own policy and keeps its own memory. Left out (every session before
+   * v0.7.1): the v0.7 generators. Later changes are recorded as controls.
+   * The version names the policy set; a version this build doesn't know is
+   * refused rather than played as another.
+   */
+  musicians?: { version: number };
+  /** The player allows chord substitutions from the first bar (a session replayed under other settings; the page's toggle is a control). */
+  substitutions?: boolean;
+  /** Policies to use in place of the pass-through, by role (tests; the musicians' own policies come later). */
+  policies?: Policies;
+  /**
+   * Commit records of a bar played before, by bar (a recorded session played
+   * back exactly): while the musicians are on, a bar with a record is played
+   * from it instead of asked of the policies, and one without is asked of them.
+   */
+  commits?: ReadonlyMap<number, CommitRecord>;
+  /**
+   * Seconds before the last beat of a bar that the transport prepares the next
+   * one: with the tempo, where the player's input is cut off for the musicians.
+   * The transport's default is the same.
+   */
+  lookahead?: number;
 }
 
 interface Queued {
@@ -233,6 +299,11 @@ interface Queued {
 interface Lockout {
   cue: Cue;
   until: number;
+}
+
+/** A musician policy version this build plays, or an error: a recording from a newer build is refused, not played as another. */
+function requireVersion(version: number): void {
+  if (!MUSICIAN_VERSIONS.includes(version)) throw new Error(`unknown musician policy version ${version} (this build plays ${MUSICIAN_VERSIONS.join(", ")})`);
 }
 
 export class Engine {
@@ -286,6 +357,25 @@ export class Engine {
   /** The band's turn while trading, from its first bar to its last. */
   private solo: Solo | null = null;
   private soloist: Soloist;
+  /** The musicians (v0.7.1): on, every role is drafted and published through the ensemble instead of the generator. */
+  private ensemble: Ensemble;
+  private musiciansOn = false;
+  /** The policy version the musicians play, when on. */
+  private musiciansVersion = MUSICIANS_VERSION;
+  /** The player allows chord substitutions (v0.7.1, off by default): the band may take a root other than the written one where the genre permits. */
+  private substitutions = false;
+  /** What the player has muted and soloed on Stage (v0.7.1), and the state the session file last said. */
+  private stage: { muted: Part[]; solo: Part[] } = { muted: [], solo: [] };
+  private stageRecorded = JSON.stringify([[], []]);
+  private customGenerator: boolean;
+  /** Policies handed in (tests), which stand in for the version's own. */
+  private customPolicies: Policies | undefined;
+  /** Records the musicians play from, when a recording is played back exactly. */
+  private commits: ReadonlyMap<number, CommitRecord> | undefined;
+  /** Where the musicians hear the player (v0.7.1), and the tempo of the bar last prepared. */
+  private hearing: Hearing | null = null;
+  private lookahead: number;
+  private lastBarBpm: number | null = null;
   /** Follow Me mode (v0.7): live chord override for upcoming bars, plus predicted next chord and key. */
   private liveChord: string | null = null;
   private liveNextChord: string | null = null;
@@ -301,6 +391,8 @@ export class Engine {
     this.config = { ...DEFAULT_GOVERNOR, ...opts.config };
     this.seed = opts.seed ?? 1;
     this.generator = opts.generator ?? new GrooveGenerator();
+    this.customGenerator = !!opts.generator;
+    this.lookahead = opts.lookahead ?? DEFAULT_LOOKAHEAD;
     this.genre = opts.genre ?? getGenre(chart.genre);
     this.swingOverride = opts.swing ?? null;
     this.intensity = opts.intensity ?? this.sectionAt(0).intensity ?? 0.5;
@@ -312,7 +404,134 @@ export class Engine {
     this.personality = opts.personality ?? null;
     this.sensitivity = opts.sensitivity ?? 1;
     this.soloist = new Soloist(this.seed, chart);
+    this.customPolicies = opts.policies;
+    this.commits = opts.commits;
+    this.substitutions = !!opts.substitutions;
+    this.ensemble = new Ensemble();
+    if (opts.musicians) {
+      requireVersion(opts.musicians.version);
+      this.requireOwnGenerator();
+      this.musiciansVersion = opts.musicians.version;
+      this.musiciansOn = true;
+      this.ensemble.use(this.customPolicies ?? policiesFor(this.musiciansVersion));
+    }
     this.applyLeading();
+  }
+
+  /** A part generator of the page's own can't be combined with the musicians: they play through realizeRole(), not a PartGenerator. */
+  private requireOwnGenerator(): void {
+    if (this.customGenerator) throw new Error("the musicians can't be combined with a custom part generator");
+  }
+
+  /**
+   * Where the musicians hear the player. Pass the same tracker the conductor
+   * reads: reading it for the musicians takes nothing away from the conductor.
+   */
+  listenTo(hearing: Hearing | null): void {
+    this.hearing = hearing;
+  }
+
+  /**
+   * The beat the player's input is read up to for bar `bar`: the start of the
+   * last beat of the bar before it, less the lookahead at that bar's tempo.
+   * That is when the transport asks for the bar, so what the player has
+   * played by then is what can shape it, live and in every replay alike.
+   */
+  cutoffFor(bar: number): number {
+    // On the grid a session file keeps its beats on, so the cutoff a bar's record stores is the one its replay reads.
+    return r4(bar * this.chart.beatsPerBar - 1 - (this.lookahead * (this.lastBarBpm ?? this.bpm)) / 60);
+  }
+
+  /** The musicians (v0.7.1) are playing, instead of the part generators. */
+  get musicians(): boolean {
+    return this.musiciansOn;
+  }
+
+  /** What each role has committed so far: the musicians' memory, or the generators' while they're off. */
+  get roleMemory(): Memories {
+    return this.musiciansOn ? this.ensemble.memory : (this.generator.memory ?? {});
+  }
+
+  /**
+   * The musicians on or off from the next bar on (the control's `at` plus one
+   * is the bar it lands on). Role memory goes with the switch, so the next bar
+   * plays on from where the last one left off.
+   */
+  setMusicians(on: boolean, version: number = MUSICIANS_VERSION): void {
+    if (on) {
+      requireVersion(version);
+      this.requireOwnGenerator();
+    }
+    if (on === this.musiciansOn && (!on || version === this.musiciansVersion)) return;
+    this.controls.push({ at: this.bar, kind: "musicians", on, ...(on ? { version } : {}) });
+    const gen = this.generator;
+    if (gen.memory && on !== this.musiciansOn) {
+      if (on) this.ensemble.adopt(gen.memory);
+      else gen.memory = { ...this.ensemble.memory };
+    }
+    if (on) {
+      this.musiciansVersion = version;
+      this.ensemble.use(this.customPolicies ?? policiesFor(version));
+    }
+    this.musiciansOn = on;
+    this.recordStage();
+  }
+
+  /** Chord substitutions allowed or not, from the next bar on. Recorded, so a replay changes the band at the same bar. */
+  setSubstitutions(on: boolean): void {
+    if (on === this.substitutions) return;
+    this.controls.push({ at: this.bar, kind: "substitutions", on });
+    this.substitutions = on;
+  }
+
+  /** Whether the player has allowed chord substitutions. */
+  get allowsSubstitutions(): boolean {
+    return this.substitutions;
+  }
+
+  /**
+   * What the player has muted and soloed on Stage, from the next bar on. The
+   * roles it silences keep playing (so unmuting picks the groove up where it
+   * is), but the musicians don't count them as heard: nobody leaves them room,
+   * yields to them or lines up with them. It only matters, and so is only
+   * recorded, while the musicians are listening (not the pass-through band,
+   * which hears no one); when they come on, the state is recorded if the file
+   * doesn't have it yet.
+   */
+  setStage(muted: readonly Part[], solo: readonly Part[]): void {
+    this.stage = { muted: PARTS.filter((p) => muted.includes(p)), solo: PARTS.filter((p) => solo.includes(p)) };
+    this.recordStage();
+  }
+
+  /**
+   * Every setting the player holds, pushed in one call, from the next bar on.
+   * The page calls it whichever of them changed, and when a jam starts, so that
+   * no change of one leaves the engine holding another's old value: the
+   * substitutions are in force exactly when Studio offers them (the musicians
+   * listening, on a charted song), whatever the box was set to meanwhile. A
+   * setting the engine already holds is not said again, so calling it twice
+   * records nothing the second time.
+   */
+  applyPlayerSettings(s: PlayerSettings): void {
+    // Stage first, so a take that is switched on records the Stage it is switched on with.
+    this.setStage(s.muted, s.solo);
+    this.setMusicians(s.musicians, MUSICIANS_VERSION);
+    this.setSubstitutions(s.musicians && !s.followMe && s.substitutions);
+  }
+
+  private recordStage(): void {
+    // Muting is a mix change for the pass-through band, which hears no one: nothing to tell a recording.
+    if (!this.musiciansOn || this.musiciansVersion <= PASS_THROUGH_VERSION) return;
+    const key = JSON.stringify([this.stage.muted, this.stage.solo]);
+    if (key === this.stageRecorded) return;
+    this.stageRecorded = key;
+    this.controls.push({ at: this.bar, kind: "stage", muted: [...this.stage.muted], solo: [...this.stage.solo] });
+  }
+
+  /** The roles Stage silences: the muted ones, and with a solo on, every role that isn't one of the soloists. */
+  get silenced(): Part[] {
+    const { muted, solo } = this.stage;
+    return PARTS.filter((p) => muted.includes(p) || (solo.length > 0 && !solo.includes(p)));
   }
 
   /** The genre's leading taste with the personality applied (supportive when none is set). */
@@ -709,6 +928,9 @@ export class Engine {
       else if (c.kind === "sensitivity") this.setSensitivity(c.sensitivity);
       else if (c.kind === "trade") this.setTrading(c.on);
       else if (c.kind === "solo") this.setSolo(c.solo);
+      else if (c.kind === "musicians") this.setMusicians(c.on, c.version ?? PASS_THROUGH_VERSION);
+      else if (c.kind === "substitutions") this.setSubstitutions(c.on);
+      else if (c.kind === "stage") this.setStage(c.muted, c.solo);
       else if (c.kind === "chord") this.setLiveChord(c.chord, c.next, c.key);
       else this.setSwing(c.swing);
     }
@@ -747,6 +969,30 @@ export class Engine {
     };
   }
 
+  /**
+   * One bar for the parts in `ctx.parts`: from the generator, or from the
+   * musicians, who store nothing until the bar is published (v0.7.1). They
+   * never miss: a role that can't deliver plays its fallback groove, so a
+   * policy bar has no repeated part.
+   */
+  private generate(ctx: BarContext, around: { trade?: Part | null; cue?: BreakCue | null } = {}): { notes: Partial<Record<Part, NoteEvent[] | null>>; draft: Draft | null } {
+    if (!this.musiciansOn) return { notes: this.generator.generate(ctx), draft: null };
+    const cutoff = this.cutoffFor(ctx.bar);
+    const harmony = this.musiciansVersion >= HARMONY_VERSION;
+    const observations = this.hearing?.observe(cutoff, cutoff - (harmony ? HARMONY_BARS : HISTORY_BARS) * ctx.bpb) ?? [];
+    const input = { trade: around.trade ?? null, cue: around.cue ?? null, trading: this.trading, cutoff, observations, bpm: this.lastBarBpm ?? this.bpm, harmony, comping: this.musiciansVersion >= COMPING_VERSION, live: this.liveChord !== null, allowSubstitutions: this.substitutions, silenced: this.silenced };
+    // A bar with a record plays from it; a record that isn't this bar's (another lineup) leaves the bar to the policies.
+    const recorded = this.commits?.get(ctx.bar);
+    const draft = (recorded && this.ensemble.replay(ctx, recorded, input)) || this.ensemble.draft(ctx, input);
+    return { notes: { ...draft.events }, draft };
+  }
+
+  /** Publish the musicians' bar: their memory is stored here, once, with the bar's output hash. */
+  private publish(draft: Draft | null, events: NoteEvent[]): { commit?: CommitRecord } {
+    const commit = draft && this.ensemble.commit(draft, barHash(events));
+    return commit ? { commit } : {};
+  }
+
   private countInBar(resolved: MoveRecord[]): BarPlan {
     this.bar++;
     const i = this.countInTotal - this.countInLeft;
@@ -759,14 +1005,17 @@ export class Engine {
       lastBarOfSection: isLast, level: 1, feel: "normal", parts: isLast ? parts : ["drums"], slots: this.sectionAt(0).barChords(0),
       next: this.sectionAt(0).barChords(0)[0].chord, stingers: [], cymbal: "hat", ending: null,
     });
-    const gen = this.generator.generate(ctx);
+    const { notes: gen, draft } = this.generate(ctx);
     const byPart: Partial<Record<Part, NoteEvent[]>> = {};
     for (const p of ctx.parts) byPart[p] = gen[p] ?? [];
+    const events = this.feelBar(byPart, this.bar, this.swingFor(this.chart.form[0]), false);
+    this.lastBarBpm = this.bpm;
     return {
       bar: this.bar, bpm: this.bpm, kind: "count_in", section: "count-in", formPos: 0, barInSection: i, sectionBars: this.countInTotal, chords: [],
       intensity: this.intensity, target: this.target ?? this.intensity, level: 1, layers: [], lineup: this.lineup, band: this.band, feel: this.feel, genre: this.genre.id,
-      swing: this.swingFor(this.chart.form[0]), events: this.feelBar(byPart, this.bar, this.swingFor(this.chart.form[0]), false),
+      swing: this.swingFor(this.chart.form[0]), events,
       stingers: [], moves: resolved, repeated: [],
+      ...this.publish(draft, events),
     };
   }
 
@@ -904,8 +1153,8 @@ export class Engine {
       ending: tonic ? { tonic, ringBeats: this.genre.ending.ringBeats } : null,
     });
     const soloing = solo && this.lineup.includes(solo.part) ? solo : null;
-    const generated = this.generator.generate(soloing ? { ...ctx, parts: parts.filter((p) => p !== soloing.part) } : ctx);
-    if (soloing) generated[soloing.part] = this.soloist.bar(ctx, soloing, this.bar - soloing.from);
+    const { notes: generated, draft } = this.generate(soloing ? { ...ctx, parts: parts.filter((p) => p !== soloing.part) } : ctx, { trade: soloing?.part ?? null, cue: brk });
+    if (soloing) generated[soloing.part] = this.soloist.bar(draft && this.musiciansVersion >= HARMONY_VERSION ? performedContext(ctx, draft.plan.slots) : ctx, soloing, this.bar - soloing.from);
     const repeated: Part[] = [];
     const byPart: Partial<Record<Part, NoteEvent[]>> = {};
     for (const p of parts) {
@@ -919,13 +1168,14 @@ export class Engine {
     }
     // Drums out but a stinger (or the final hit) asked for: drums play just that.
     if (!parts.includes("drums") && this.lineup.includes("drums") && (stingers.length || ending) && brk !== "drums_break") {
-      const only = this.generator.generate({ ...ctx, parts: ["drums"], stingersOnly: true }).drums;
+      const only = this.musiciansOn ? this.ensemble.stingersOnly(ctx) : this.generator.generate({ ...ctx, parts: ["drums"], stingersOnly: true }).drums;
       if (only) byPart.drums = only;
     }
 
     const swing = this.swingFor(name);
     const events = this.feelBar(byPart, this.bar, swing, ending);
     if (ending) this.done = true;
+    this.lastBarBpm = this.bpm;
     return {
       bar: this.bar,
       bpm: this.bpm,
@@ -952,6 +1202,14 @@ export class Engine {
       solo: soloing ? { part: soloing.part, bar: this.bar - soloing.from, of: soloing.bars } : null,
       ...(this.liveKey ? { key: this.liveKey } : {}),
       ...(this.liveChord ? { liveHarmony: true } : {}),
+      ...(draft && this.musiciansVersion >= HARMONY_VERSION ? performedOf(draft) : {}),
+      ...this.publish(draft, events),
     };
   }
+}
+
+/** The performed chords of a bar the band played from version 3 on: what every reader hears, and the written ones when they differ. */
+function performedOf(draft: Draft): Pick<BarPlan, "slots" | "referenceSlots"> {
+  const { plan } = draft;
+  return { slots: plan.slots.map((s) => ({ ...s })), ...(plan.reference ? { referenceSlots: plan.reference.map((s) => ({ ...s })) } : {}) };
 }

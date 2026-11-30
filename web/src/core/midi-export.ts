@@ -3,7 +3,7 @@
 // tempo/time-signature track plus one named track per part on jamstate's DAW
 // channel layout (player 1, bass 2, keys 3, guitar 4, pad 5, drums 10, perc 11).
 
-import { sessionEngine, type SessionFile } from "./session";
+import { SessionPlayer, type SessionFile } from "./session";
 import { clamp, PART_LABELS, type Voice } from "./types";
 
 const PPQ = 480;
@@ -99,8 +99,9 @@ export interface MidiExportOptions {
 
 /** Render a recorded session to a Type 1 Standard MIDI File (.mid). */
 export function exportSessionMidi(file: SessionFile, opts: MidiExportOptions = {}): Uint8Array {
-  const engine = sessionEngine(file, file.controls);
-  const bpb = engine.chart.beatsPerBar;
+  // The band as it was played: stepped as live, the musicians hearing the player and playing from their records.
+  const player = new SessionPlayer(file);
+  const bpb = player.engine.chart.beatsPerBar;
   const includePlayer = opts.includePlayer ?? file.input?.kind !== "audio";
 
   const tempoEvents: RawEvent[] = [
@@ -127,7 +128,7 @@ export function exportSessionMidi(file: SessionFile, opts: MidiExportOptions = {
 
   let lastBpm = -1;
   for (let k = 0; k < file.bars.length; k++) {
-    const plan = engine.nextBar();
+    const plan = player.nextBar();
     if (!plan) break;
     const barStart = k * bpb;
     if (Math.abs(plan.bpm - lastBpm) > 0.01) {

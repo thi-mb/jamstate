@@ -122,9 +122,9 @@ export class Soloist {
    * F minor); otherwise moved to the nearest note the player used that fits,
    * else to the nearest chord tone. No outside notes of its own.
    */
-  private fit(note: number, chord: Chord, [lo, hi]: [number, number], strong: boolean): number {
+  private fit(note: number, chord: Chord, [lo, hi]: [number, number], strong: boolean, genre?: string): number {
     const tones = chord.intervals.map((iv) => (chord.root + iv) % 12);
-    const scale = this.key ?? chordScale(chord).map((iv) => (chord.root + iv) % 12);
+    const scale = this.key ?? chordScale(chord, genre).map((iv) => (chord.root + iv) % 12);
     const ok = (pc: number) => tones.includes(pc) || (!strong && scale.includes(pc));
     if (ok(note % 12)) return note;
     const pick = (pcs: number[]) => {
@@ -168,7 +168,7 @@ export class Soloist {
       const strong = Math.abs(c.t - Math.round(c.t)) < EPS;
       const lastNote = role === "end" && k === cells.length - 1;
       // The turn lands on a chord tone.
-      const note = this.fit(c.note, chord, range, strong || lastNote);
+      const note = this.fit(c.note, chord, range, strong || lastNote, ctx.harmony ? ctx.genre.id : undefined);
       const next = cells[k + 1]?.t ?? bpb;
       const dur = lastNote ? Math.max(0.5, bpb - 1 - c.t) : clamp(next - c.t, 0.25, 1) * 0.9;
       out.push({ start: c.t, dur, note, vel: vel(c.vel * 0.85 + 8 * ctx.level), part: solo.part });

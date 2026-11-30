@@ -294,6 +294,40 @@ charts.
 |---|---|
 | ![Follow Me on Stage](docs/images/follow-me.png) | ![Song Creator view](docs/images/song-creator.png) |
 
+## Musicians that listen to each other (v0.7.1)
+
+**Musicians listen to each other** (under **Studio → Leader**) is on by
+default: every player in the band decides its own bar. They hear you, up to the last beat before the
+bar is committed, and they hear each other. If you leave the same beat open at
+the end of a riff, pass after pass, the drummer can catch it on the snare and
+the keys leave it exposed. With guitar and keys both in, they share the
+comping slots the way the genre does (in funk, keys take the beats and
+eighths and guitar the sixteenths), so they don't play the same thing twice.
+A short rest is a rest, not a solo.
+
+**Allow chord substitutions** is a second switch, off by default, and it
+needs the first. With it on, the band may play another chord when you do and
+the genre allows it (jazz: a tritone substitute for a dominant that resolves,
+such as D♭7 for G7). With it off the band keeps the written root, and the
+keys play only the notes both chords share.
+
+What you'll see and hear:
+
+- A mute or solo on Stage still only changes the mix, but the band stops
+  leaving room for a part you can't hear, and a recording keeps that.
+- When the band plays a chord other than the written one, Stage and the
+  recap show the chord it played with the written one beside it, and a
+  short reason ("Keys left beat four to the drums").
+- A note you play after the band has committed the next bar first shapes the
+  bar after that. Follow Me pivots still land about two bars after you play a new
+  chord.
+- Both switches take effect from the next bar and are remembered in the
+  browser. Recordings keep what each musician decided, so they replay, seek
+  and export exactly as played.
+
+([ADR-0027](docs/decisions/0027-musician-policies.md),
+[test plan](docs/testing/v0.7.1.md))
+
 ## With the jamstate server (optional companion)
 
 ```bash
@@ -442,15 +476,19 @@ genre or swing switch, and a hash of what the band played in each bar
 **Download** it or **Sync to server** (`~/.local/share/jamstate/sessions` on
 the server's host).
 Open one under **Replay**: **Check** replays it offline and confirms every
-bar plays the same; **Play** plays it back with your recorded notes. From
-the command line:
+bar plays the same; **Play** plays it back with your recorded notes. With
+the musicians on, a session also keeps what each musician decided in each
+bar, so a replay is exact even after the policies change. From the command
+line:
 
 ```bash
 cd web
 npm run replay -- ~/.local/share/jamstate/sessions/<file>.json                 # exact replay, exit 1 on a mismatch
 npm run replay -- <file>.json --leader rules                                    # same playing, rule leader decides again
+npm run replay -- <file>.json --compare --musicians off                        # run the musicians again (or another version); lists the bars that differ
 npm run replay -- <file>.json --leader openai --url http://127.0.0.1:8080/v1   # or any brain: openai, claude, jev (keys from env)
 npm run bakeoff -- <sessions dir> --brains rules,jev,openai --label local       # the brain bake-off (docs/bakeoff/)
+npm run blind                                                                   # blind A/B of the musicians' listening from your synced jams (docs/testing/v0.7.1.md)
 ```
 
 ## Repository layout
@@ -517,6 +555,13 @@ display, proportional form timeline, live musician cards with mute/solo/volume
 and hit pulses, cue toast, full-width fretboard), collapsible 4-tab Studio
 drawer, and post-jam Session Recap with seekable SVG timeline, instant/AI
 summary, and MIDI + WAV mixdown export.
+
+v0.7.1 Musicians (built 2026-11-30, waiting on the hands-on test in
+[docs/testing/v0.7.1.md](docs/testing/v0.7.1.md)): an opt-in setting where each
+instrument has its own memory and policy, hears you and its peers up to the
+commit deadline, and the band settles what it shares: a drum catch, keys that
+leave it room, a comping split between keys and guitar, and the chord it
+plays. Sessions keep each bar's decisions and replay exactly.
 
 The plan for the releases after this is in [docs/roadmap.md](docs/roadmap.md).
 

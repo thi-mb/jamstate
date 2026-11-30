@@ -10,7 +10,7 @@ import { bandParts, type Band } from "./core/band";
 import { loadChart, type ChartJSON } from "./core/chart";
 import { Engine, type BarPlan } from "./core/engine";
 import { getGenre } from "./core/genres";
-import { sessionBand, sessionEngine, type SessionFile } from "./core/session";
+import { sessionBand, SessionPlayer, type SessionFile } from "./core/session";
 import { parseScript, SimPlayer } from "./core/simplayer";
 import type { Move } from "./core/moves";
 
@@ -98,17 +98,27 @@ export async function renderSong(job: RenderJob): Promise<RenderResult> {
  */
 export async function renderSession(
   file: SessionFile,
-  opts: { includePlayer?: boolean; rawWav?: Uint8Array | null; playerInstrument?: string; rate?: number } = {},
+  opts: {
+    includePlayer?: boolean;
+    rawWav?: Uint8Array | null;
+    playerInstrument?: string;
+    rate?: number;
+    /** The bars to play, in place of the recording's own (the hands-on gate's takes, core/gate.ts). */
+    plans?: BarPlan[];
+    /** An audio jam with no raw audio kept: play the notes the detector heard instead of leaving the player out. */
+    detectedNotes?: boolean;
+  } = {},
 ): Promise<Uint8Array> {
   const rate = opts.rate ?? 44100;
-  const engine = sessionEngine(file, file.controls);
-  const bpb = engine.chart.beatsPerBar;
+  // The band as it was played: stepped as live, the musicians hearing the player and playing from their records.
+  const player = opts.plans ? null : new SessionPlayer(file);
+  const bpb = loadChart(file.chart).beatsPerBar;
   const plans: BarPlan[] = [];
   const barTimes: number[] = [];
   let time = 0.05;
   let lastEnd = 0.05;
-  for (let k = 0; k < file.bars.length; k++) {
-    const plan = engine.nextBar();
+  for (let k = 0; k < (opts.plans?.length ?? file.bars.length); k++) {
+    const plan = opts.plans ? opts.plans[k] : player!.nextBar();
     if (!plan) break;
     plans.push(plan);
     barTimes.push(time);
@@ -146,7 +156,7 @@ export async function renderSession(
   }
 
   const includePlayer = opts.includePlayer ?? true;
-  if (includePlayer && file.input?.kind !== "audio" && plans.length) {
+  if (includePlayer && (file.input?.kind !== "audio" || (opts.detectedNotes && !opts.rawWav)) && plans.length) {
     const open = new Map<number, { start: number; vel: number }>();
     const beatToTime = (beat: number) => {
       const k = Math.max(0, Math.min(plans.length - 1, Math.floor(beat / bpb)));

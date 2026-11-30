@@ -24,10 +24,10 @@ three good, then pushes beyond fixed patterns and charts:
    hear, then make it decide well with that, measured by an eval set.
 3. **Your music** (v0.5–v0.7). Play any instrument, play from a real stage
    view, and jam freely without a written chart.
-4. **Musical intelligence** (v0.8–v0.9, *proposed*). Retrieval over musical
-   vocabulary and past jams, stateful agent workflows around the jam, and a
-   custom symbolic transformer that actually picks notes under the commit
-   deadline.
+4. **Musical intelligence** (v0.7.1–v0.9; v0.7.1 is built, the rest *proposed*).
+   Each instrument first learns to listen to the others. Retrieval over musical vocabulary, stateful
+   workflows around the jam, and a custom symbolic transformer can then supply
+   ideas and notes under the same commit deadline.
 
 Four things run through every release:
 - **The v0 rules hold.** The music never stutters, the browser owns time,
@@ -103,6 +103,7 @@ v0 is done and tested (11 of 12 pass). What it handed over:
 | Your music | **v0.5** | Guitar | Built (testing) | Plug in a guitar (or anything with a mic) instead of MIDI, and talk to the band |
 | Your music | **v0.6** | Stage | Proposed | A stage UI you can read from a music stand and film, with musician cards, collapsible studio controls and a session recap |
 | Your music | **v0.7** | Follow Me & song creator | Proposed | Start playing with no chart and the band locks onto your tempo, key and chords — or build/edit a chart without touching JSON |
+| Intelligence | [**v0.7.1**](v0.7.1-musician-policies.md) | A brain for each musician | Built (testing) | A drummer can answer your riff while bass holds the groove and keys leave the answer room |
 | Intelligence | **v0.8** | Musical RAG & LangGraph | Proposed | A transposable vector store of progressions, licks and your past jams, plus an optional LangGraph companion (song architect, live RAG brain, post-jam coach) |
 | Intelligence | **v0.9** | Custom neural band | Proposed | A custom symbolic transformer (conditioned on your playing + RAG context) writes musical trading-fours solos and responsive comping under the commit deadline |
 | | **v1.0** | Public | Proposed | Repo goes public with ~5 genres, eval benchmarks across every brain, and a demo video |
@@ -122,9 +123,11 @@ flowchart LR
   v05 --> v07[v0.7 Follow Me<br/>+ song creator]
   v06 --> v07
   v02 --> v07
+  v07 --> v071[v0.7.1 Musician policies]
   v07 --> v08[v0.8 Musical RAG<br/>+ LangGraph]
   v04 --> v08
   v08 --> v09[v0.9 Custom<br/>neural band]
+  v071 --> v09
   v02 --> v09
   v09 --> v10[v1.0 Public]
 ```
@@ -528,7 +531,31 @@ Done when:
 - A player makes a song from a sentence, edits it and jams on it in under two
   minutes, with invalid charts caught by the schema.
 
-## Phase 4: musical intelligence (proposed)
+## Phase 4: musical intelligence (v0.7.1 built; v0.8 and v0.9 proposed)
+
+### v0.7.1 · A brain for each musician
+
+Status: built 2026-11-30, waiting on the hands-on tests (T1–T11), starting
+with the blind gate (T1–T3). Test plan in
+[testing/v0.7.1.md](testing/v0.7.1.md); decision in
+[ADR-0027](decisions/0027-musician-policies.md). Each active instrument has a
+local policy with its own memory and musical choices. The musicians share the
+next bar’s harmony, accents and space for a reply. The player keeps control of
+form cues and solo turns. Two Studio switches: **Musicians
+listen to each other** (on by default) and **Allow chord substitutions** (off by default). Off is the v0.7
+band. Built in three steps: the rhythm section in a funk vamp, then all six
+roles, then a charted jazz cadence and a Follow Me pivot. A recorded jam keeps what
+each bar decided and replays exactly. Left for later: a pad note tied across
+the bar line, and a Follow Me follower that listens to the hearing cutoff.
+
+Done when a player can use the opening keys leave for the drummer, pitched
+parts, the conductor and Stage agree on every performed chord, and the
+recorded performance replays exactly through a deadline miss, a cue, a Stage
+mute or a seek. The automated rehearsals pass. The blind listening gate is the
+part still to run.
+[Release spec](v0.7.1-musician-policies.md) ·
+[Test plan](testing/v0.7.1.md) ·
+[ADR-0027](decisions/0027-musician-policies.md)
 
 ### v0.8: Musical RAG & LangGraph companion
 
