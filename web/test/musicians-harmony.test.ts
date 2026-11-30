@@ -225,6 +225,22 @@ describe("a b9 has no natural 9 to its scale", () => {
   });
 });
 
+describe("a muted comper isn't named in the reason", () => {
+  const band: Part[] = ["drums", "bass", "chords", "guitar"];
+  const withMute = (muted: Part[]) => jam(voiced, { allow: false, band, steps: (e, b) => { if (b === 0) e.setStage(muted, []); } });
+
+  it("names the keys and the guitar when both are heard, and the keys alone with the guitar muted on Stage", () => {
+    const heard = withMute([]);
+    expect(heard.plans[FIRST].commit!.plan.reason).toBe("Keys and guitar kept to the guide tones of G7");
+    const muted = withMute(["guitar"]);
+    expect(muted.plans[FIRST].commit!.plan.heard).toEqual(["drums", "bass", "chords"]);
+    expect(muted.plans[FIRST].commit!.plan.reason).toBe("Keys kept to the guide tones of G7");
+    // What the band plays is the same: the mute is post-engine.
+    expect(muted.plans[FIRST].events).toEqual(heard.plans[FIRST].events);
+    expect(muted.plans[FIRST].slots).toEqual(heard.plans[FIRST].slots);
+  });
+});
+
 describe("with substitutions off", () => {
   const off = jam(voiced, { allow: false });
   const on = jam(voiced, { allow: true });
@@ -568,8 +584,10 @@ describe("settling the band's chords", () => {
   const span = (start: number, dur: number, chord: string): SlotSpan => ({ start, dur, chord });
   const choice = (slot: number, kind: HarmonyChoice["kind"], chord: string): HarmonyChoice => ({ slot, kind, chord, reason: "", evidence: ["n1"] });
   const intention = (role: Part, harmony?: HarmonyChoice[]) => ({ role, harmony }) as unknown as RoleIntention;
-  const snap = (slots: SlotSpan[], over: Partial<Record<keyof Snapshot, unknown>> = {}) =>
-    ({ bar: 9, slots, referenceSlots: slots, next: "Cmaj7", active: ["drums", "bass", "chords"], substitutions: ["tritone"], live: false, harmony: true, ...over }) as unknown as Snapshot;
+  const snap = (slots: SlotSpan[], over: Partial<Record<keyof Snapshot, unknown>> = {}) => {
+    const base = { bar: 9, slots, referenceSlots: slots, next: "Cmaj7", active: ["drums", "bass", "chords"], substitutions: ["tritone"], live: false, harmony: true, ...over };
+    return { heard: base.active, ...base } as unknown as Snapshot;
+  };
   const DOM = [span(0, 4, "G7")];
   const both = (kind: HarmonyChoice["kind"], chord: string) => ({ bass: intention("bass", [choice(0, kind, chord)]), chords: intention("chords", [choice(0, kind, chord)]) });
 
@@ -781,8 +799,10 @@ describe("review of the harmony (increment 3a)", () => {
   const span = (start: number, dur: number, chord: string): SlotSpan => ({ start, dur, chord });
   const choice = (slot: number, kind: HarmonyChoice["kind"], chord: string): HarmonyChoice => ({ slot, kind, chord, reason: "", evidence: ["n1"] });
   const intention = (role: Part, harmony?: HarmonyChoice[]) => ({ role, harmony }) as unknown as RoleIntention;
-  const snap = (slots: SlotSpan[], over: Partial<Record<keyof Snapshot, unknown>> = {}) =>
-    ({ bar: 9, slots, referenceSlots: slots, next: "Cmaj7", active: ["drums", "bass", "chords"], substitutions: ["tritone"], live: false, harmony: true, ...over }) as unknown as Snapshot;
+  const snap = (slots: SlotSpan[], over: Partial<Record<keyof Snapshot, unknown>> = {}) => {
+    const base = { bar: 9, slots, referenceSlots: slots, next: "Cmaj7", active: ["drums", "bass", "chords"], substitutions: ["tritone"], live: false, harmony: true, ...over };
+    return { heard: base.active, ...base } as unknown as Snapshot;
+  };
   const DOM = [span(0, 4, "G7")];
   const bass = (kind: HarmonyChoice["kind"], chord: string) => ({ bass: intention("bass", [choice(0, kind, chord)]) });
 
@@ -816,6 +836,22 @@ describe("review of the harmony (increment 3a)", () => {
       expect(named(["drums", "bass", "chords"])).toBe("Keys kept to the guide tones of G7");
       expect(named(["drums", "bass", "chords", "guitar"])).toBe("Keys and guitar kept to the guide tones of G7");
       expect(named(["drums", "bass", "chords", "guitar", "pad", "percussion"])).toBe("Keys, guitar and pad kept to the guide tones of G7");
+    });
+
+    it("names only the compers the player can hear: a guitar muted on Stage isn't in the reason, and with every comper muted there is nothing to announce", () => {
+      const keys = { bass: intention("bass", [choice(0, "guide", "G7")]), chords: intention("chords", [choice(0, "guide", "G7")]) };
+      const named = (active: string[], heard: string[]) => settleHarmony(snap(DOM, { active, heard, substitutions: [] }), keys, null);
+      const all = ["drums", "bass", "chords", "guitar", "pad", "percussion"];
+      expect(named(all.slice(0, 4), ["drums", "bass", "chords"]).reason).toBe("Keys kept to the guide tones of G7");
+      expect(named(all.slice(0, 5), ["drums", "bass", "chords", "pad"]).reason).toBe("Keys and pad kept to the guide tones of G7");
+      expect(named(all.slice(0, 4), ["drums", "bass", "guitar"]).reason).toBe("Guitar kept to the guide tones of G7");
+      // The band still performs the guide voicing: a mute is post-engine, so what the band plays doesn't depend on who is heard.
+      const muted = named(all.slice(0, 4), ["drums", "bass"]);
+      expect(muted.slots[0].voicing).toBe("guide");
+      expect(muted.changes.length).toBe(1);
+      expect(muted.reason).toBeUndefined();
+      // A role that is heard but not in the bar can't be named either.
+      expect(named(["drums", "bass", "chords"], all).reason).toBe("Keys kept to the guide tones of G7");
     });
 
     it("plays out the same in a song: a bass and drums alone leave the written G7 and say nothing; with a guitar the b9 is the guitar's", () => {
