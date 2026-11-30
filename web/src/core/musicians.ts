@@ -150,6 +150,9 @@ export interface Hearing {
   observe(cutoff: number, since?: number): Observation[];
 }
 
+/** The tempo the player is taken to play at when the draft doesn't say. */
+const DEFAULT_HEARD_BPM = 120;
+
 /** How many bars of the player's playing a snapshot carries: what a role could notice repeating. */
 export const HISTORY_BARS = 12;
 /** Version 3 looks further back, to the cadence's earlier passes: bars of the player's playing and of the band's own harmony. */
@@ -197,6 +200,8 @@ export interface Snapshot {
   /** The beat the player's input is read up to, and what the player played by then (increment 2). */
   readonly cutoff?: number;
   readonly observations: readonly Observation[];
+  /** The tempo the player's notes were played at, in beats per minute: what turns a strum's milliseconds into beats. */
+  readonly bpm: number;
   /** A foreground reply already sounded in this phrase (increment 2). */
   readonly answered: boolean;
   /** Version 3: the roles may change the written harmony. */
@@ -363,6 +368,8 @@ export interface DraftInput {
   /** The beat the player's input is read up to, and the notes available by then (increment 2). */
   cutoff?: number;
   observations?: readonly Observation[];
+  /** The tempo of the bar the player is heard in (120 when not given). */
+  bpm?: number;
   /** Version 3: the roles may change the written harmony; Follow Me's follower owns it; the player allows chord substitutions. */
   harmony?: boolean;
   live?: boolean;
@@ -539,7 +546,7 @@ export class Ensemble {
       slots: ctx.slots.map(slot), referenceSlots: ctx.slots.map(slot), next: ctx.next?.symbol ?? null,
       stingers: [...ctx.stingers], ending: !!ctx.ending, active, heard: active.filter((p) => !input.silenced?.includes(p)), trade: input.trade ?? null, trading: !!input.trading, cue: input.cue ?? null,
       recent: frozenCopy(this.sounded), ...(input.cutoff !== undefined ? { cutoff: input.cutoff } : {}),
-      observations: this.heardBy(input), answered,
+      observations: this.heardBy(input), bpm: input.bpm ?? DEFAULT_HEARD_BPM, answered,
       harmony: !!input.harmony, live: !!input.live,
       substitutions: input.allowSubstitutions ? [...(ctx.genre.musicians?.substitutions ?? [])] : [],
       past: input.harmony ? [...this.past] : [],

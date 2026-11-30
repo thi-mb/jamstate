@@ -10,7 +10,7 @@ import { getGenre } from "../src/core/genres";
 import { loadGenre } from "../src/core/genre";
 import { DRUM, GrooveGenerator, realizeRole } from "../src/core/groove";
 import { COMPING_VERSION, Ensemble, HARMONY_VERSION, LISTENING_VERSION, MUSICIAN_VERSIONS, PASS_THROUGH_VERSION, passThrough, type Draft, type DraftInput, type Observation, type Policies, type RoleIntention } from "../src/core/musicians";
-import { COMPING_POLICIES, findFigure, LISTENING_POLICIES, policiesFor } from "../src/core/policies";
+import { attacksByBar, COMPING_POLICIES, findFigure, LISTENING_POLICIES, policiesFor } from "../src/core/policies";
 import { rngFor } from "../src/core/rand";
 import { replaySession, SessionRecorder } from "../src/core/session";
 import { defaultBand } from "../src/core/band";
@@ -765,3 +765,99 @@ describe("the genre pack's preference", () => {
 
 const rawFunk = (): unknown => funkJson;
 import funkJson from "../../genres/funk.json";
+
+describe("a player who strums, and one who is loose", () => {
+  // A strum is the hand's, and is told from a run of notes by time: each string follows the last within 50 ms, and the whole is over
+  // within 180 ms, never more than a gap of a tenth of a beat or a span of a fifth. A looseness is told from another rhythm by beats:
+  // two attacks may be 0.17 of a beat apart from one pass to the next (±0.08 of a beat each, which is ±43 ms at 112 bpm), a sixteenth is
+  // another rhythm.
+  const attack = (ctx: BarContext, bpm: number, notes: [number, number][]) => {
+    const e = new Ensemble();
+    const observations = notes.map(([onset], i): Observation => ({ id: `n${i}`, onset, available: onset, note: 40 + i, vel: 90, dur: 0.1 }));
+    return attacksByBar(e.snapshot(ctx, { cutoff: ctx.bar * BPB + 3, observations, bpm }));
+  };
+  const ctx = contexts().find((c) => c.bar === 9)!;
+  /** `count` notes from `start`, `gapMs` apart, as beats at `bpm`. */
+  const run = (start: number, count: number, gapMs: number, bpm: number): [number, number][] => Array.from({ length: count }, (_, i): [number, number] => [start + (i * gapMs * bpm) / 60000, i]);
+  const sizes = (m: Map<number, { start: number }[]>) => [...m.values()].map((l) => l.length);
+
+  it("is one attack for a strum as slow as the hand can make it at the tempo: the slower the tempo, the longer it may take", () => {
+    // Six strings; the longest a strum goes on at each tempo is a fifth of a beat, or 180 ms if that is less.
+    const slowest: [number, number][] = [[60, 34], [90, 26], [112, 20], [140, 16], [160, 14]];
+    for (const [bpm, gapMs] of slowest) {
+      expect(sizes(attack(ctx, bpm, run(36, 6, gapMs, bpm))), `${bpm} bpm, ${gapMs} ms between strings`).toEqual([1]);
+      expect(sizes(attack(ctx, bpm, run(36, 6, 4, bpm))), `${bpm} bpm, a fast strum`).toEqual([1]);
+    }
+    // A string a little late: 45 ms after the one before it still belongs.
+    const late = run(36, 4, 12, 112);
+    late.push([late[3][0] + (45 * 112) / 60000, 9]);
+    expect(sizes(attack(ctx, 112, late))).toEqual([1]);
+  });
+
+  it("is not one attack when the notes are a run: a gap of a tenth of a beat, or a strum longer than a fifth", () => {
+    // Thirty-seconds at 160 bpm are 47 ms apart and 0.125 of a beat: six notes, six attacks.
+    expect(sizes(attack(ctx, 160, run(36, 6, 47, 160)))).toEqual([6]);
+    // And sixteenths, at the tempi a player plays them at, are never joined.
+    for (const bpm of [60, 112, 160, 200]) expect(sizes(attack(ctx, bpm, run(36, 4, 60000 / bpm / 4, bpm))), `${bpm} bpm`).toEqual([4]);
+    // A strum goes on no longer than a fifth of a beat: strings 20 ms apart at 160 bpm are 0.53 of a beat in all.
+    expect(sizes(attack(ctx, 160, run(36, 6, 20, 160)))[0]).toBeGreaterThan(1);
+    expect(sizes(attack(ctx, 112, run(36, 6, 26, 112)))[0]).toBeGreaterThan(1);
+    // Nor a gap past 50 ms, whatever the tempo.
+    expect(sizes(attack(ctx, 60, run(36, 2, 60, 60)))).toEqual([2]);
+  });
+
+  const strummed = (spread: [number, number], jitter: number, seed: number) => {
+    const r = rngFor(seed, "strum");
+    return (bar: number, _plan: BarPlan, tracker: NoteTracker) => {
+      for (const at of riffFrom(FIRST_BAR)(bar) ?? []) {
+        const width = spread[0] + r() * (spread[1] - spread[0]);
+        for (let k = 0; k < 6; k++) {
+          const onset = bar * BPB + at + (k * width) / 5 + (r() * 2 - 1) * jitter;
+          tracker.noteOn(onset, 40 + k * 5, 90);
+          tracker.noteOff(onset + 0.2, 40 + k * 5);
+        }
+      }
+    };
+  };
+  const metronome = caught(jam({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), bars: 24 }).plans);
+
+  it("is caught on the same bars with a six-string strum of any speed from 0.06 to 0.14 of a beat, with 0.03 of jitter, whatever the seed", () => {
+    expect(metronome.slice(0, 2)).toEqual([9, 13]);
+    for (let seed = 1; seed <= 40; seed++) {
+      const got = caught(jam({ version: LISTENING_VERSION, player: () => null, extra: strummed([0.06, 0.14], 0.03, seed), bars: 24 }).plans);
+      expect(got.slice(0, 2), `seed ${seed}`).toEqual(metronome.slice(0, 2));
+    }
+  });
+
+  /** Each attack off its place by up to `by` beats either way, seeded: a different wobble in every pass. */
+  const loose = (by: number, seed: number): Touch => {
+    const r = rngFor(seed, "loose");
+    const off = new Map<string, number>();
+    return { onset: (bar, at) => bar * BPB + at + (off.get(`${bar}:${at}`) ?? off.set(`${bar}:${at}`, (r() * 2 - 1) * by).get(`${bar}:${at}`)!) };
+  };
+
+  it("is caught on the same bars whose attacks each wobble by 0.08 of a beat, whatever the seed", () => {
+    const solid = caught(jam({ version: LISTENING_VERSION, player: (bar) => (bar >= FIRST_BAR ? ONE_BAR : null), bars: 24 }).plans);
+    expect(solid.length).toBeGreaterThan(2);
+    for (let seed = 1; seed <= 40; seed++) {
+      expect(caught(jam({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), touch: loose(0.08, seed), bars: 24 }).plans).slice(0, 2), `seed ${seed}`).toEqual(metronome.slice(0, 2));
+      expect(caught(jam({ version: LISTENING_VERSION, player: (bar) => (bar >= FIRST_BAR ? ONE_BAR : null), touch: loose(0.08, seed), bars: 24 }).plans), `one bar, seed ${seed}`).toEqual(solid);
+    }
+  });
+
+  it("matches an attack that came 0.16 of a beat from its place in the pass before, and not one that came a sixteenth", () => {
+    const e = new Ensemble();
+    const at = contexts().find((c) => c.bar === 9)!;
+    const heard = (shift: number) =>
+      [4, 5, 6, 7, 8].flatMap((b) => RIFF[(b - FIRST_BAR) % 2].map((s): [number, number] => [b, b === 4 && s === 2 ? s + shift : s]));
+    const figure = (shift: number) => {
+      const observations = heard(shift).map(([b, s], i): Observation => ({ id: `n${i}`, onset: b * BPB + s, available: b * BPB + s, note: 60, vel: 90, dur: 0.2 }));
+      return findFigure(e.snapshot(at, { cutoff: cutoffOf(9), observations }));
+    };
+    expect(figure(0)).toMatchObject({ bars: 2, recurring: 2 });
+    expect(figure(0.16)).toMatchObject({ bars: 2, recurring: 2 });
+    expect(figure(-0.16)).toMatchObject({ bars: 2, recurring: 2 });
+    expect(figure(0.2)).toBeNull(); // the pass before it was not the same: only one pass has come round
+    expect(figure(0.25)).toBeNull();
+  });
+});
