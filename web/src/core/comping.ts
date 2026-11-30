@@ -26,6 +26,8 @@ export interface CompingSlot {
   kind: CompingKind;
   owner: Part;
   yielded: Part;
+  /** Both attacked it with a scratch: the owner only plays a ghost note there, which leaves a chord the other holds through it alone. Left out when the owner strikes. */
+  ghost?: true;
 }
 
 /** Hits quieter than this are ghosts: a scratch or a muted chop, not a stroke. */
@@ -72,7 +74,7 @@ export function settleComping(order: CompingOrder | undefined, keys: readonly No
     const kind = slotKind(at);
     const owner = order[kind];
     if (!owner) continue;
-    out.push({ at, kind, owner, yielded: owner === "chords" ? "guitar" : "chords" });
+    out.push({ at, kind, owner, yielded: owner === "chords" ? "guitar" : "chords", ...(weight === "ghost" ? { ghost: true as const } : {}) });
   }
   return out.sort((x, y) => x.at - y.at);
 }

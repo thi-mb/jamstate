@@ -441,8 +441,8 @@ function voice(chord: Chord, ctx: BarContext, st: ChordState, slot?: ChordSlot):
 
 const COMP_VEL: Record<string, number> = { X: 100, x: 82, p: 92, g: 34 };
 
-function chordsBar(ctx: BarContext, st: ChordState, rand: Rand, leave?: Window, yielded?: readonly number[]): NoteEvent[] {
-  return compBar(ctx, ctx.genre.chords, "chords", (c, slot) => voice(c, ctx, st, slot), rand, leave, yielded);
+function chordsBar(ctx: BarContext, st: ChordState, rand: Rand, leave?: Window, yielded?: readonly number[], scratched?: readonly number[]): NoteEvent[] {
+  return compBar(ctx, ctx.genre.chords, "chords", (c, slot) => voice(c, ctx, st, slot), rand, leave, yielded, scratched);
 }
 
 /**
@@ -453,8 +453,13 @@ function chordsBar(ctx: BarContext, st: ChordState, rand: Rand, leave?: Window, 
  * hits that would start there are not played, and a note sounding into it ends
  * where it starts. Every draw and every voicing is made as before, so the rest
  * of the bar, and the voice leading into the next, are what they would have been.
+ *
+ * `yielded` are the slots the other comper owns (its attack there is a scratch,
+ * or nothing), and `scratched` those of them the owner only scratches: a chord
+ * this one is holding rings on through those, and is cut only at a slot the
+ * owner strikes.
  */
-function compBar(ctx: BarContext, g: { grid: number; levels: Variant<string[]>[][] }, part: Part, voicingFor0: (c: Chord, slot?: ChordSlot) => number[], rand: Rand, leave?: Window, yielded?: readonly number[]): NoteEvent[] {
+function compBar(ctx: BarContext, g: { grid: number; levels: Variant<string[]>[][] }, part: Part, voicingFor0: (c: Chord, slot?: ChordSlot) => number[], rand: Rand, leave?: Window, yielded?: readonly number[], scratched: readonly number[] = []): NoteEvent[] {
   const { slots, bpb, level } = ctx;
   if (ctx.kind === "count_in") return [];
   const steps: Step[] = placeSteps(choose(g.levels[level], ctx, rand), g.grid, bpb, ctx.feel);
@@ -478,8 +483,8 @@ function compBar(ctx: BarContext, g: { grid: number; levels: Variant<string[]>[]
         weight = COMP_VEL.g;
         held = Math.min(held, 0.06);
       } else {
-        // A grip ringing through a slot the other owns is cut short at it.
-        const cut = yielded.find((at) => at > start + EPS && at < start + held - EPS);
+        // A grip ringing through a slot the other owns is cut short at it, unless the other only scratches there.
+        const cut = yielded.find((at) => at > start + EPS && at < start + held - EPS && !scratched.some((s) => Math.abs(s - at) < 1e-3));
         if (cut !== undefined) held = Math.max(0.05, cut - start);
       }
     }
@@ -506,10 +511,10 @@ function compBar(ctx: BarContext, g: { grid: number; levels: Variant<string[]>[]
 
 // ---------- guitar, pad, percussion ----------
 
-function guitarBar(ctx: BarContext, st: ChordState, rand: Rand, leave?: Window, yielded?: readonly number[]): NoteEvent[] {
+function guitarBar(ctx: BarContext, st: ChordState, rand: Rand, leave?: Window, yielded?: readonly number[], scratched?: readonly number[]): NoteEvent[] {
   const g = ctx.genre.guitar;
   if (!g) return [];
-  return compBar(ctx, g, "guitar", (c, slot) => voiceComp(c, g.voicing, g.range, st, slot), rand, leave, yielded);
+  return compBar(ctx, g, "guitar", (c, slot) => voiceComp(c, g.voicing, g.range, st, slot), rand, leave, yielded, scratched);
 }
 
 /** A pad note that is let go early is let go this many beats before it would have been, and never shorter than a sixteenth. */
@@ -617,6 +622,7 @@ interface Shape {
   catchAt?: Window;
   leave?: Window;
   yielded?: readonly number[];
+  scratched?: readonly number[];
   sustain?: boolean;
   release?: [number, number];
   thin?: Thinning;
@@ -644,8 +650,8 @@ const ROLES: Record<Part, RoleGen> = {
     const events = bassBar(ctx, st, rand);
     return { events, nextMemory: { ...memory, last: st.last } };
   },
-  chords: comping((ctx, st, rand, shape) => chordsBar(ctx, st, rand, shape.leave, shape.yielded)),
-  guitar: comping((ctx, st, rand, shape) => guitarBar(ctx, st, rand, shape.leave, shape.yielded)),
+  chords: comping((ctx, st, rand, shape) => chordsBar(ctx, st, rand, shape.leave, shape.yielded, shape.scratched)),
+  guitar: comping((ctx, st, rand, shape) => guitarBar(ctx, st, rand, shape.leave, shape.yielded, shape.scratched)),
   pad: comping((ctx, st, rand, shape) => padBar(ctx, st, rand, shape)),
   percussion: stateless((ctx, rand, shape) => percussionBar(ctx, rand, shape.thin)),
 };
@@ -713,7 +719,9 @@ export function realizeRole(part: Part, ctx: BarContext, memory: RoleMemory = in
     return { ...make({ catchAt: { from: reply.from, to: reply.to } }), played: "catch" };
   }
   const leave: Shape = leavers(ctx).includes(part) && reply && reply.role !== part ? { leave: { from: reply.from, to: reply.to } } : {};
-  const yielded = ctx.comping && plan?.comping ? plan.comping.filter((c) => c.yielded === part).map((c) => c.at) : [];
+  const given = ctx.comping && plan?.comping ? plan.comping.filter((c) => c.yielded === part) : [];
+  const yielded = given.map((c) => c.at);
+  const scratched = given.filter((c) => c.ghost).map((c) => c.at);
   const own: Shape = {};
   if (ctx.comping && plan) {
     if (part === "pad" && (directive.action === "sustain" || directive.action === "release")) {
@@ -726,12 +734,12 @@ export function realizeRole(part: Part, ctx: BarContext, memory: RoleMemory = in
   if (leave.leave || extra) {
     const base = make({});
     const cleared = make(leave);
-    if (!same(cleared.events, base.events)) return !extra ? { ...cleared, played: "clear" } : { ...make({ ...leave, ...(yielded.length ? { yielded } : {}), ...own }), played: "clear" };
+    if (!same(cleared.events, base.events)) return !extra ? { ...cleared, played: "clear" } : { ...make({ ...leave, ...(yielded.length ? { yielded, scratched } : {}), ...own }), played: "clear" };
     if (!extra) return { ...cleared, played: "keep" };
-    const given = make({ ...leave, ...(yielded.length ? { yielded } : {}) });
-    const all = make({ ...leave, ...(yielded.length ? { yielded } : {}), ...own });
-    if (!same(given.events, cleared.events)) return { ...all, played: "yield" };
-    if (!same(all.events, given.events)) return { ...all, played: own.thin ? "thin" : own.release && !same(all.events, make({ ...leave, sustain: true }).events) ? "release" : "sustain" };
+    const gaveUp = make({ ...leave, ...(yielded.length ? { yielded, scratched } : {}) });
+    const all = make({ ...leave, ...(yielded.length ? { yielded, scratched } : {}), ...own });
+    if (!same(gaveUp.events, cleared.events)) return { ...all, played: "yield" };
+    if (!same(all.events, gaveUp.events)) return { ...all, played: own.thin ? "thin" : own.release && !same(all.events, make({ ...leave, sustain: true }).events) ? "release" : "sustain" };
     return { ...all, played: "keep" };
   }
   const got = make({});
