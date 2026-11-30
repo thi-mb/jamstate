@@ -63,7 +63,7 @@ function syncMuteSolo(): void {
   const hasSolo = soloParts.size > 0;
   // The band is told what the player silenced (and a recording keeps it): a live jam's own Stage, not a replay's, which
   // plays the Stage the recording had.
-  if (session && !session.replay) session.engine.setStage([...mutedParts], [...soloParts]);
+  syncEngineSettings();
   for (const p of PARTS) {
     const silenced = mutedParts.has(p) || (hasSolo && !soloParts.has(p));
     if (session) {
@@ -684,6 +684,15 @@ const substitutionsBox = $<HTMLInputElement>("substitutions");
 let musiciansListen = platform.settings.get<boolean>(MUSICIANS_KEY) ?? false;
 let allowSubstitutions = platform.settings.get<boolean>(SUBSTITUTIONS_KEY) ?? false;
 
+/**
+ * Everything the player holds that a live jam's engine has to know: whether the musicians listen, whether the band may substitute
+ * chords, Follow Me, and Stage. One call for every change of any of them and for a jam's start, so no change of one leaves the engine
+ * with another's old value (a box that shows "on" over a band that was never told). A replay plays the settings its recording had.
+ */
+function syncEngineSettings(engine: Engine | null = session && !session.replay ? session.engine : null, followMe: boolean = followMeMode || !!session?.follow): void {
+  engine?.applyPlayerSettings({ musicians: musiciansListen, substitutions: allowSubstitutions, followMe, muted: [...mutedParts], solo: [...soloParts] });
+}
+
 /** The substitutions need the musicians, and the follower owns the harmony in Follow Me. */
 function showMusicians(): void {
   musiciansBox.checked = musiciansListen;
@@ -699,12 +708,12 @@ musiciansBox.addEventListener("change", () => {
   platform.settings.set(MUSICIANS_KEY, musiciansListen);
   showMusicians();
   // From the next bar; the engine records it where it lands.
-  if (session && !session.replay) session.engine.setMusicians(musiciansListen, MUSICIANS_VERSION);
+  syncEngineSettings();
 });
 substitutionsBox.addEventListener("change", () => {
   allowSubstitutions = substitutionsBox.checked;
   platform.settings.set(SUBSTITUTIONS_KEY, allowSubstitutions);
-  if (session && !session.replay && !session.follow) session.engine.setSubstitutions(allowSubstitutions);
+  syncEngineSettings();
 });
 
 // ---------- brain (bandleader) ----------
@@ -1232,6 +1241,7 @@ function renderFollowStrip(st?: FollowStatus | null, cold?: { bpm: number; onset
 function setFollowMeMode(on: boolean): void {
   followMeMode = on;
   showMusicians();
+  syncEngineSettings();
   const btn = $<HTMLButtonElement>("follow-me-btn");
   btn.setAttribute("aria-pressed", String(on));
   $("follow-strip").hidden = !on;
@@ -1445,8 +1455,8 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   // The musicians the player switched on in Studio play from the first bar; a switch while playing is a control.
   const musicians = !replay && musiciansListen ? { version: MUSICIANS_VERSION } : undefined;
   const engine = player ? player.engine : new Engine(c, { config, seed, genre, swing, countIn: c.countIn, band: startBand, personality, sensitivity, ...(musicians ? { musicians } : {}) });
-  // Substitutions are the player's to allow in charted play: a control from the first bar, so a replay allows them as well.
-  if (!replay && musicians && allowSubstitutions && !followInit) engine.setSubstitutions(true);
+  // What the player holds (the substitutions in charted play, Stage) is the engine's from the first bar, so a replay has it as well.
+  if (!replay) syncEngineSettings(engine, !!followInit);
   const followCtrl = followInit ? new FollowMeController(genre.id, followInit.bpm) : null;
   if (followCtrl) {
     activeFollow = followCtrl;

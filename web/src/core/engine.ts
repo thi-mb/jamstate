@@ -224,6 +224,18 @@ export const cueForKey = (key: string): Cue | undefined => CUES[Number(key) - 1]
 export const CUE_STEP = 0.25;
 const PERC: Part[] = ["drums", "percussion"];
 
+/** What the player has chosen, as the page holds it: Studio's musicians and substitutions, Follow Me, and what is muted or soloed on Stage. */
+export interface PlayerSettings {
+  /** Whether the musicians listen to each other. */
+  musicians: boolean;
+  /** Whether the player allows chord substitutions. */
+  substitutions: boolean;
+  /** Follow Me is on: the follower owns the harmony, so the band has no chords to substitute. */
+  followMe: boolean;
+  muted: readonly Part[];
+  solo: readonly Part[];
+}
+
 export interface EngineOptions {
   config?: Partial<GovernorConfig>;
   generator?: PartGenerator;
@@ -488,6 +500,22 @@ export class Engine {
   setStage(muted: readonly Part[], solo: readonly Part[]): void {
     this.stage = { muted: PARTS.filter((p) => muted.includes(p)), solo: PARTS.filter((p) => solo.includes(p)) };
     this.recordStage();
+  }
+
+  /**
+   * Every setting the player holds, pushed in one call, from the next bar on.
+   * The page calls it whichever of them changed, and when a jam starts, so that
+   * no change of one leaves the engine holding another's old value: the
+   * substitutions are in force exactly when Studio offers them (the musicians
+   * listening, on a charted song), whatever the box was set to meanwhile. A
+   * setting the engine already holds is not said again, so calling it twice
+   * records nothing the second time.
+   */
+  applyPlayerSettings(s: PlayerSettings): void {
+    // Stage first, so a take that is switched on records the Stage it is switched on with.
+    this.setStage(s.muted, s.solo);
+    this.setMusicians(s.musicians, MUSICIANS_VERSION);
+    this.setSubstitutions(s.musicians && !s.followMe && s.substitutions);
   }
 
   private recordStage(): void {
