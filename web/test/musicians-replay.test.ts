@@ -7,10 +7,10 @@ import { defaultBand } from "../src/core/band";
 import type { BarPlan } from "../src/core/engine";
 import { NoteTracker } from "../src/core/features";
 import { COMMITS_FORMAT, fromSessionCommit, toSessionCommit } from "../src/core/commits";
-import { LISTENING_VERSION, type Policies } from "../src/core/musicians";
+import { COMPING_VERSION, LISTENING_VERSION, type Policies } from "../src/core/musicians";
 import { LISTENING_POLICIES } from "../src/core/policies";
-import { availableOf, checkSession, playTo, replaySession, SessionRecorder, type PlayerEvent, type SessionFile } from "../src/core/session";
-import { applySteps, CHARTS, engineFor, SONGS, type SongSpec, type Step } from "./musicians-songs";
+import { availableOf, checkSession, playTo, replaySession, SessionPlayer, SessionRecorder, type PlayerEvent, type SessionFile } from "../src/core/session";
+import { applySteps, barHashes, CHARTS, engineFor, planWithoutCommit, SONGS, type SongSpec, type Step } from "./musicians-songs";
 
 const TRIO = SONGS.find((s) => s.name === "funk trio")!;
 const BPB = 4;
@@ -133,24 +133,29 @@ describe("when the band heard the player", () => {
     expect(replayed.mismatches).toEqual([]);
     expect(caught(replayed.plans)).toEqual(caught(late.plans));
     // The same recording with the availability taken out is a different take: the band would have heard the player at once.
+    // (A file with records plays them back whatever it says of the player; asked to run the band again, or with none, it listens.)
     const stripped = { ...late.file, player: late.file.player.map((e) => [e[0], e[1], e[2]] as PlayerEvent) };
-    expect(caught((await replaySession(stripped)).plans)[0]).toBe(9);
+    expect(caught((await replaySession(stripped)).plans)).toEqual(caught(late.plans));
+    expect(caught((await replaySession(stripped, { compare: {} })).plans)[0]).toBe(9);
+    const { commits: _none, ...bare } = stripped;
+    expect(caught((await replaySession(bare)).plans)[0]).toBe(9);
   });
 });
 
+// The listening band, except that keys sit bar 6 out and the bass's policy breaks down on bar 7: bars no policy of this build would play.
+const RESTING: Policies = {
+  ...LISTENING_POLICIES,
+  chords: (s, m) => {
+    const own = LISTENING_POLICIES.chords!(s, m);
+    return own && s.bar === 6 ? { ...own, action: "rest", alternative: undefined, reply: undefined } : own;
+  },
+  bass: (s, m) => {
+    if (s.bar === 7) throw new Error("boom");
+    return LISTENING_POLICIES.bass!(s, m);
+  },
+};
+
 describe("what each bar decided, in the session file", () => {
-  // The listening band, except that keys sit bar 6 out and the bass's policy breaks down on bar 7.
-  const RESTING: Policies = {
-    ...LISTENING_POLICIES,
-    chords: (s, m) => {
-      const own = LISTENING_POLICIES.chords!(s, m);
-      return own && s.bar === 6 ? { ...own, action: "rest", alternative: undefined, reply: undefined } : own;
-    },
-    bass: (s, m) => {
-      if (s.bar === 7) throw new Error("boom");
-      return LISTENING_POLICIES.bass!(s, m);
-    },
-  };
   const jam = record({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), policies: RESTING, bars: 16 });
 
   it("holds a record for every bar the musicians played, and none when they didn't", () => {
@@ -215,5 +220,165 @@ describe("what each bar decided, in the session file", () => {
     expect(checkSession(JSON.parse(JSON.stringify(old))).commits).toBeUndefined();
     expect(() => checkSession({ ...jam.file, commits: { ...jam.file.commits!, format: COMMITS_FORMAT + 1 } })).toThrow(/format 2/);
     expect(() => checkSession({ ...jam.file, commits: { format: COMMITS_FORMAT, bars: [{ bar: 1 }] } })).toThrow(/malformed/);
+  });
+});
+
+/** What a bar left behind, as the file keeps it: the records compare by value. */
+const records = (plans: BarPlan[]) => plans.map((p) => p.commit);
+
+describe("playing a recording back exactly, from what each bar decided", () => {
+  const SIX = SONGS.find((s) => s.name === "funk, all six roles")!;
+
+  it("plays the bars no policy of this build would play: a rest, and a policy that broke", async () => {
+    const jam = record({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), policies: RESTING, bars: 16 });
+    const back = await replaySession(jam.file);
+    expect(back.mismatches).toEqual([]);
+    expect(barHashes(back.plans)).toEqual(barHashes(jam.plans));
+    expect(records(back.plans)).toEqual(records(jam.plans));
+    // Played from the policies of the version, the same recording is a different band on those two bars: the records are what held them.
+    const again = await replaySession(jam.file, { compare: {} });
+    expect(again.differences.map((d) => d.bar)).toEqual([6, 7]);
+    expect(again.differences[0].was.played).toContain("chords:rest");
+    expect(again.differences[0].now.played).not.toContain("chords:rest");
+    expect(again.mismatches).toEqual([]);
+  });
+
+  it("plays a whole version 4 funk session, keys and guitar sharing slots, drum catches and cues, with every bar and plan as recorded", async () => {
+    const jam = record({ spec: SIX, steps: SIX.steps, version: COMPING_VERSION, player: riffFrom(FIRST_BAR), bars: 40 });
+    expect(jam.plans.length).toBeGreaterThanOrEqual(30);
+    expect(jam.plans.some((p) => p.commit?.played.drums === "catch")).toBe(true);
+    expect(jam.plans.some((p) => p.commit?.plan.comping?.length)).toBe(true);
+    expect(jam.file.controls.filter((c) => c.kind === "cue").length).toBeGreaterThanOrEqual(2);
+    const back = await replaySession(jam.file);
+    expect(back.mismatches).toEqual([]);
+    expect(back.plans.length).toBe(jam.plans.length);
+    expect(barHashes(back.plans)).toEqual(barHashes(jam.plans));
+    expect(back.plans.map((p) => p.commit?.planHash)).toEqual(jam.plans.map((p) => p.commit?.planHash));
+    expect(back.plans.map(planWithoutCommit)).toEqual(jam.plans.map(planWithoutCommit));
+    // The records come back whole: the memory every role kept, what the band heard and which notes it played.
+    expect(records(back.plans)).toEqual(records(jam.plans));
+    // The band the policies make now is the one that was recorded, so running it again changes nothing.
+    expect((await replaySession(jam.file, { compare: {} })).differences).toEqual([]);
+  });
+
+  it("plays every song of the suite back the same, at every version the musicians have", async () => {
+    for (const spec of SONGS) {
+      for (const version of [LISTENING_VERSION, COMPING_VERSION]) {
+        const jam = record({ spec, steps: spec.steps, version, player: riffFrom(FIRST_BAR), bars: 40 });
+        const back = await replaySession(jam.file);
+        expect(back.mismatches, `${spec.name} v${version}`).toEqual([]);
+        expect(records(back.plans), `${spec.name} v${version}`).toEqual(records(jam.plans));
+      }
+    }
+  });
+
+  it("is the same through a file: JSON and back", async () => {
+    const jam = record({ version: COMPING_VERSION, player: riffFrom(FIRST_BAR), bars: 24 });
+    const back = await replaySession(checkSession(JSON.parse(JSON.stringify(jam.file))));
+    expect(back.mismatches).toEqual([]);
+    expect(records(back.plans)).toEqual(records(jam.plans));
+  });
+
+  it("plays what was recorded when the band heard the player late, though the player's notes say otherwise", async () => {
+    const late = record({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), touch: { available: (bar, at) => (bar === 8 ? bar * BPB + at + 1 : undefined) } });
+    const noMore = { ...late.file, player: late.file.player.map((e) => [e[0], e[1], e[2]] as PlayerEvent) };
+    expect((await replaySession(noMore)).mismatches).toEqual([]);
+    expect(caught((await replaySession(noMore)).plans)).toEqual(caught(late.plans));
+  });
+
+  it("plays a file from before the records as it always did, from the player's notes", async () => {
+    const jam = record({ version: COMPING_VERSION, player: riffFrom(FIRST_BAR), bars: 24 });
+    const { commits: _, ...old } = jam.file;
+    const back = await replaySession(old);
+    expect(back.mismatches).toEqual([]);
+    expect(records(back.plans)).toEqual(records(jam.plans));
+  });
+
+  it("leaves a bar to the policies when its record isn't for the band that is playing", async () => {
+    const jam = record({ version: COMPING_VERSION, player: riffFrom(FIRST_BAR), bars: 16 });
+    // A lineup change that wasn't recorded: the records name roles that are no longer in the room.
+    const { chords: _gone, ...without } = jam.file.band!;
+    const back = await replaySession({ ...jam.file, band: without }, { bars: 12 });
+    expect(back.plans.length).toBe(12);
+    expect(back.plans.every((p) => p.events.every((e) => e.part !== "chords"))).toBe(true);
+  });
+});
+
+describe("running a recording again under other settings", () => {
+  const SIX = SONGS.find((s) => s.name === "funk, all six roles")!;
+  const jam = record({ spec: SIX, steps: SIX.steps, version: COMPING_VERSION, player: riffFrom(FIRST_BAR), bars: 32 });
+
+  it("says which bars came out differently, and how, without touching the recording", async () => {
+    const before = JSON.stringify(jam.file);
+    const cmp = await replaySession(jam.file, { compare: { musicians: LISTENING_VERSION } });
+    expect(JSON.stringify(jam.file)).toBe(before);
+    expect(cmp.mismatches).toEqual([]);
+    expect(cmp.plans.length).toBe(jam.plans.length);
+    expect(cmp.differences.length).toBeGreaterThan(0);
+    for (const d of cmp.differences) {
+      expect(d.was.hash).toBe(jam.file.bars.find((b) => b.bar === d.bar)!.hash);
+      expect(d.now.hash).toBe(cmp.bars.find((b) => b.bar === d.bar)!.hash);
+      expect(d.notes || d.plan).toBe(true);
+    }
+    // The guitar and the pad only play from version 4; version 2 keeps their groove, so their bars are the bars that moved.
+    expect(cmp.differences.some((d) => d.notes)).toBe(true);
+  });
+
+  it("can run the band as it was before the musicians, or with substitutions allowed", async () => {
+    const off = await replaySession(jam.file, { compare: { musicians: false } });
+    expect(off.plans.every((p) => !p.commit)).toBe(true);
+    expect(off.differences.length).toBeGreaterThan(0);
+    const subs = await replaySession(jam.file, { compare: { substitutions: true } });
+    expect(subs.plans.length).toBe(jam.plans.length);
+    expect(subs.mismatches).toEqual([]);
+  });
+
+  it("does not let a recorded switch of the musicians undo the settings it is compared with", async () => {
+    const switched = record({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), bars: 20 });
+    // The musicians come on at bar 8 in this one: asked to run it with them off, nothing turns them on.
+    const { commits: _, musicians: __, ...bare } = switched.file;
+    const file: SessionFile = { ...bare, controls: [{ at: 7, kind: "musicians", on: true, version: LISTENING_VERSION }] };
+    const recorded = await replaySession(file);
+    expect(recorded.plans.filter((p) => p.commit).map((p) => p.bar)[0]).toBe(8);
+    const off = await replaySession(file, { compare: { musicians: false } });
+    expect(off.plans.every((p) => !p.commit)).toBe(true);
+    const other = await replaySession(file, { compare: { musicians: COMPING_VERSION } });
+    expect(other.plans.filter((p) => p.commit).map((p) => p.bar)[0]).toBe(0);
+  });
+});
+
+describe("stepping a recording the way the band met it live", () => {
+  const jam = record({ version: COMPING_VERSION, player: riffFrom(FIRST_BAR), bars: 28 });
+  const seeks = [1, 5, 9, 16, 23];
+
+  it("is a seek that leaves every role's memory where playing straight through leaves it", () => {
+    for (const k of seeks) {
+      const player = new SessionPlayer(jam.file);
+      player.fastForward(k);
+      expect(player.engine.roleMemory, `seek to ${k}`).toEqual(jam.plans[k - 1].commit!.memory);
+      const rest = [] as BarPlan[];
+      for (let b = k; b < jam.plans.length; b++) {
+        const p = player.nextBar()!;
+        rest.push(p);
+        player.feed((beat) => beat < (b + 1) * BPB);
+      }
+      expect(barHashes(rest), `seek to ${k}`).toEqual(barHashes(jam.plans.slice(k)));
+      expect(records(rest), `seek to ${k}`).toEqual(records(jam.plans.slice(k)));
+    }
+  });
+
+  it("does the same for a recording with no records, hearing the player's notes before the seek", () => {
+    const { commits: _, ...old } = jam.file;
+    for (const k of seeks) {
+      const player = new SessionPlayer(old);
+      player.fastForward(k);
+      expect(player.engine.roleMemory, `seek to ${k}`).toEqual(jam.plans[k - 1].commit!.memory);
+      const rest = [] as BarPlan[];
+      for (let b = k; b < jam.plans.length; b++) {
+        rest.push(player.nextBar()!);
+        player.feed((beat) => beat < (b + 1) * BPB);
+      }
+      expect(barHashes(rest), `seek to ${k}`).toEqual(barHashes(jam.plans.slice(k)));
+    }
   });
 });

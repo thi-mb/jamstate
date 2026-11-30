@@ -307,6 +307,8 @@ export interface CommitRecord {
   cutoff?: number;
   /** The evidence the roles could hear by the cutoff (increment 3c); missing when the bar was prepared with no input to read. */
   evidence?: EvidenceRef;
+  /** A b9 the bar left sounding for the next bar's tonic to lead down from (version 3); kept so a replay carries it on. */
+  resolving?: Resolving;
   /** The bar's output hash, the one in the session file. */
   hash: string;
   /** A hash of the plan, so a musical difference between two runs can be pinned to one bar even when the notes happen to agree. */
@@ -773,6 +775,51 @@ export class Ensemble {
   }
 
   /**
+   * Prepare bar `ctx.bar` from the record of a bar that was played, in place of
+   * asking the policies: every role is realized from the plan the record
+   * settled and the action it says the role played. What a role plays is a pure
+   * function of those, its committed memory and the bar, so this is the bar that
+   * sounded, whatever the policies would say now. A role the record says played
+   * nothing plays nothing and remembers nothing new. Null when the record
+   * isn't this bar's (another lineup, another bar) or a role can't be realized
+   * from it: the caller asks the policies instead.
+   */
+  replay(ctx: BarContext, record: CommitRecord, input: DraftInput = {}): Draft | null {
+    const active = inOrder(ctx.parts);
+    const plan = deepFreeze(JSON.parse(JSON.stringify(record.plan)) as EnsemblePlan);
+    if (record.bar !== ctx.bar || plan.bar !== ctx.bar || plan.active.length !== active.length || !active.every((p, i) => p === plan.active[i] && record.played[p] !== undefined)) return null;
+    const harmonic = input.harmony && ctx.kind === "play" ? performedContext(ctx, plan.slots) : ctx;
+    const performed: BarContext = input.comping ? { ...harmonic, comping: true } : harmonic;
+    const events: Draft["events"] = {};
+    const nextMemory: Memories = {};
+    const played: Draft["played"] = {};
+    try {
+      for (const role of active) {
+        const action = record.played[role]!;
+        const memory = this.memoryOf(role);
+        played[role] = action;
+        if (action === "silent") {
+          events[role] = [];
+          nextMemory[role] = memory;
+          continue;
+        }
+        const got = realizeRole(role, performed, memory, { action, plan });
+        events[role] = got.events;
+        nextMemory[role] = action === "catch" ? { ...got.nextMemory, repliedAt: ctx.bar } : got.nextMemory;
+      }
+    } catch {
+      return null;
+    }
+    const bare = (s: { start: number; dur: number; chord: { symbol: string } }): SlotSpan => ({ start: s.start, dur: s.dur, chord: s.chord.symbol });
+    return {
+      plan, events: sortedByParts(events), nextMemory: sortedByParts(nextMemory), played: sortedByParts(played),
+      fallbacks: sortedByParts({ ...record.fallbacks }), detail: sortedByParts({ ...record.fallbackDetail }),
+      ...(input.cutoff !== undefined ? { cutoff: input.cutoff, observations: this.heardBy(input) } : {}),
+      ...(input.harmony && ctx.kind !== "count_in" ? { past: { bar: ctx.bar, slots: ctx.slots.map(bare), next: ctx.next?.symbol ?? null }, resolving: record.resolving ?? null } : {}),
+    };
+  }
+
+  /**
    * The drums playing a stinger alone while the layer is out. The arrangement
    * asks for it, not a policy, and drums keep no memory.
    */
@@ -809,6 +856,7 @@ export class Ensemble {
       ...(Object.keys(draft.fallbacks).length ? { fallbacks: { ...draft.fallbacks }, fallbackDetail: { ...draft.detail } } : {}),
       ...(draft.cutoff !== undefined ? { cutoff: draft.cutoff } : {}),
       ...(evidence ? { evidence } : {}),
+      ...(draft.resolving ? { resolving: { ...draft.resolving } } : {}),
     };
   }
 }
