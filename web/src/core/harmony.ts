@@ -33,7 +33,7 @@ const RESOLVE_BEATS = 1;
 /** Notes of the substitute, with its root, that make a voicing. */
 const MIN_VOICED = 3;
 /** How many consecutive passes must show the same thing before the band takes it up. */
-export const MIN_PASSES = 2;
+const MIN_PASSES = 2;
 
 /** The roles whose proposals decide the chords: the ones that sound them. The rest play what is settled. */
 const VOTERS: readonly Part[] = ["bass", "chords"];
