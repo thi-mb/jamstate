@@ -802,6 +802,16 @@ export class Ensemble {
    * from it: the caller asks the policies instead.
    */
   replay(ctx: BarContext, record: CommitRecord, input: DraftInput = {}): Draft | null {
+    // A record is data from a file: one that is cut short or damaged inside (no slots, a chord that isn't one) is no more this bar's than
+    // another lineup's, and the caller asks the policies, however far into the record it got before finding out.
+    try {
+      return this.replayFrom(ctx, record, input);
+    } catch {
+      return null;
+    }
+  }
+
+  private replayFrom(ctx: BarContext, record: CommitRecord, input: DraftInput): Draft | null {
     const active = inOrder(ctx.parts);
     const plan = deepFreeze(JSON.parse(JSON.stringify(record.plan)) as EnsemblePlan);
     if (record.bar !== ctx.bar || plan.bar !== ctx.bar || plan.active.length !== active.length || !active.every((p, i) => p === plan.active[i] && record.played[p] !== undefined)) return null;
@@ -810,22 +820,18 @@ export class Ensemble {
     const events: Draft["events"] = {};
     const nextMemory: Memories = {};
     const played: Draft["played"] = {};
-    try {
-      for (const role of active) {
-        const action = record.played[role]!;
-        const memory = this.memoryOf(role);
-        played[role] = action;
-        if (action === "silent") {
-          events[role] = [];
-          nextMemory[role] = memory;
-          continue;
-        }
-        const got = realizeRole(role, performed, memory, { action, plan });
-        events[role] = got.events;
-        nextMemory[role] = action === "catch" ? { ...got.nextMemory, repliedAt: ctx.bar } : got.nextMemory;
+    for (const role of active) {
+      const action = record.played[role]!;
+      const memory = this.memoryOf(role);
+      played[role] = action;
+      if (action === "silent") {
+        events[role] = [];
+        nextMemory[role] = memory;
+        continue;
       }
-    } catch {
-      return null;
+      const got = realizeRole(role, performed, memory, { action, plan });
+      events[role] = got.events;
+      nextMemory[role] = action === "catch" ? { ...got.nextMemory, repliedAt: ctx.bar } : got.nextMemory;
     }
     const bare = (s: { start: number; dur: number; chord: { symbol: string } }): SlotSpan => ({ start: s.start, dur: s.dur, chord: s.chord.symbol });
     return {
