@@ -13,9 +13,6 @@ import type { NoteEvent, Part } from "./types";
 export const COMPING_SLOTS = ["beat", "eighth", "sixteenth"] as const;
 export type CompingKind = (typeof COMPING_SLOTS)[number];
 
-/** The roles that comp: the two that can want the same slot. Pad sustains, so it holds no slot of its own. */
-export const COMPERS: readonly Part[] = ["chords", "guitar"];
-
 /** The genre's comping order: who owns each kind of slot when keys and guitar both attack it. A kind left out is nobody's: both play it as written. */
 export type CompingOrder = Partial<Record<CompingKind, "chords" | "guitar">>;
 
