@@ -142,7 +142,15 @@ describe("settling a slot both compers attack", () => {
 
   it("settles two scratches too: the owner's stays, the other's goes", () => {
     const slots = settleComping(order, hit(1.25, 34, "chords"), hit(1.25, 34, "guitar"), BPB);
-    expect(slots).toEqual([{ at: 1.25, kind: "sixteenth", owner: "guitar", yielded: "chords" }]);
+    expect(slots).toEqual([{ at: 1.25, kind: "sixteenth", owner: "guitar", yielded: "chords", ghost: true }]);
+  });
+
+  it("says when the owner only scratches a slot, and not when it strikes", () => {
+    const struck = settleComping(order, hit(1.25, 90, "chords"), hit(1.25, 90, "guitar"), BPB);
+    expect(struck).toEqual([{ at: 1.25, kind: "sixteenth", owner: "guitar", yielded: "chords" }]);
+    expect("ghost" in struck[0]).toBe(false);
+    const mixed = settleComping(order, [...hit(1.25, 34, "chords"), ...hit(1.75, 90, "chords")], [...hit(1.25, 34, "guitar"), ...hit(1.75, 90, "guitar")], BPB);
+    expect(mixed.map((m) => [m.at, m.ghost ?? false])).toEqual([[1.25, true], [1.75, false]]);
   });
 
   it("settles nothing for a kind the order doesn't name, with no order at all, or for a note past the bar", () => {
@@ -374,6 +382,40 @@ describe("a note ringing across a slot its player gave up", () => {
     expect(got.nextMemory).toEqual(realizeRole("guitar", ctx).nextMemory);
     // Without the version-4 context the plan's slots mean nothing.
     expect(realizeRole("guitar", { ...ctx, comping: undefined }, undefined, { action: "yield", plan }).events).toEqual(plain);
+  });
+});
+
+describe("a note ringing across a slot where the owner only scratches", () => {
+  const base = contexts({ name: "jazz", genre: "jazz", seed: 2, lineup: KEYS_GUITAR }).find((c) => c.kind === "play")!;
+  const ctx: BarContext = { ...base, level: 1, comping: true };
+  const at = 0.5;
+  const plain = realizeRole("guitar", ctx).events;
+  const slot = { at, kind: "eighth" as const, owner: "chords" as const, yielded: "guitar" as const };
+  const asked = (comping: EnsemblePlan["comping"]) => realizeRole("guitar", ctx, undefined, { action: "yield", plan: { ...stubPlan(ctx), comping } });
+
+  it("rings on: a scratch from the owner leaves the chord the guitar holds alone", () => {
+    expect(plain.some((e) => e.start < at - 1e-6 && e.start + e.dur > at + 1e-6)).toBe(true);
+    const got = asked([{ ...slot, ghost: true }]);
+    expect(got.events).toEqual(plain);
+    expect(got.nextMemory).toEqual(realizeRole("guitar", ctx).nextMemory);
+    // The same slot struck by the owner cuts it, as before.
+    expect(asked([slot]).events).not.toEqual(plain);
+    // A scratch of the owner's among strokes: only the stroke's slot cuts.
+    const later = asked([{ ...slot, ghost: true }, { ...slot, at: 1.5 }]);
+    const held = (events: NoteEvent[], from: number) => events.filter((e) => e.start < from - 1e-6 && e.start + e.dur > from + 1e-6);
+    expect(held(later.events, at).length).toBe(held(plain, at).length);
+    for (const e of held(plain, 1.5)) expect(later.events.find((x) => x.start === e.start && x.note === e.note)!.dur).toBeCloseTo(1.5 - e.start, 6);
+  });
+
+  it("still gives up the guitar's own scratch there: the slot is the owner's", () => {
+    const funk = { ...contexts({ name: "funk", genre: "funk", seed: 2, lineup: KEYS_GUITAR }).find((c) => c.kind === "play")!, level: 1, comping: true } as BarContext;
+    const own = realizeRole("guitar", funk).events;
+    const scratch = [...attacks(own)].find(([, w]) => w === "ghost")!;
+    expect(scratch).toBeTruthy();
+    const got = realizeRole("guitar", funk, undefined, { action: "yield", plan: { ...stubPlan(funk), comping: [{ ...slot, at: scratch[0], ghost: true }] } });
+    expect(got.played).toBe("yield");
+    expect(attacks(got.events).has(scratch[0])).toBe(false);
+    expect([...attacks(got.events)].filter(([k]) => k !== scratch[0])).toEqual([...attacks(own)].filter(([k]) => k !== scratch[0]));
   });
 });
 
