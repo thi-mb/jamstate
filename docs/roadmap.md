@@ -541,8 +541,8 @@ with the blind gate (T1–T3). Test plan in
 [ADR-0027](decisions/0027-musician-policies.md). Each active instrument has a
 local policy with its own memory and musical choices. The musicians share the
 next bar’s harmony, accents and space for a reply. The player keeps control of
-form cues and solo turns. Two Studio switches, both off by default: **Musicians
-listen to each other** and **Allow chord substitutions**. Off is the v0.7
+form cues and solo turns. Two Studio switches: **Musicians
+listen to each other** (on by default) and **Allow chord substitutions** (off by default). Off is the v0.7
 band. Built in three steps: the rhythm section in a funk vamp, then all six
 roles, then a charted jazz cadence and a Follow Me pivot. A recorded jam keeps what
 each bar decided and replays exactly. Left for later: a pad note tied across
