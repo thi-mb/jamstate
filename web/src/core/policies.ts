@@ -62,6 +62,15 @@ const BAR_SLACK = 0.125;
 const DUE_LEAD = 0.25;
 /** A note still sounding past this far into the open beat (its midpoint) is not leaving it open. */
 const OPEN_MID = 0.5;
+/**
+ * In a bar of this many attacks or more, two passes are still the same when
+ * one attack of one is missing from the other: what the audio listener does
+ * with a quick re-strike of the same chord (it hears one long chord), a ghost
+ * note one pass has and the next hasn't. One, never two, and never a moved
+ * attack (that is one missing and one extra: another rhythm). Never in the open
+ * beat either: an attack there is the beat not being left open.
+ */
+const SPARE_FROM = 4;
 
 /** A repeated figure of the player's that leaves its last beat open, and the beat it leaves. */
 export interface Figure {
@@ -70,7 +79,7 @@ export interface Figure {
   /** The open stretch of the pass's last bar, in beats. */
   from: number;
   to: number;
-  /** How many earlier passes (fully heard) played it exactly. */
+  /** How many earlier passes (fully heard) played it: the same attacks, each in its place within the player's timing, one of them perhaps unheard (`SPARE_FROM`). */
   recurring: number;
   /** The notes behind it. */
   evidence: string[];
@@ -137,7 +146,33 @@ export function findFigure(snap: Snapshot): Figure | null {
   const heard = attacksByBar(snap);
   const attacks = (bar: number) => heard.get(bar) ?? [];
   const first = Math.max(0, B - HISTORY_BARS);
-  const alike = (a: Attack[], aBar: number, b: Attack[], bBar: number) => a.length === b.length && a.every((x, i) => Math.abs(x.start - aBar * bpb - (b[i].start - bBar * bpb)) <= MATCH);
+  /** Exactly the same attacks, each within the player's timing. */
+  const same = (a: Attack[], aBar: number, b: Attack[], bBar: number) => a.length === b.length && a.every((x, i) => Math.abs(x.start - aBar * bpb - (b[i].start - bBar * bpb)) <= MATCH);
+  /**
+   * The same attacks, but for one that one bar has and the other hasn't (in a bar of `SPARE_FROM` or more). In the last bar of a pass
+   * (`last`), not one in or at the edge of the open beat. The two bars' attacks are walked in order: a pair within `MATCH` is the same
+   * attack, otherwise the earlier of the two is the one only its bar has.
+   */
+  const alike = (a: Attack[], aBar: number, b: Attack[], bBar: number, last: boolean) => {
+    let spare = Math.max(a.length, b.length) >= SPARE_FROM ? 1 : 0;
+    let i = 0;
+    let j = 0;
+    while (i < a.length || j < b.length) {
+      const x = i < a.length ? a[i].start - aBar * bpb : Infinity;
+      const y = j < b.length ? b[j].start - bBar * bpb : Infinity;
+      if (Math.abs(x - y) <= MATCH) {
+        i++;
+        j++;
+        continue;
+      }
+      const lone = Math.min(x, y);
+      if (!spare || (last && lone >= openFrom - MATCH)) return false;
+      spare--;
+      if (x < y) i++;
+      else j++;
+    }
+    return true;
+  };
   // Whether anything the player had sounding is still sounding past the open beat's midpoint, in the bar ending a pass:
   // a note struck in it or held in from an earlier bar, but not the downbeat of the bar after, which a player may rush.
   const occupied = (bar: number) => {
@@ -158,7 +193,7 @@ export function findFigure(snap: Snapshot): Figure | null {
     if (!found) continue;
     const figure = found.bars;
     // A pass that is a shorter figure played over and over is that figure, which was already weighed above.
-    if (PERIODS.some((p) => p < L && L % p === 0 && figure.every((bar, j) => alike(bar, found.first + j, figure[j % p], found.first + (j % p))))) continue;
+    if (PERIODS.some((p) => p < L && L % p === 0 && figure.every((bar, j) => same(bar, found.first + j, figure[j % p], found.first + (j % p))))) continue;
     const lastBar = figure[L - 1];
     if (figure.reduce((n, bar) => n + bar.length, 0) < MIN_ATTACKS) continue;
     const lastIndex = B - k0 * L;
@@ -167,14 +202,14 @@ export function findFigure(snap: Snapshot): Figure | null {
     let recurring = 1;
     for (let k = k0 + 1; ; k++) {
       const earlier = pass(k);
-      if (!earlier || !earlier.bars.every((bar, j) => alike(bar, earlier.first + j, figure[j], found.first + j)) || occupied(B - k * L)) break;
+      if (!earlier || !earlier.bars.every((bar, j) => alike(bar, earlier.first + j, figure[j], found.first + j, j === L - 1)) || occupied(B - k * L)) break;
       recurring++;
     }
     if (recurring < MIN_RECURRING) continue;
 
     // The pass under way: its bars that were fully heard play the figure's own, and the bar before this one, heard up to
     // the cutoff, plays the figure's bar before the last (for a one-bar figure, the same bar) as far as a sixteenth short of it.
-    if (!figure.slice(0, L - 2).every((bar, j) => alike(attacks(B - (L - 1) + j), B - (L - 1) + j, bar, found.first + j))) continue;
+    if (!figure.slice(0, L - 2).every((bar, j) => alike(attacks(B - (L - 1) + j), B - (L - 1) + j, bar, found.first + j, false))) continue;
     const expectedBar = Math.max(0, L - 2);
     const expected = figure[expectedBar];
     const into = snap.cutoff - (B - 1) * bpb;
@@ -188,7 +223,8 @@ export function findFigure(snap: Snapshot): Figure | null {
       const m = played.find((g) => !used.has(g) && Math.abs(g.start - (B - 1) * bpb - at) <= MATCH);
       if (m) (used.add(m), matched.push(m));
     }
-    if (matched.length < due.length) continue;
+    // One attack due may be unheard, as in an earlier pass (`SPARE_FROM`), when the figure's bar has enough of them.
+    if (matched.length < due.length - (expected.length >= SPARE_FROM ? 1 : 0)) continue;
 
     const evidence: string[] = [];
     for (const bar of figure) for (const a of bar) evidence.push(...a.ids);
