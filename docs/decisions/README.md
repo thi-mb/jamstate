@@ -22,7 +22,7 @@ Status values: **Proposed** (recommended, not yet decided), **Accepted**,
 | [0011](0011-bandleader-model.md) | Bandleader model: small-active MoE on llama.cpp | Accepted |
 | [0012](0012-genre-pack-format.md) | Genre pack format (composition layer) | Proposed |
 | [0013](0013-chart-format-v0.1.md) | Chart format v0.1: genre, swing, count-in | Accepted |
-| [0014](0014-session-recording.md) | Session recording and replay | Proposed |
+| [0014](0014-session-recording.md) | Session recording and replay (extended in v0.7.1 by 0027) | Proposed |
 | [0015](0015-no-server-required.md) | jamstate runs without a server; the Spark is optional | Accepted |
 | [0016](0016-brain-providers.md) | The bandleader is a pluggable brain the player picks | Accepted |
 | [0017](0017-one-core-thin-shells.md) | One core, thin shells: web now, desktop app when tests say so | Accepted |
