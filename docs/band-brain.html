@@ -158,9 +158,10 @@ pre { background:var(--panel); border-radius:6px; padding:.8rem; white-space:pre
 <body>
 <main id="band-brain">
 <header>
-  <div class="mast"><span class="brand-bars" aria-hidden="true"><b></b><b></b><b></b></span><span class="wordmark">jamstate</span><span class="eyebrow">Architecture proposal</span></div>
+  <div class="mast"><span class="brand-bars" aria-hidden="true"><b></b><b></b><b></b></span><span class="wordmark">jamstate</span><span class="eyebrow">Architecture sketch · v0.7.1 built</span></div>
   <h1>How the band plays <em>the next bar</em></h1>
   <p class="dek">Let the band agree on the harmony, the groove and who has room to answer. Then let each musician decide what to play.</p>
+  <p class="dek">This is the sketch v0.7.1 was built from. Every role in the lineup now has its own policy, and the shipped behavior is written up in the release spec (docs/v0.7.1-musician-policies.md). The scenes below are authored examples to listen for, not recordings of the engine.</p>
 </header>
 <nav aria-label="Proposal views" role="tablist">
   <button id="tab-rehearsal" type="button" role="tab" aria-controls="rehearsal" aria-selected="true">Rehearsal</button>
@@ -229,19 +230,21 @@ pre { background:var(--panel); border-radius:6px; padding:.8rem; white-space:pre
       <p>Keep recent player motifs, the band’s sounding parts and the response history in a bounded local ring. A reply spends the phrase’s opportunity to answer. Repeated invitations can increase that allowance within the chosen personality. Starting another jam clears this working memory. Bookmarked phrases can later enter the optional cross-session library.</p>
     </details>
     <details><summary>What crosses the bar deadline?</summary>
-      <p>Timestamp observations with the local beat and the latest beat actually observed. Today the conductor summarizes a bar after it finishes. That summary can shape the first still-open bar. The proposed listener also exposes a partial-bar snapshot so an early cue in bar 7 can shape bar 8.</p>
+      <p>Timestamp observations with the local beat and the latest beat actually observed. The conductor summarizes a bar after it finishes. That summary can shape the first still-open bar. The musicians also hear a partial-bar view, up to the cutoff, so a note early in bar 7 can shape bar 8.</p>
       <p>Prepare a deterministic groove for the candidate plan ahead of the deadline. Local refinements and optional model replies must match its bar and revision. A fresh player cue invalidates speculative work. At freeze, atomically publish a legal plan with a complete set of parts. A late role uses the prepared groove voiced for the accepted chords. A late form suggestion waits for a legal boundary and expires if stale.</p>
-      <p>In 4/4 at 120 BPM, the last beat begins 1.50 s after the bar starts. With the default 100 ms lookahead, bar 8 freezes 1.40 s into bar 7. A note heard at 1.60 s can first influence bar 9. Timing and articulation adjustments apply to future events before freeze. Playback always reads committed notes.</p>
+      <p>In 4/4 at 120 BPM, the last beat begins 1.50 s after the bar starts. With the default 100 ms lookahead, bar 8 freezes 1.40 s into bar 7. A note heard at 1.60 s can first influence bar 9. Timing and articulation adjustments apply to future events before freeze. Playback always reads committed notes. A scheduler stall up to about the lookahead is absorbed without a late note; a longer one makes notes late with or without the musicians.</p>
     </details>
-    <details><summary>Proposed data contracts and replay</summary>
-      <pre><code>Observation   { source, beat, observedThrough, confidence, kind }
-PhraseIntent  { source, landingBar, expiresBar, energy, tension, cue }
-RoleIntent    { role, bar, revision, attacks, register, reply, harmony? }
-EnsemblePlan  { bar, revision, slots, bassTargets, accents, replyRole,
-                activeRoles, cueLocks, reason, evidenceIds }
-BarPlan       { …existing fields, events, ensemblePlanId }</code></pre>
-      <p>The coordinator is the sole writer of the shared plan. Publish its reference chords alongside its performed slots so the chart editor can preserve the tune and a recap can explain the take. Follow Me can export the accepted progression explicitly. Stamp each decision with input cutoff, policy version, seed and rejected alternatives.</p>
-      <p>Keep legacy replay on its recorded engine policy. For new sessions, record committed note events from nondeterministic generators plus plan revisions and bar hashes. Exact replay needs neither a running model nor retrieval. Counterfactual replay feeds the same player evidence through a different policy.</p>
+    <details><summary>Data contracts and replay, as built</summary>
+      <pre><code>Observation   { id, onset, available, note, vel, dur }
+RoleIntention { role, bar, revision, action: keep, alternative(s),
+                reply?, harmony?, planned?, evidence?, reason? }
+EnsemblePlan  { bar, revision, slots, reference?, active, heard, actions,
+                reply?, kick, accents, fill?, comping?, harmony?, reason }
+CommitRecord  { plan, played, fallbacks, memory, cutoff, evidence,
+                hash, planHash }
+BarPlan       { …existing fields, events, slots, referenceSlots, commit }</code></pre>
+      <p>The coordinator is the sole writer of the shared plan. Publish its reference chords alongside its performed slots so the chart editor can preserve the tune and a recap can explain the take. Follow Me can export the accepted progression explicitly. Each bar’s record keeps the input cutoff, the evidence it heard (a count, a hash and the new ids) and what each role actually played. The policy version and the seed are kept once for the session. Rejected alternatives are not kept.</p>
+      <p>A session with no musicians replays on the v0.7 path. For new sessions, the file keeps each bar’s commit record with its note hash and plan hash. Exact replay plays the records and needs neither a running model nor retrieval. Comparison replay feeds the same player evidence through the policies again and lists the bars that differ.</p>
     </details>
   </div>
 </section>
@@ -249,7 +252,7 @@ BarPlan       { …existing fields, events, ensemblePlanId }</code></pre>
   <h2>Build it from the groove outward</h2>
   <p class="section-intro">This checkout already has charted play, Follow Me, Stage, trading and seeded parts. Start with a change a musician can hear in one chorus.</p>
   <article class="phase"><span class="tag">First slice</span><div><h3>Share the plan between bass and keys</h3>
-    <p>Insert a local coordinator where <code>Engine.nextBar()</code> assembles chord slots for <code>BarContext</code>. First wrap the current slots unchanged. Then enable hold, chord color and one jazz substitution behind a session option. Use the existing genre voicings, approaches, swing and groove generator.</p>
+    <p>Insert a local coordinator where <code>Engine.nextBar()</code> assembles chord slots for <code>BarContext</code>. First wrap the current slots unchanged. Then enable hold, chord color and one jazz substitution behind two Studio settings. Use the existing genre voicings, approaches, swing and groove generator.</p>
     <p class="gate"><strong>Pass when</strong> the adapter alone reproduces existing bar hashes. With negotiation enabled, a passing A♭ keeps G7, a recurring A♭ can color it, and a forbidden D♭ root never reaches bass or keys. Listen blind to the same take with each policy.</p>
   </div></article>
   <article class="phase"><span class="tag">Next</span><div><h3>Give each instrument something to listen for</h3>
@@ -331,7 +334,7 @@ BarPlan       { …existing fields, events, ensemblePlanId }</code></pre>
     },
     guarded: {
       title:"Keep the chart’s bass movement.",
-      heard:"The same repeated D♭7 voicing supplies strong evidence, and the player has reserved the chart’s roots.",
+      heard:"The same repeated D♭7 voicing supplies strong evidence, and the player has not allowed chord substitutions.",
       decision:"Keep G7. The common guide tones B (spelled C♭ in D♭7) and F support the player’s sound without a new root.",
       parts:"Bass stays on G. Keys play a sparse B–F shell. Both move to Cmaj7 on the written downbeat.",
       stage:"Written G7, then Cmaj7.", ear:"Exactly the same D♭7 voicing as in the permitted substitution.", leader:"The player’s chart permission governs this cadence.", plan:"Reject the D♭ bass target. Commit G7 and its two guide tones."
@@ -355,7 +358,7 @@ BarPlan       { …existing fields, events, ensemblePlanId }</code></pre>
       heard:"You issue the explicit drums-break cue early in bar 3, before the freeze for bar 4.",
       decision:"Apply the cue to bar 4, the last bar of this phrase. The cue lockout blocks a conflicting leader build.",
       parts:"Bass keeps the Fm7 riff, keys keep comping, and drums sit out the whole bar. A crash marks their return on bar 5.",
-      stage:"Drums back on 5.", ear:"An explicit drums-break control, with a beat stamp before the cutoff.", leader:"A proposed build loses to the player’s break.", plan:"Bar 4 excludes drums and stingers. Restore drums on the following phrase."
+      stage:"Drums back on 5.", ear:"An explicit drums-break control, stamped with the bar it was made in, before the cutoff.", leader:"A proposed build loses to the player’s break.", plan:"Bar 4 excludes drums and stingers. Restore drums on the following phrase."
     },
     melody: {
       title:"Keep the A7 vamp under E.",
@@ -386,7 +389,7 @@ BarPlan       { …existing fields, events, ensemblePlanId }</code></pre>
       reads:"Completed phrase summaries, genre, recent moves, player cues and the form ahead.", writes:"An expiring phrase intention and a proposed musical or Stage cue. An absent provider leaves local rules in charge."},
     plan:{label:"Bar coordinator", tag:"Local · before the deadline", purpose:"Resolve harmony, accents and the foreground turn together. Every sounding part receives the same chord slots and resolution target, even when the player bends the tune.",
       reads:"Chart or rolling loop, player permissions, observations, approved phrase direction and role intentions.", writes:"One versioned ensemble plan for the earliest open bar, with an audible reason for the choice."},
-    roles:{label:"Instrument roles", tag:"Local default · one bar ahead", purpose:"Bass listens for kick attacks and the next bass target. Keys and guitar share register and holes in the player’s line. Drums preserve the pulse and signal a boundary. Each role remembers its last phrase for continuity.",
+    roles:{label:"Instrument roles", tag:"Local default · one bar ahead", purpose:"Bass listens for kick attacks and the next bass target. Keys and guitar share the comping slots by the genre’s order, and clear the beat the drummer catches. Drums preserve the pulse, signal a boundary and catch a riff’s open beat. Each role remembers its last note or voicing for continuity.",
       reads:"Shared plan, planned peer accents, recent player and band events, genre vocabulary and per-role seed.", writes:"Beat-stamped notes per active role. A compatible fallback is prepared for the same plan and lineup."},
     clock:{label:"Transport", tag:"Local · committed events", purpose:"Freeze the complete next bar on the existing audio clock. Apply the genre’s swing and bounded articulation during preparation. Audio and MIDI sinks receive the same timed performance.",
       reads:"Complete parts for a single plan revision, local tempo and scheduler lookahead.", writes:"Timed output and a replay record. A missing provider cannot stall the downbeat."}
