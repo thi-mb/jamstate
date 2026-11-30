@@ -574,4 +574,48 @@ describe("a note that reaches the band a hair either side of the cutoff", () => 
   });
 });
 
+describe("a recording whose player's notes are not in the order they happened", () => {
+  // The recorder writes the player's notes in the order they began, but a file that has been merged, edited or written by another tool
+  // can hold them in any order, and a replay shouldn't depend on it: the band hears every note that had begun by a bar's cutoff either way.
+  const byOnset = (file: SessionFile): SessionFile => ({ ...file, player: [...file.player].sort((a, b) => a[0] - b[0]) });
+  /** The notes of the bars from `bar` on, in front of everything before them. */
+  const laterFirst = (bar: number) => (file: SessionFile): SessionFile => ({ ...file, player: [...file.player.filter((e) => e[0] >= bar * BPB), ...file.player.filter((e) => e[0] < bar * BPB)] });
+  /** Each bar's notes in reverse. */
+  const barsBackwards = (file: SessionFile): SessionFile => ({ ...file, player: [...file.player].sort((a, b) => Math.floor(a[0] / BPB) - Math.floor(b[0] / BPB) || b[0] - a[0]) });
+  /** In the order the band could know them: by when each note reached it, so a pitch found late comes after the notes that began after it. */
+  const arrival = (file: SessionFile): SessionFile => ({ ...file, player: file.player.map((e, i) => ({ e, i })).sort((a, b) => availableOf(a.e) - availableOf(b.e) || a.i - b.i).map(({ e }) => e) });
+
+  it.each([
+    ["every note of the later bars before the earlier ones", laterFirst(6)],
+    ["each bar's notes backwards", barsBackwards],
+    ["the order the band could know them in, a pitch found late after the notes that began after it", arrival],
+  ])("plays back exactly when the file has %s", async (_name, order) => {
+    // Attacks that reach the band a third of a beat late, so the orders differ.
+    const take = record({ player: riffFrom(FIRST_BAR), version: COMPING_VERSION, bars: 20, touch: { available: (bar, at) => (bar >= FIRST_BAR && at > 0.5 ? bar * BPB + at + 0.33 : undefined) } });
+    expect(caught(take.plans).length).toBeGreaterThan(1);
+    expect((await replaySession(byOnset(take.file))).mismatches).toEqual([]);
+    const file = order(take.file);
+    expect(file.player.map((e) => e[0])).not.toEqual([...file.player.map((e) => e[0])].sort((a, b) => a - b));
+    const back = await replaySession(file);
+    expect(back.mismatches).toEqual([]);
+    expect(caught(back.plans)).toEqual(caught(take.plans));
+    expect((await replaySession(file, { compare: {} })).differences).toEqual([]);
+  });
+
+  it("is the same performance whenever it is sought into", () => {
+    const take = record({ player: riffFrom(FIRST_BAR), version: COMPING_VERSION, bars: 20 });
+    const file = barsBackwards(take.file);
+    for (const k of [3, 8, 9, 13]) {
+      const player = new SessionPlayer(file);
+      player.fastForward(k);
+      const rest: BarPlan[] = [];
+      for (let b = k; b < take.plans.length; b++) {
+        rest.push(player.nextBar()!);
+        player.feed((beat) => beat < (b + 1) * BPB);
+      }
+      expect(barHashes(rest), `seek to ${k}`).toEqual(barHashes(take.plans.slice(k)));
+    }
+  });
+});
+
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);

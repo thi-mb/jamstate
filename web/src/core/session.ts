@@ -325,9 +325,15 @@ export class SessionPlayer {
   readonly tracker = new NoteTracker();
   private fed = 0;
   private readonly hears: boolean;
+  /**
+   * The player's notes by the beat they began (stable, so a note's on and off keep their order). The recorder writes them that way, but
+   * a merged or edited file can hold them in any order, and feeding stops at the first note past a bar's cutoff.
+   */
+  private readonly events: PlayerEvent[];
 
   constructor(readonly file: SessionFile, controls: Control[] = file.controls, play: SessionPlay = {}) {
     this.engine = sessionEngine(file, controls, play);
+    this.events = file.player.some((e, i) => i > 0 && e[0] < file.player[i - 1][0]) ? file.player.map((e, i) => ({ e, i })).sort((a, b) => a.e[0] - b.e[0] || a.i - b.i).map(({ e }) => e) : file.player;
     this.hears = play.musicians === undefined ? !!file.musicians || controls.some((c) => c.kind === "musicians" && c.on) : play.musicians !== false;
     // A session without musicians feeds only what its reader asks for.
     if (this.hears) this.engine.listenTo(this.tracker);
@@ -335,7 +341,7 @@ export class SessionPlayer {
 
   /** Hand the tracker the recorded player's notes while `until(beat)` holds. */
   feed(until: (beat: number) => boolean): void {
-    const events = this.file.player;
+    const events = this.events;
     for (; this.fed < events.length && until(events[this.fed][0]); this.fed++) playTo(this.tracker, events[this.fed]);
   }
 
