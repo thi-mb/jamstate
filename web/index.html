@@ -498,6 +498,10 @@
             <label title="How much your playing moves the band. Less: it takes harder, busier playing before the band builds, and a clearer change before it calls you rising or falling. More: it builds sooner.">Sensitivity
               <select id="sensitivity"></select>
             </label>
+            <div class="row wrap">
+              <label class="inline" title="Off: the band plays its groove as before. On: each musician hears you and the others. The drummer can catch an accent you keep leaving open, the keys can leave it exposed, and the band can settle on another chord together. From the next bar."><input type="checkbox" id="musicians" /> Musicians listen to each other</label>
+              <label class="inline" id="substitutions-label" title="Lets the band take another chord for a dominant when what you play agrees (a tritone substitution), where the genre allows it. Charted play only, and it needs the musicians listening. Off by default."><input type="checkbox" id="substitutions" /> Allow chord substitutions</label>
+            </div>
             <div class="small" title="What the bandleader hears beyond your energy. Every brain gets the same summary; the overlay always shows everything.">
               <div class="dim">Listening</div>
               <div id="listening" class="row wrap"></div>

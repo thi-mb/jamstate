@@ -481,8 +481,9 @@ export class Engine {
    * roles it silences keep playing (so unmuting picks the groove up where it
    * is), but the musicians don't count them as heard: nobody leaves them room,
    * yields to them or lines up with them. It only matters, and so is only
-   * recorded, while the musicians are on; when they come on, the state is
-   * recorded if the file doesn't have it yet.
+   * recorded, while the musicians are listening (not the pass-through band,
+   * which hears no one); when they come on, the state is recorded if the file
+   * doesn't have it yet.
    */
   setStage(muted: readonly Part[], solo: readonly Part[]): void {
     this.stage = { muted: PARTS.filter((p) => muted.includes(p)), solo: PARTS.filter((p) => solo.includes(p)) };
@@ -490,7 +491,8 @@ export class Engine {
   }
 
   private recordStage(): void {
-    if (!this.musiciansOn) return;
+    // Muting is a mix change for the pass-through band, which hears no one: nothing to tell a recording.
+    if (!this.musiciansOn || this.musiciansVersion <= PASS_THROUGH_VERSION) return;
     const key = JSON.stringify([this.stage.muted, this.stage.solo]);
     if (key === this.stageRecorded) return;
     this.stageRecorded = key;

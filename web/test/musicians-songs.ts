@@ -6,6 +6,7 @@ import { defaultBand, type Band } from "../src/core/band";
 import { loadChart, type ChartJSON } from "../src/core/chart";
 import { Engine, type BarPlan, type Cue, type EngineOptions } from "../src/core/engine";
 import { getGenre } from "../src/core/genres";
+import { MUSICIANS_VERSION } from "../src/core/musicians";
 import { hash } from "../src/core/rand";
 import { barHash } from "../src/core/session";
 import type { Part } from "../src/core/types";
@@ -16,7 +17,7 @@ import nightShiftJson from "../public/charts/night-shift.json";
 export const CHARTS = { funk: nightShiftJson, "blues-rock": bluesJson, jazz: lateSetJson } as Record<string, ChartJSON>;
 
 /** What happens after a bar has been prepared: cues, moves, a band turn. */
-export type Step = { cue: Cue } | { moves: unknown[] } | { trade: boolean } | { solo: Part; bars: number };
+export type Step = { cue: Cue } | { moves: unknown[] } | { trade: boolean } | { solo: Part; bars: number } | { musicians: boolean | number } | { substitutions: boolean };
 
 export interface SongSpec {
   name: string;
@@ -71,6 +72,8 @@ export function applySteps(e: Engine, spec: SongSpec, bar: number): void {
     if ("cue" in s) e.cue(s.cue);
     else if ("moves" in s) e.submit(s.moves, "test");
     else if ("trade" in s) e.setTrading(s.trade);
+    else if ("musicians" in s) e.setMusicians(s.musicians !== false, typeof s.musicians === "number" ? s.musicians : MUSICIANS_VERSION);
+    else if ("substitutions" in s) e.setSubstitutions(s.substitutions);
     else
       e.setSolo({
         part: s.solo,

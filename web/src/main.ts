@@ -16,6 +16,7 @@ import { NoteTracker, type PlayedNote } from "./core/features";
 import { ColdTempo, FollowMeController, freeJamChart, inferBarChord, type FollowStatus } from "./core/follow";
 import { allGenres, getGenre } from "./core/genres";
 import { exportSessionMidi } from "./core/midi-export";
+import { MUSICIANS_VERSION } from "./core/musicians";
 import type { Move } from "./core/moves";
 import { RuleLeader } from "./core/rules";
 import { checkSession, replaySession, sessionBand, SessionPlayer, SessionRecorder, summarizeBar, type SessionFile } from "./core/session";
@@ -672,6 +673,39 @@ sensitivitySel.addEventListener("change", () => {
   if (session && !session.replay) session.engine.setSensitivity(sensitivity);
 });
 
+// ---------- musicians (v0.7.1) ----------
+
+const MUSICIANS_KEY = "jamstate.musicians";
+const SUBSTITUTIONS_KEY = "jamstate.substitutions";
+const musiciansBox = $<HTMLInputElement>("musicians");
+const substitutionsBox = $<HTMLInputElement>("substitutions");
+/** Off by default: the existing groove is the baseline. */
+let musiciansListen = platform.settings.get<boolean>(MUSICIANS_KEY) ?? false;
+let allowSubstitutions = platform.settings.get<boolean>(SUBSTITUTIONS_KEY) ?? false;
+
+/** The substitutions need the musicians, and the follower owns the harmony in Follow Me. */
+function showMusicians(): void {
+  musiciansBox.checked = musiciansListen;
+  substitutionsBox.checked = allowSubstitutions;
+  substitutionsBox.disabled = !musiciansListen || followMeMode;
+  $("substitutions-label").title = followMeMode
+    ? "In Follow Me the follower decides the chords, so the band has none to substitute."
+    : "Lets the band take another chord for a dominant when what you play agrees (a tritone substitution), where the genre allows it. Charted play only, and it needs the musicians listening. Off by default.";
+}
+showMusicians();
+musiciansBox.addEventListener("change", () => {
+  musiciansListen = musiciansBox.checked;
+  platform.settings.set(MUSICIANS_KEY, musiciansListen);
+  showMusicians();
+  // From the next bar; the engine records it where it lands.
+  if (session && !session.replay) session.engine.setMusicians(musiciansListen, MUSICIANS_VERSION);
+});
+substitutionsBox.addEventListener("change", () => {
+  allowSubstitutions = substitutionsBox.checked;
+  platform.settings.set(SUBSTITUTIONS_KEY, allowSubstitutions);
+  if (session && !session.replay && !session.follow) session.engine.setSubstitutions(allowSubstitutions);
+});
+
 // ---------- brain (bandleader) ----------
 
 // ---------- follow my tempo (v0.3, opt-in) ----------
@@ -1196,6 +1230,7 @@ function renderFollowStrip(st?: FollowStatus | null, cold?: { bpm: number; onset
 
 function setFollowMeMode(on: boolean): void {
   followMeMode = on;
+  showMusicians();
   const btn = $<HTMLButtonElement>("follow-me-btn");
   btn.setAttribute("aria-pressed", String(on));
   $("follow-strip").hidden = !on;
@@ -1443,7 +1478,11 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   // A recording is played back by the same stepper as the replay, the recap and the export: the musicians hear the
   // recorded player and play from the file's records, and a seek leaves them where playing straight through would.
   const player = replay ? new SessionPlayer(replay) : null;
-  const engine = player ? player.engine : new Engine(c, { config, seed, genre, swing, countIn: c.countIn, band: startBand, personality, sensitivity });
+  // The musicians the player switched on in Studio play from the first bar; a switch while playing is a control.
+  const musicians = !replay && musiciansListen ? { version: MUSICIANS_VERSION } : undefined;
+  const engine = player ? player.engine : new Engine(c, { config, seed, genre, swing, countIn: c.countIn, band: startBand, personality, sensitivity, ...(musicians ? { musicians } : {}) });
+  // Substitutions are the player's to allow in charted play: a control from the first bar, so a replay allows them as well.
+  if (!replay && musicians && allowSubstitutions && !followInit) engine.setSubstitutions(true);
   const followCtrl = followInit ? new FollowMeController(genre.id, followInit.bpm) : null;
   if (followCtrl) {
     activeFollow = followCtrl;
@@ -1461,7 +1500,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   const { leader, remote, every } = replay ? { leader: null, remote: null, every: replay.every_bars } : makeLeader(c);
   const recorder = replay
     ? null
-    : new SessionRecorder({ chart: followChartRaw ?? chartRaw!, genre: genre.id, swing, band: startBand, seed, countIn: c.countIn, config, leader: leaderName(), everyBars: every, listening: listeningKey(listening), personality, sensitivity, input: audioIn.sessionInput() ?? undefined });
+    : new SessionRecorder({ chart: followChartRaw ?? chartRaw!, genre: genre.id, swing, band: startBand, seed, countIn: c.countIn, config, leader: leaderName(), everyBars: every, listening: listeningKey(listening), personality, sensitivity, ...(musicians ? { musicians } : {}), input: audioIn.sessionInput() ?? undefined });
   if (!replay) {
     audioIn.startTape();
     audioIn.setBand(synth.output);
