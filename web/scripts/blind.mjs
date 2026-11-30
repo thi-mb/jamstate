@@ -257,7 +257,7 @@ const run = new Date().toISOString().slice(0, 16).replace("T", " ");
 writeFileSync(join(outDir, "index.html"), tpl.replace("/*TRIALS*/[]", () => JSON.stringify(pageTrials)).replace("__SEALED__", () => sealed).replaceAll("__RUN__", () => run));
 
 const count = (t) => trials.filter((x) => x.test === t).length;
-console.log(`\n${trials.length} pairs from ${takes.length} jams: ${count("T1")} for T1 (trio), ${count("T2")} for T2 (with guitar), ${count("T3")} for T3 (whole take against v0.7).`);
+console.log(`\n${trials.length} pairs from ${takes.length} jam${takes.length === 1 ? "" : "s"}: ${count("T1")} for T1 (trio), ${count("T2")} for T2 (with guitar), ${count("T3")} for T3 (whole take against v0.7).`);
 for (const s of skipped) console.log(`  ${s}`);
 console.log(`Listening page: ${join(outDir, "index.html")}\nThe key is in key.json beside it: don't open it before you're done.`);
 if (trials.length && !noOpen && process.platform === "darwin") spawn("open", [join(outDir, "index.html")], { detached: true, stdio: "ignore" }).unref();
