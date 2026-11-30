@@ -10,6 +10,7 @@
 // its bar, its active roles (the roles in `played`) and, when everyone was
 // heard, who was heard.
 
+import type { Resolving } from "./harmony";
 import type { CommitRecord, EnsemblePlan, EvidenceRef, FallbackCode, Memories, PlayedAction } from "./musicians";
 import { PARTS, type Part } from "./types";
 
@@ -29,6 +30,7 @@ export interface SessionCommit {
   memory: Memories;
   cutoff?: number;
   evidence?: EvidenceRef;
+  resolving?: Resolving;
   hash: string;
   planHash: string;
 }
@@ -56,6 +58,7 @@ export function toSessionCommit(c: CommitRecord): SessionCommit {
     memory: clone(c.memory),
     ...(c.cutoff !== undefined ? { cutoff: c.cutoff } : {}),
     ...(c.evidence ? { evidence: clone(c.evidence) } : {}),
+    ...(c.resolving ? { resolving: { ...c.resolving } } : {}),
     hash: c.hash,
     planHash: c.planHash,
   };
@@ -76,6 +79,7 @@ export function fromSessionCommit(s: SessionCommit): CommitRecord {
     memory: clone(s.memory),
     ...(s.cutoff !== undefined ? { cutoff: s.cutoff } : {}),
     ...(s.evidence ? { evidence: clone(s.evidence) } : {}),
+    ...(s.resolving ? { resolving: { ...s.resolving } } : {}),
     hash: s.hash,
     planHash: s.planHash,
   };

@@ -256,8 +256,16 @@ export interface EngineOptions {
    * refused rather than played as another.
    */
   musicians?: { version: number };
+  /** The player allows chord substitutions from the first bar (a session replayed under other settings; the page's toggle is a control). */
+  substitutions?: boolean;
   /** Policies to use in place of the pass-through, by role (tests; the musicians' own policies come later). */
   policies?: Policies;
+  /**
+   * Commit records of a bar played before, by bar (a recorded session played
+   * back exactly): while the musicians are on, a bar with a record is played
+   * from it instead of asked of the policies, and one without is asked of them.
+   */
+  commits?: ReadonlyMap<number, CommitRecord>;
   /**
    * Seconds before the last beat of a bar that the transport prepares the next
    * one: with the tempo, where the player's input is cut off for the musicians.
@@ -346,6 +354,8 @@ export class Engine {
   private customGenerator: boolean;
   /** Policies handed in (tests), which stand in for the version's own. */
   private customPolicies: Policies | undefined;
+  /** Records the musicians play from, when a recording is played back exactly. */
+  private commits: ReadonlyMap<number, CommitRecord> | undefined;
   /** Where the musicians hear the player (v0.7.1), and the tempo of the bar last prepared. */
   private hearing: Hearing | null = null;
   private lookahead: number;
@@ -379,6 +389,8 @@ export class Engine {
     this.sensitivity = opts.sensitivity ?? 1;
     this.soloist = new Soloist(this.seed, chart);
     this.customPolicies = opts.policies;
+    this.commits = opts.commits;
+    this.substitutions = !!opts.substitutions;
     this.ensemble = new Ensemble();
     if (opts.musicians) {
       requireVersion(opts.musicians.version);
@@ -416,6 +428,11 @@ export class Engine {
   /** The musicians (v0.7.1) are playing, instead of the part generators. */
   get musicians(): boolean {
     return this.musiciansOn;
+  }
+
+  /** What each role has committed so far: the musicians' memory, or the generators' while they're off. */
+  get roleMemory(): Memories {
+    return this.musiciansOn ? this.ensemble.memory : (this.generator.memory ?? {});
   }
 
   /**
@@ -899,7 +916,10 @@ export class Engine {
     const cutoff = this.cutoffFor(ctx.bar);
     const harmony = this.musiciansVersion >= HARMONY_VERSION;
     const observations = this.hearing?.observe(cutoff, cutoff - (harmony ? HARMONY_BARS : HISTORY_BARS) * ctx.bpb) ?? [];
-    const draft = this.ensemble.draft(ctx, { trade: around.trade ?? null, cue: around.cue ?? null, trading: this.trading, cutoff, observations, harmony, comping: this.musiciansVersion >= COMPING_VERSION, live: this.liveChord !== null, allowSubstitutions: this.substitutions });
+    const input = { trade: around.trade ?? null, cue: around.cue ?? null, trading: this.trading, cutoff, observations, harmony, comping: this.musiciansVersion >= COMPING_VERSION, live: this.liveChord !== null, allowSubstitutions: this.substitutions };
+    // A bar with a record plays from it; a record that isn't this bar's (another lineup) leaves the bar to the policies.
+    const recorded = this.commits?.get(ctx.bar);
+    const draft = (recorded && this.ensemble.replay(ctx, recorded, input)) || this.ensemble.draft(ctx, input);
     return { notes: { ...draft.events }, draft };
   }
 
