@@ -22,7 +22,7 @@ import { settleComping, type CompingSlot } from "./comping";
 import { DRUM, initialMemory, realizeRole, type Realized } from "./groove";
 import { performedContext, settleHarmony, type HarmonyDecision, type Resolving } from "./harmony";
 import type { Substitution } from "./genre";
-import { rngFor } from "./rand";
+import { dataHash, rngFor } from "./rand";
 import { nameRoles, PARTS, type Feel, type NoteEvent, type Part, type Stinger } from "./types";
 
 /**
@@ -278,6 +278,18 @@ export interface RoleDirective {
   plan?: EnsemblePlan;
 }
 
+/**
+ * The player evidence a bar was prepared from, kept small: how much there was,
+ * a hash of all of it (so two runs can say whether they heard the same player)
+ * and the ids that arrived since the bar before, which is what a reader of the
+ * session needs to see what the band had heard by then.
+ */
+export interface EvidenceRef {
+  count: number;
+  hash: string;
+  fresh: string[];
+}
+
 /** What a published bar leaves behind. */
 export interface CommitRecord {
   planId: string;
@@ -293,8 +305,12 @@ export interface CommitRecord {
   memory: Memories;
   /** The input cutoff the bar was prepared from (increment 2). */
   cutoff?: number;
+  /** The evidence the roles could hear by the cutoff (increment 3c); missing when the bar was prepared with no input to read. */
+  evidence?: EvidenceRef;
   /** The bar's output hash, the one in the session file. */
   hash: string;
+  /** A hash of the plan, so a musical difference between two runs can be pinned to one bar even when the notes happen to agree. */
+  planHash: string;
 }
 
 /** A role's policy: a pure function of the shared snapshot and the role's own committed memory. */
@@ -324,6 +340,8 @@ export interface Draft {
   fallbacks: Partial<Record<Part, FallbackCode>>;
   detail: Partial<Record<Part, string>>;
   cutoff?: number;
+  /** What the roles could hear of the player by the cutoff; reduced to a reference when the bar is published. */
+  observations?: readonly Observation[];
   /** Version 3: this bar as written, for the cadences that come round later, and the b9 the next bar's chord is to be led down from. */
   past?: PastBar;
   resolving?: Resolving | null;
@@ -452,6 +470,8 @@ export class Ensemble {
   /** The bars published as written (version 3), and the b9 the next bar's chord is to lead down from. */
   private past: PastBar[] = [];
   private resolving: Resolving | null = null;
+  /** The ids of the evidence the last published bar was prepared from, to tell a bar's new arrivals from what it already had. */
+  private evidenceIds = new Set<string>();
   /** Told about a role that played nothing at all because even its groove failed. */
   private warn: (message: string) => void;
 
@@ -467,6 +487,7 @@ export class Ensemble {
     this.sounded = {};
     this.past = [];
     this.resolving = null;
+    this.evidenceIds = new Set();
     for (const p of PARTS) if (memory[p]) this.memory[p] = frozenCopy(memory[p]!);
   }
 
@@ -672,7 +693,7 @@ export class Ensemble {
     const bare = (s: SlotSpan): SlotSpan => ({ start: s.start, dur: s.dur, chord: s.chord });
     return {
       plan, events: sortedByParts(events), nextMemory: sortedByParts(nextMemory), played: sortedByParts(played), fallbacks: sortedByParts(fallbacks), detail: sortedByParts(detail),
-      ...(snap.cutoff !== undefined ? { cutoff: snap.cutoff } : {}),
+      ...(snap.cutoff !== undefined ? { cutoff: snap.cutoff, observations: snap.observations } : {}),
       ...(snap.harmony && ctx.kind !== "count_in" ? { past: { bar: ctx.bar, slots: snap.referenceSlots.map(bare), next: snap.next }, resolving: harmony?.resolving ?? null } : {}),
     };
   }
@@ -776,10 +797,18 @@ export class Ensemble {
     this.sounded = frozenCopy(draft.events);
     if (draft.past) this.past = [...this.past, frozenCopy(draft.past)].slice(-HARMONY_BARS);
     this.resolving = draft.resolving ? frozenCopy(draft.resolving) : null;
+    let evidence: EvidenceRef | undefined;
+    if (draft.observations) {
+      const rows = draft.observations.map((o) => `${o.id}:${o.vel}:${o.dur}`);
+      const ids = draft.observations.map((o) => o.id);
+      evidence = { count: ids.length, hash: dataHash(rows), fresh: ids.filter((id) => !this.evidenceIds.has(id)) };
+      this.evidenceIds = new Set(ids);
+    }
     return {
-      planId: plan.id, bar: plan.bar, plan, played: { ...draft.played }, memory, hash,
+      planId: plan.id, bar: plan.bar, plan, played: { ...draft.played }, memory, hash, planHash: dataHash(plan),
       ...(Object.keys(draft.fallbacks).length ? { fallbacks: { ...draft.fallbacks }, fallbackDetail: { ...draft.detail } } : {}),
       ...(draft.cutoff !== undefined ? { cutoff: draft.cutoff } : {}),
+      ...(evidence ? { evidence } : {}),
     };
   }
 }

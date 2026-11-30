@@ -14,6 +14,7 @@
 import { bandJSON, defaultBand, parseBand, type Band, type BandJSON } from "./band";
 import { loadChart, type ChartJSON } from "./chart";
 import { Conductor, type Leader, type LeaderReply } from "./conductor";
+import { checkCommits, COMMITS_FORMAT, toSessionCommit, type SessionCommit, type SessionCommits } from "./commits";
 import { Engine, type BarPlan, type Control, type GovernorConfig } from "./engine";
 import { NoteTracker } from "./features";
 import { getGenre } from "./genres";
@@ -123,6 +124,12 @@ export interface SessionFile {
    * Missing (every older file): the v0.7 generators.
    */
   musicians?: { version: number };
+  /**
+   * What each bar the musicians played decided (v0.7.1): the commit records
+   * (commits.ts). Missing in every file from before, and when the musicians
+   * never played: such a file is replayed from the player's notes alone.
+   */
+  commits?: SessionCommits;
   /** How the player played (v0.5); missing: MIDI or keys. */
   input?: SessionInput;
   /** The player's rating of a blind-test jam (see brain/blind.ts). */
@@ -187,6 +194,7 @@ export function summarizeBar(plan: BarPlan): SessionBar {
 export class SessionRecorder {
   private player: PlayerEvent[] = [];
   private bars: SessionBar[] = [];
+  private commits: SessionCommit[] = [];
   private listeningLog: { at: number; groups: string }[] = [];
   readonly created = new Date().toISOString();
 
@@ -208,6 +216,7 @@ export class SessionRecorder {
 
   bar(plan: BarPlan): void {
     this.bars.push(summarizeBar(plan));
+    if (plan.commit) this.commits.push(toSessionCommit(plan.commit));
   }
 
   private audio: SessionInput["audio"] | undefined;
@@ -243,6 +252,7 @@ export class SessionRecorder {
       ...(s.personality ? { personality: s.personality } : {}),
       ...(s.sensitivity !== undefined && s.sensitivity !== 1 ? { sensitivity: s.sensitivity } : {}),
       ...(s.musicians ? { musicians: s.musicians } : {}),
+      ...(this.commits.length ? { commits: { format: COMMITS_FORMAT, bars: [...this.commits] } } : {}),
       ...(s.input ? { input: this.audio ? { ...s.input, audio: this.audio } : s.input } : {}),
     };
   }
@@ -253,6 +263,7 @@ export function checkSession(raw: unknown): SessionFile {
   const f = raw as SessionFile;
   if (!f || typeof f !== "object" || f.format !== SESSION_FORMAT) throw new Error(`not a ${SESSION_FORMAT} file`);
   for (const k of ["chart", "player", "controls", "bars"] as const) if (!f[k]) throw new Error(`session has no ${k}`);
+  checkCommits(f.commits);
   return f;
 }
 

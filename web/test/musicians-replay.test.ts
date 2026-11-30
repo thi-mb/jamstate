@@ -6,7 +6,9 @@ import { describe, expect, it } from "vitest";
 import { defaultBand } from "../src/core/band";
 import type { BarPlan } from "../src/core/engine";
 import { NoteTracker } from "../src/core/features";
+import { COMMITS_FORMAT, fromSessionCommit, toSessionCommit } from "../src/core/commits";
 import { LISTENING_VERSION, type Policies } from "../src/core/musicians";
+import { LISTENING_POLICIES } from "../src/core/policies";
 import { availableOf, checkSession, playTo, replaySession, SessionRecorder, type PlayerEvent, type SessionFile } from "../src/core/session";
 import { applySteps, CHARTS, engineFor, SONGS, type SongSpec, type Step } from "./musicians-songs";
 
@@ -133,5 +135,85 @@ describe("when the band heard the player", () => {
     // The same recording with the availability taken out is a different take: the band would have heard the player at once.
     const stripped = { ...late.file, player: late.file.player.map((e) => [e[0], e[1], e[2]] as PlayerEvent) };
     expect(caught((await replaySession(stripped)).plans)[0]).toBe(9);
+  });
+});
+
+describe("what each bar decided, in the session file", () => {
+  // The listening band, except that keys sit bar 6 out and the bass's policy breaks down on bar 7.
+  const RESTING: Policies = {
+    ...LISTENING_POLICIES,
+    chords: (s, m) => {
+      const own = LISTENING_POLICIES.chords!(s, m);
+      return own && s.bar === 6 ? { ...own, action: "rest", alternative: undefined, reply: undefined } : own;
+    },
+    bass: (s, m) => {
+      if (s.bar === 7) throw new Error("boom");
+      return LISTENING_POLICIES.bass!(s, m);
+    },
+  };
+  const jam = record({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), policies: RESTING, bars: 16 });
+
+  it("holds a record for every bar the musicians played, and none when they didn't", () => {
+    expect(jam.file.commits?.format).toBe(COMMITS_FORMAT);
+    expect(jam.file.commits!.bars.map((c) => c.bar)).toEqual(jam.plans.map((p) => p.bar));
+    expect(jam.file.commits!.bars.map((c) => c.hash)).toEqual(jam.file.bars.map((b) => b.hash));
+    const off = record({ player: riffFrom(FIRST_BAR), bars: 6 });
+    expect("commits" in off.file).toBe(false);
+    expect("musicians" in off.file).toBe(false);
+  });
+
+  it("says what each role actually did, a rest and a fallback with the rest", () => {
+    const at = (bar: number) => jam.file.commits!.bars.find((c) => c.bar === bar)!;
+    expect(at(6).played).toEqual({ drums: "keep", bass: "keep", chords: "rest" });
+    expect(at(6).memory.chords).toEqual(at(5).memory.chords); // a rest leaves the voicing where it was
+    expect(at(7).played.bass).toBe("keep");
+    expect(at(7).fallbacks).toEqual({ bass: "policy_failed" });
+    expect(at(7).fallbackDetail?.bass).toMatch(/boom/);
+    expect(at(8).fallbacks).toBeUndefined();
+    const caught = jam.file.commits!.bars.find((c) => c.played.drums === "catch")!;
+    expect(caught.plan.reply).toEqual({ role: "drums", from: 3, to: 4 });
+    expect(caught.plan.reason).toBe("Keys left beat four to the drums");
+    expect(caught.plan.actions).toEqual({ drums: "catch", bass: "align", chords: "clear" });
+  });
+
+  it("names the cutoff, the evidence and the hashes of the notes and the plan", () => {
+    const [first, second] = [jam.file.commits!.bars[FIRST_BAR + 2], jam.file.commits!.bars[FIRST_BAR + 3]];
+    expect(first.cutoff).toBeCloseTo((FIRST_BAR + 2) * BPB - 1 - (0.1 * 112) / 60, 1);
+    expect(first.evidence!.count).toBeGreaterThan(5);
+    expect(first.evidence!.hash).toMatch(/^[0-9a-f]{8}$/);
+    // What a bar heard that the bar before it hadn't: the riff's notes of the bar in between, and nothing it had already.
+    expect(first.evidence!.fresh.length).toBeGreaterThan(0);
+    expect(second.evidence!.fresh.every((id) => !first.evidence!.fresh.includes(id))).toBe(true);
+    expect(second.evidence!.count).toBe(first.evidence!.count + second.evidence!.fresh.length);
+    expect(first.planHash).toMatch(/^[0-9a-f]{8}$/);
+    expect(new Set(jam.file.commits!.bars.map((c) => c.planHash)).size).toBeGreaterThan(2);
+    // The hash of a plan is the same whatever order its keys were made in.
+    const c = jam.plans[9].commit!;
+    expect(toSessionCommit(c).planHash).toBe(c.planHash);
+    expect(fromSessionCommit(toSessionCommit(c)).planHash).toBe(c.planHash);
+  });
+
+  it("reads back as the record the engine made, through the file and back", () => {
+    for (const p of jam.plans) {
+      const through = fromSessionCommit(JSON.parse(JSON.stringify(toSessionCommit(p.commit!))));
+      expect(through).toEqual(p.commit);
+    }
+  });
+
+  it("leaves out what the record's own fields say, so a bar stays small", () => {
+    const one = jam.file.commits!.bars[9];
+    expect(Object.keys(one.plan)).not.toContain("id");
+    expect(Object.keys(one.plan)).not.toContain("active");
+    expect(Object.keys(one.plan)).not.toContain("heard");
+    expect(Object.keys(one.plan)).not.toContain("revision");
+    const bytes = JSON.stringify(jam.file.commits).length / jam.file.commits!.bars.length;
+    expect(bytes).toBeLessThan(900);
+  });
+
+  it("still loads a file that has none, and refuses records from a newer build", () => {
+    const { commits: _gone, ...old } = jam.file;
+    expect(checkSession(JSON.parse(JSON.stringify(old))).commits).toBeUndefined();
+    expect(() => checkSession({ ...jam.file, commits: { ...jam.file.commits!, format: COMMITS_FORMAT + 1 } })).toThrow(/format 2/);
+    expect(() => checkSession({ ...jam.file, commits: { format: COMMITS_FORMAT, bars: [{ bar: 1 }] } })).toThrow(/malformed/);
   });
 });
