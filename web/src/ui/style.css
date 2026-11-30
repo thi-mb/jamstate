@@ -379,6 +379,8 @@ button[aria-pressed="true"] {
 }
 .hero-sub { font-size: 15px; color: var(--text); opacity: 0.85; font-variant-numeric: tabular-nums; }
 .hero-feel { font-size: 13px; margin-top: 2px; }
+.band-why { font-size: 13px; margin-top: 4px; color: var(--accent); min-height: 1.3em; }
+.chord-was { margin-top: 2px; min-height: 1.3em; }
 
 .beats {
   display: inline-flex;

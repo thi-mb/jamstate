@@ -42,6 +42,7 @@ import { StudioDrawer } from "./ui/drawer";
 import { RecapView } from "./ui/recap";
 import { SongEditorView } from "./ui/song-editor";
 import { SR } from "./core/audio/dsp";
+import { stageChords } from "./core/shown";
 import { chordView, FRETBOARD_KINDS, FRETBOARD_MODES, TUNING_IDS, type FretboardKind, type FretboardMode, type Place, type TuningId } from "./core/fretboard";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -1385,43 +1386,6 @@ function makeSink(ctx: AudioContext, synth: Synth): { sink: Sink; midiSink: Midi
   return { sink: new MultiSink(sinks), midiSink, hits };
 }
 
-/** Next chord preview for Stage: next slot in this bar, else first chord of the next committed bar. */
-function upcomingChord(c: Chart, plan: BarPlan | undefined, beatInBar: number, nextPlan: BarPlan | undefined): { next: string | null; anticipate: boolean } {
-  if (!plan) return { next: null, anticipate: false };
-  // The chords the band performed (musicians' policies), in charted play and Follow Me alike.
-  if (plan.slots?.length) {
-    const idx = plan.slots.findIndex((s) => beatInBar >= s.start - 1e-6 && beatInBar < s.start + s.dur - 1e-6);
-    if (idx >= 0 && idx + 1 < plan.slots.length) return { next: plan.slots[idx + 1].chord, anticipate: plan.slots[idx + 1].start - beatInBar <= 1 };
-    if (nextPlan?.slots?.length) return { next: nextPlan.slots[0].chord, anticipate: c.beatsPerBar - beatInBar <= 1 };
-  }
-  if (plan.liveHarmony) {
-    const nxt = nextPlan?.chords[0] ?? session?.follow?.status.nextChord ?? plan.chords[0] ?? null;
-    return { next: nxt, anticipate: c.beatsPerBar - beatInBar <= 1 };
-  }
-  if (plan.kind === "count_in") {
-    const first = nextPlan?.chords[0] ?? c.sections.get(c.form[0])?.barChords(0)[0]?.chord.symbol ?? null;
-    return { next: first, anticipate: c.beatsPerBar - beatInBar <= 1 };
-  }
-  const slots = c.sections.get(plan.section)?.barChords(plan.barInSection) ?? [];
-  const idx = slots.findIndex((s) => beatInBar >= s.start - 1e-6 && beatInBar < s.start + s.dur - 1e-6);
-  if (idx >= 0 && idx + 1 < slots.length) {
-    const nxt = slots[idx + 1];
-    return { next: nxt.chord.symbol, anticipate: nxt.start - beatInBar <= 1 };
-  }
-  if (nextPlan && nextPlan.chords.length) {
-    return { next: nextPlan.chords[0], anticipate: c.beatsPerBar - beatInBar <= 1 };
-  }
-  // Look ahead to the next bar in the chart before bar N+1 commits.
-  const sec = c.sections.get(plan.section);
-  if (sec && plan.barInSection + 1 < sec.bars) {
-    const nxt = sec.barChords(plan.barInSection + 1)[0]?.chord.symbol ?? null;
-    return { next: nxt, anticipate: c.beatsPerBar - beatInBar <= 1 };
-  }
-  const nextPos = plan.formPos + 1 < c.form.length ? plan.formPos + 1 : 0;
-  const nextSec = c.sections.get(c.form[nextPos]);
-  return { next: nextSec?.barChords(0)[0]?.chord.symbol ?? null, anticipate: c.beatsPerBar - beatInBar <= 1 };
-}
-
 function setRunning(running: boolean): void {
   $<HTMLButtonElement>("start").disabled = running;
   $<HTMLButtonElement>("stop").disabled = !running;
@@ -1662,16 +1626,16 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     const plan = committedPlans[k];
     const nextPlan = committedPlans[k + 1];
     const beatInBar = Math.max(0, beat - k * c.beatsPerBar);
-    const { next, anticipate } = upcomingChord(c, plan, beatInBar, nextPlan);
+    const shown = stageChords(c, plan, beatInBar, nextPlan, cur.follow?.status.nextChord);
     const hitLevels: Partial<Record<Part, number>> = {};
     for (const p of plan?.lineup ?? PARTS) hitLevels[p] = cur.hits.level(p, now);
     overlay.frame({
       beatInBar,
       bpb: c.beatsPerBar,
       kind: plan?.kind ?? "play",
-      currentChord: (plan?.slots?.find((s) => beatInBar >= s.start - 1e-6 && beatInBar < s.start + s.dur - 1e-6) ?? plan?.slots?.[0])?.chord ?? plan?.chords[0] ?? null,
-      nextChord: next,
-      anticipate,
+      currentChord: shown.current,
+      nextChord: shown.next,
+      anticipate: shown.anticipate,
       hits: hitLevels,
     });
     cur.rafId = requestAnimationFrame(rafFrame);
