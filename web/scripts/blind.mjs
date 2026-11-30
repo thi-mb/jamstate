@@ -11,7 +11,8 @@
 //
 // With no session given it reads the companion server's folder
 // (~/.local/share/jamstate/sessions, or $JAMSTATE_SESSIONS): in the page,
-// Studio → Sessions → Sync to server. A jam's kept audio (<name>.wav beside
+// Sync to server after a jam. Older jams: pick each under Replay & Recap,
+// Export, and pass the folder they downloaded to (other files are skipped). A jam's kept audio (<name>.wav beside
 // it) is mixed in as your part; an audio jam without it plays the notes the
 // detector heard; a MIDI jam plays your notes.
 
@@ -51,7 +52,7 @@ const paths = inputs.flatMap((p) => {
   return statSync(p).isDirectory() ? readdirSync(p).filter((f) => f.endsWith(".json")).sort().map((f) => join(p, f)) : [p];
 });
 if (!paths.length) {
-  console.error("No sessions to use. In the page: Studio → Sessions, pick a jam, Sync to server (or Download it and pass the file).");
+  console.error("No sessions to use. In the page: Studio → Sessions, pick a jam under Replay & Recap, Export, then pass the file or its folder.");
   process.exit(2);
 }
 
@@ -70,7 +71,13 @@ const RATE = 44100;
 const takes = [];
 try {
   for (const path of paths) {
-    const file = JSON.parse(readFileSync(path, "utf8"));
+    let file;
+    try {
+      file = JSON.parse(readFileSync(path, "utf8"));
+    } catch {
+      file = null;
+    }
+    if (file?.format !== "jamstate-session/0.1") continue; // a folder like Downloads holds other JSON too
     const wavPath = [path.replace(/\.json$/, ".wav"), file.input?.audio?.file && join(resolve(path, ".."), file.input.audio.file)].find((p) => p && existsSync(p));
     const raw = wavPath ? readFileSync(wavPath).toString("base64") : null;
     process.stdout.write(`${basename(path)}: `);
