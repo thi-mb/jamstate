@@ -59,6 +59,9 @@ const soloParts = new Set<Part>();
 
 function syncMuteSolo(): void {
   const hasSolo = soloParts.size > 0;
+  // The band is told what the player silenced (and a recording keeps it): a live jam's own Stage, not a replay's, which
+  // plays the Stage the recording had.
+  if (session && !session.replay) session.engine.setStage([...mutedParts], [...soloParts]);
   for (const p of PARTS) {
     const silenced = mutedParts.has(p) || (hasSolo && !soloParts.has(p));
     if (session) {

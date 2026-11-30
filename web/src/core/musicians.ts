@@ -179,7 +179,12 @@ export interface Snapshot {
   /** Stingers the arrangement set for this bar (a fill, a crash, a riser) and whether the final hit lands after it. */
   readonly stingers: readonly Stinger[];
   readonly ending: boolean;
-  /** Roles playing the bar, and those whose attacks count as heard (the same until Stage mute is recorded). */
+  /**
+   * Roles playing the bar, and those whose attacks count as heard: the roles
+   * the player has silenced on Stage (muted, or left out by a solo) still
+   * play, so unmuting them picks the groove up where it is, but nobody leaves
+   * them room, takes the foreground from what they play or lines up with them.
+   */
   readonly active: readonly Part[];
   readonly heard: readonly Part[];
   /** The role taking a band turn while trading, if any; whether trading is on at all. */
@@ -364,6 +369,8 @@ export interface DraftInput {
   allowSubstitutions?: boolean;
   /** Version 4: the comping slots are shared and the guitar and pad vote on the harmony. */
   comping?: boolean;
+  /** Roles the player has silenced on Stage: they play, but the others don't count them as heard. */
+  silenced?: readonly Part[];
   /** Intentions to settle in place of asking the policies: a draft delivered late or for another bar (tests, a later provider). */
   intentions?: Partial<Record<Part, RoleIntention | null>>;
 }
@@ -407,17 +414,19 @@ const RING_SLACK = 0.1;
  * changed to leave the beat open. From version 4 a beat is only said to be
  * left open when every role that comps in the lineup has nothing sounding in
  * it, which is read off the notes themselves, whatever the roles' actions say.
+ * A role the player can't hear (silenced on Stage) is never named: what it did
+ * with the beat isn't something the player was given.
  */
 export function reasonFor(plan: EnsemblePlan, events: Partial<Record<Part, readonly NoteEvent[]>>, played: Partial<Record<Part, PlayedAction>>, comping: boolean): string | null {
   const r = plan.reply;
   if (!r || played[r.role] !== "catch") return null;
   const beat = beatWord(r.from);
   if (!comping) {
-    const left = PARTS.filter((p) => p !== r.role && played[p] === "clear").map((p) => ROLE_LABEL[p]);
+    const left = PARTS.filter((p) => p !== r.role && played[p] === "clear" && plan.heard.includes(p)).map((p) => ROLE_LABEL[p]);
     if (left.length) return `${left.join(" and ")} left beat ${beat} to the ${ROLE_LABEL[r.role].toLowerCase()}`;
     return `${ROLE_LABEL[r.role]} caught beat ${beat}`;
   }
-  const compers = CLEARERS.filter((p) => p !== r.role && plan.active.includes(p));
+  const compers = CLEARERS.filter((p) => p !== r.role && plan.heard.includes(p));
   const open = (p: Part) => !(events[p] ?? []).some((e) => e.start < r.to - EPS && e.start + e.dur > r.from + RING_SLACK);
   if (compers.length && compers.every(open)) return `${nameRoles(compers)} left beat ${beat} to the ${ROLE_LABEL[r.role].toLowerCase()}`;
   return `${ROLE_LABEL[r.role]} caught beat ${beat}`;
@@ -528,7 +537,7 @@ export class Ensemble {
       bar: ctx.bar, revision: input.revision ?? 0, kind: ctx.kind, section: ctx.section, bpb: ctx.bpb, genre: ctx.genre.id, level: ctx.level, feel: ctx.feel,
       barInPhrase: ctx.barInPhrase, phraseBars: ctx.phraseBars, lastBarOfSection: ctx.lastBarOfSection,
       slots: ctx.slots.map(slot), referenceSlots: ctx.slots.map(slot), next: ctx.next?.symbol ?? null,
-      stingers: [...ctx.stingers], ending: !!ctx.ending, active, heard: [...active], trade: input.trade ?? null, trading: !!input.trading, cue: input.cue ?? null,
+      stingers: [...ctx.stingers], ending: !!ctx.ending, active, heard: active.filter((p) => !input.silenced?.includes(p)), trade: input.trade ?? null, trading: !!input.trading, cue: input.cue ?? null,
       recent: frozenCopy(this.sounded), ...(input.cutoff !== undefined ? { cutoff: input.cutoff } : {}),
       observations: this.heardBy(input), answered,
       harmony: !!input.harmony, live: !!input.live,
@@ -666,7 +675,8 @@ export class Ensemble {
     // 4. Comping slots (version 4): where keys and guitar both attacked a slot with the same weight, the genre's order says
     //    who owns it, and the other plays its supporting rhythm there. The slots are read off the notes the two realized,
     //    so what a role yields to is always an attack that sounds.
-    if (snap.comping && played.chords && played.guitar && played.chords !== "silent" && played.guitar !== "silent") {
+    //    Nobody yields to a role that isn't heard: a muted one has no attacks the other could leave room for.
+    if (snap.comping && snap.heard.includes("chords") && snap.heard.includes("guitar") && played.chords && played.guitar && played.chords !== "silent" && played.guitar !== "silent") {
       const slots = settleComping(ctx.genre.musicians?.comping, events.chords!, events.guitar!, ctx.bpb);
       if (slots.length) {
         plan.comping = slots;
@@ -741,7 +751,7 @@ export class Ensemble {
         case "clear":
           return !!plan.reply && plan.reply.role !== role;
         case "align":
-          return plan.active.includes("drums") && plan.actions.drums !== "rest";
+          return plan.heard.includes("drums") && plan.actions.drums !== "rest";
         // Which slots a comper gives up is read off the notes both played, after they have: it is set then, not asked for here.
         case "yield":
           return false;
@@ -751,7 +761,7 @@ export class Ensemble {
           return !!plan.playerRegister;
         // The percussion leaves out what the kit has: only once the kit has agreed what it plays.
         case "thin":
-          return plan.active.includes("drums") && plan.actions.drums !== "rest" && (!!plan.accents?.length || !!plan.fill || plan.reply?.role === "drums");
+          return plan.heard.includes("drums") && plan.actions.drums !== "rest" && (!!plan.accents?.length || !!plan.fill || plan.reply?.role === "drums");
       }
     };
     const { action, alternative } = intention;
