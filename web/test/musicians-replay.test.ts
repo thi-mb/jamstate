@@ -525,4 +525,33 @@ describe("a recording with the Studio's settings changed in it", () => {
   });
 });
 
+describe("a recording whose commit record is damaged inside", () => {
+  // The file check refuses a record with no plan, no actions or no memory at load. A record that has them but is cut short inside (a plan with
+  // no slots, a chord that isn't one, no list of the roles in the bar) gets past it, and the band then plays that bar as it would live: from
+  // the policies, as it does for a record that isn't the bar's, rather than the replay stopping on it.
+  const damage: [string, (plan: Record<string, unknown>) => void][] = [
+    ["no slots", (plan) => void delete plan.slots],
+    ["slots that aren't a list", (plan) => void (plan.slots = "four beats of G7")],
+    ["a slot whose chord is nothing", (plan) => void (plan.slots = [{ start: 0, dur: 4, chord: 42 }])],
+    ["no list of the roles in the bar", (plan) => void delete plan.active],
+    ["a plan that is not an object", (plan) => void Object.assign(plan, { active: null, slots: null, reply: 3 })],
+  ];
+
+  it.each(damage)("plays on from the policies when the record has %s, and the bar is the one that sounded", async (_name, hurt) => {
+    const take = record({ player: riffFrom(FIRST_BAR), bars: 16, version: COMPING_VERSION });
+    const exact = await replaySession(take.file);
+    expect(exact.mismatches).toEqual([]);
+    // A catch bar and an ordinary one, damaged together.
+    const bars = [9, 6];
+    const file = JSON.parse(JSON.stringify(take.file)) as SessionFile;
+    for (const bar of bars) hurt(file.commits!.bars.find((c) => c.bar === bar)!.plan as unknown as Record<string, unknown>);
+    const back = await replaySession(file);
+    expect(back.plans.length).toBe(take.plans.length);
+    // Nothing differs from what was played: the policies, asked again under the same controls and the same player, settle the same bars.
+    expect(back.mismatches).toEqual([]);
+    expect(back.plans.map((p) => p.events)).toEqual(take.plans.map((p) => p.events));
+    expect(caught(back.plans)).toEqual(caught(take.plans));
+  });
+});
+
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
