@@ -107,7 +107,14 @@ export function planWithoutCommit(p: BarPlan): Omit<BarPlan, "commit" | "slots" 
   return rest;
 }
 
+/**
+ * Numbers to a millionth: the last digit of a float can differ between an arm64
+ * and an x64 machine (the ending's timings, for one), and the golden hashes must
+ * read the same on both.
+ */
+const steady = (_key: string, v: unknown): unknown => (typeof v === "number" ? Math.round(v * 1e6) / 1e6 : v);
+
 /** "noteHash:planHash" per bar: the output hash, then a hash of the whole plan (events in order, moves, chords). */
 export function barHashes(plans: BarPlan[]): string[] {
-  return plans.map((p) => `${barHash(p.events)}:${hash(JSON.stringify(planWithoutCommit(p))).toString(16).padStart(8, "0")}`);
+  return plans.map((p) => `${barHash(p.events)}:${hash(JSON.stringify(planWithoutCommit(p), steady)).toString(16).padStart(8, "0")}`);
 }
