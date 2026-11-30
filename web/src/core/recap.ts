@@ -5,7 +5,10 @@
 import type { BarKind } from "./engine";
 import { barFeatures, type BarFeatures } from "./features";
 import { getGenre } from "./genres";
+import type { PlayedAction } from "./musicians";
 import { harmonyNote, PLAYER_SOURCES, SessionPlayer, type SessionFile } from "./session";
+import { barNote } from "./shown";
+import type { Part } from "./types";
 
 export interface RecapBar {
   /** Zero-based index in the recorded session (matches session.bars[k] and replay startBar). */
@@ -17,7 +20,10 @@ export interface RecapBar {
   chords: string[];
   /** What the band played instead of the written chords, and why (v0.7.1); left out when it played them. */
   performed?: string[];
+  /** Why the band played the bar as it did (v0.7.1), in the musicians' words; left out when it simply played. */
   reason?: string;
+  /** What the roles did beyond keeping to their groove, from what they played; left out when nothing. */
+  roles?: Partial<Record<Part, PlayedAction>>;
   bpm: number;
   intensity: number;
   playerEnergy: number;
@@ -122,6 +128,7 @@ export function buildRecap(file: SessionFile): RecapData {
       barInSection: plan.barInSection,
       chords: plan.chords,
       ...harmonyNote(plan),
+      ...barNote(plan),
       bpm: plan.bpm,
       intensity: r2(plan.intensity),
       playerEnergy: r2(feat?.energy ?? 0),
