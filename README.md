@@ -296,9 +296,8 @@ charts.
 
 ## Musicians that listen to each other (v0.7.1)
 
-By default each instrument plays its groove as before. Under **Studio →
-Leader**, switch on **Musicians listen to each other** and every player in
-the band decides its own bar. They hear you, up to the last beat before the
+**Musicians listen to each other** (under **Studio → Leader**) is on by
+default: every player in the band decides its own bar. They hear you, up to the last beat before the
 bar is committed, and they hear each other. If you leave the same beat open at
 the end of a riff, pass after pass, the drummer can catch it on the snare and
 the keys leave it exposed. With guitar and keys both in, they share the

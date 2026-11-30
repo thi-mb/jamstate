@@ -106,7 +106,7 @@ returns notes and the memory those notes leave behind. The v0.7 path
 musicians call it themselves and store it only once the bar is published.
 
 ### Musicians (mid layer, v0.7.1)
-Off by default; **Musicians listen to each other** in Studio turns them on
+On by default; **Musicians listen to each other** in Studio turns them off
 ([ADR-0027](decisions/0027-musician-policies.md)). Off, the band is the v0.7
 generators, nothing else changes, and nothing below runs.
 

@@ -124,7 +124,8 @@ New sessions use **4**. Versions 2 and 3 were development builds that never
 shipped; they stay playable so a recording made with one still replays. A
 version this build doesn't know is refused, not played as another.
 **Studio's "Musicians listen to each other" off is the v0.7 generators**, not
-version 1; version 1 is for tests and for comparing.
+version 1; version 1 is for tests and for comparing. The switch is on by
+default: the first hands-on listen found the band more cohesive with it on.
 
 **Compatibility.** The claim is narrow: with the setting off, and at every
 version when nobody plays, the band's bars hash the same as v0.7's

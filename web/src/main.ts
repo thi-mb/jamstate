@@ -680,8 +680,8 @@ const MUSICIANS_KEY = "jamstate.musicians";
 const SUBSTITUTIONS_KEY = "jamstate.substitutions";
 const musiciansBox = $<HTMLInputElement>("musicians");
 const substitutionsBox = $<HTMLInputElement>("substitutions");
-/** Off by default: the existing groove is the baseline. */
-let musiciansListen = platform.settings.get<boolean>(MUSICIANS_KEY) ?? false;
+/** On by default: the band sounds more like one band when each musician hears the others. Off is the v0.7 groove, exactly. */
+let musiciansListen = platform.settings.get<boolean>(MUSICIANS_KEY) ?? true;
 let allowSubstitutions = platform.settings.get<boolean>(SUBSTITUTIONS_KEY) ?? false;
 
 /**
