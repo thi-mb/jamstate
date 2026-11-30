@@ -798,8 +798,9 @@ export class Ensemble {
    * function of those, its committed memory and the bar, so this is the bar that
    * sounded, whatever the policies would say now. A role the record says played
    * nothing plays nothing and remembers nothing new. Null when the record
-   * isn't this bar's (another lineup, another bar) or a role can't be realized
-   * from it: the caller asks the policies instead.
+   * isn't this bar's (another lineup, another bar), a role can't be realized
+   * from it, or the action it names for a role isn't what that role plays from
+   * it: the caller asks the policies instead.
    */
   replay(ctx: BarContext, record: CommitRecord, input: DraftInput = {}): Draft | null {
     // A record is data from a file: one that is cut short or damaged inside (no slots, a chord that isn't one) is no more this bar's than
@@ -830,6 +831,9 @@ export class Ensemble {
         continue;
       }
       const got = realizeRole(role, performed, memory, { action, plan });
+      // The action in the record is the one the role's realizer reports for the bar, so rebuilding from it gives it back. A record
+      // that names an action the role can't have played here (a window cleared that nobody reserved) isn't this bar's.
+      if ((got.played ?? action) !== action) return null;
       events[role] = got.events;
       nextMemory[role] = action === "catch" ? { ...got.nextMemory, repliedAt: ctx.bar } : got.nextMemory;
     }

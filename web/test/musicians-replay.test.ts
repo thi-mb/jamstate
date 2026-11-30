@@ -2,7 +2,7 @@
 // of the player's reached the band, what every bar's commit decided) and how a
 // recording plays back: exactly, from its commit records, or again, under other
 // settings, from the player's notes alone.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { defaultBand } from "../src/core/band";
 import { loadChart, type ChartJSON } from "../src/core/chart";
 import { Engine, type BarPlan } from "../src/core/engine";
@@ -11,10 +11,11 @@ import { getGenre } from "../src/core/genres";
 import { COMMITS_FORMAT, fromSessionCommit, toSessionCommit } from "../src/core/commits";
 import { exportSessionMidi } from "../src/core/midi-export";
 import { buildRecap } from "../src/core/recap";
-import { COMPING_VERSION, HARMONY_VERSION, LISTENING_VERSION, type Policies } from "../src/core/musicians";
+import { COMPING_VERSION, Ensemble, HARMONY_VERSION, LISTENING_VERSION, type Policies } from "../src/core/musicians";
 import { LISTENING_POLICIES } from "../src/core/policies";
 import { availableOf, checkSession, playTo, replaySession, SessionPlayer, SessionRecorder, type PlayerEvent, type SessionFile } from "../src/core/session";
 import { r4 } from "../src/core/rand";
+import type { Part } from "../src/core/types";
 import { applySteps, barHashes, CHARTS, engineFor, planWithoutCommit, SONGS, type SongSpec, type Step } from "./musicians-songs";
 
 const TRIO = SONGS.find((s) => s.name === "funk trio")!;
@@ -614,6 +615,74 @@ describe("a recording whose player's notes are not in the order they happened", 
         player.feed((beat) => beat < (b + 1) * BPB);
       }
       expect(barHashes(rest), `seek to ${k}`).toEqual(barHashes(take.plans.slice(k)));
+    }
+  });
+});
+
+describe("a recording says what each role played, and the replay plays what it says", () => {
+  // A replay rebuilds each role's bar from the action the record says it played. That action is the one the role's own realizer reports for
+  // the bar, so rebuilding from it gives it back: the replay never plays a bar the record names one thing for and means another.
+  const song = (name: string) => SONGS.find((s) => s.name === name)!;
+  const spyOnReplay = () => {
+    const calls: { bar: number; played: boolean }[] = [];
+    const original = Ensemble.prototype.replay;
+    const spy = vi.spyOn(Ensemble.prototype, "replay").mockImplementation(function (this: Ensemble, ctx, record, input) {
+      const draft = original.call(this, ctx, record, input);
+      calls.push({ bar: ctx.bar, played: draft !== null });
+      return draft;
+    });
+    return { calls, done: () => spy.mockRestore() };
+  };
+
+  const cases: [string, SongSpec, number][] = [
+    ["funk trio, listening", song("funk trio"), LISTENING_VERSION],
+    ["funk trio, harmony", song("funk trio"), HARMONY_VERSION],
+    ["funk trio, comping", song("funk trio"), COMPING_VERSION],
+    ["funk, all six roles", song("funk, all six roles"), COMPING_VERSION],
+    ["blues rock, all six roles", song("blues rock, all six roles"), COMPING_VERSION],
+    ["jazz, all six roles", song("jazz, all six roles"), COMPING_VERSION],
+    ["jazz ballad", song("jazz ballad, trading"), COMPING_VERSION],
+    ["funk big band", song("funk big band, trading"), COMPING_VERSION],
+  ];
+
+  it.each(cases)("rebuilds every role's bar from the action recorded for it, %s", async (_name, spec, version) => {
+    const take = record({ spec, version, player: riffFrom(FIRST_BAR), bars: 40 });
+    const spy = spyOnReplay();
+    try {
+      const back = await replaySession(take.file);
+      expect(back.mismatches).toEqual([]);
+      // Every bar that has a record was rebuilt from it: none was handed back to the policies.
+      expect(spy.calls.length).toBeGreaterThan(20);
+      expect(spy.calls.filter((c) => !c.played).map((c) => c.bar)).toEqual([]);
+      expect(back.plans.map((p) => p.commit?.played)).toEqual(take.plans.map((p) => p.commit?.played));
+    } finally {
+      spy.done();
+    }
+  });
+
+  // What a role can't have played is no bar to rebuild: the record isn't this bar's, as one for another lineup isn't.
+  const lies: [string, Part, string][] = [
+    ["keys cleared a window nobody reserved", "chords", "clear"],
+    ["keys gave up a slot nobody asked for", "chords", "yield"],
+    ["the drums caught a phrase nobody left them", "drums", "catch"],
+    ["the bass locked to a kick that wasn't there", "bass", "align"],
+  ];
+
+  it.each(lies)("won't play a bar whose record says %s", async (_what, role, action) => {
+    const take = record({ player: riffFrom(FIRST_BAR), bars: 16, version: COMPING_VERSION });
+    const bar = 6; // an ordinary bar: every role kept its groove
+    expect(take.plans[bar]!.commit!.played[role]).toBe("keep");
+    const file = JSON.parse(JSON.stringify(take.file)) as SessionFile;
+    (file.commits!.bars.find((c) => c.bar === bar)!.played as Record<string, string>)[role] = action;
+    const spy = spyOnReplay();
+    try {
+      const back = await replaySession(file);
+      expect(spy.calls.filter((c) => !c.played).map((c) => c.bar)).toEqual([bar]);
+      // The policies played it as they did live, and the replay says what that was, not what the record claimed.
+      expect(back.plans[bar]!.commit!.played[role]).toBe("keep");
+      expect(back.plans.map((p) => p.events)).toEqual(take.plans.map((p) => p.events));
+    } finally {
+      spy.done();
     }
   });
 });
