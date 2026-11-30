@@ -451,3 +451,78 @@ describe("what a recap and an export make of a recording", () => {
     expect(exportSessionMidi(cadOld)).toEqual(exportSessionMidi(cad));
   });
 });
+
+describe("a recording with the Studio's settings changed in it", () => {
+  const SIX = SONGS.find((s) => s.name === "funk, all six roles")!;
+  // The musicians come on at bar 8, drop to the listening band at 16, go off at 22 and come back at 27; substitutions are allowed from 10 to 30.
+  const steps: Record<number, Step[]> = {
+    ...SIX.steps,
+    7: [{ musicians: COMPING_VERSION }],
+    9: [{ substitutions: true }],
+    15: [{ musicians: LISTENING_VERSION }],
+    21: [{ musicians: false }],
+    26: [{ musicians: COMPING_VERSION }],
+    29: [{ substitutions: false }],
+  };
+  const jam = record({ spec: SIX, steps, player: riffFrom(FIRST_BAR), bars: 38 });
+  const kinds = jam.file.controls.filter((c) => c.kind === "musicians" || c.kind === "substitutions");
+
+  it("keeps each switch as a control, stamped with the last bar before it lands", () => {
+    expect("musicians" in jam.file).toBe(false);
+    expect(kinds).toEqual([
+      { at: 7, kind: "musicians", on: true, version: COMPING_VERSION },
+      { at: 9, kind: "substitutions", on: true },
+      { at: 15, kind: "musicians", on: true, version: LISTENING_VERSION },
+      { at: 21, kind: "musicians", on: false },
+      { at: 26, kind: "musicians", on: true, version: COMPING_VERSION },
+      { at: 29, kind: "substitutions", on: false },
+    ]);
+  });
+
+  it("has records for the bars the musicians played and none for the bars they didn't", () => {
+    const withRecords = jam.plans.filter((p) => p.commit).map((p) => p.bar);
+    expect(withRecords).toEqual([...range(8, 21), ...range(27, jam.plans.length - 1)]);
+    expect(jam.file.commits!.bars.map((c) => c.bar)).toEqual(withRecords);
+  });
+
+  it("plays back exactly, the band's memory crossing each switch as it did", async () => {
+    const back = await replaySession(jam.file);
+    expect(back.mismatches).toEqual([]);
+    expect(records(back.plans)).toEqual(records(jam.plans));
+    expect(barHashes(back.plans)).toEqual(barHashes(jam.plans));
+  });
+
+  it("plays back from the player alone just the same, and the engine it plays keeps the same controls", async () => {
+    const { commits: _, ...old } = jam.file;
+    const back = await replaySession(old);
+    expect(back.mismatches).toEqual([]);
+    expect(records(back.plans)).toEqual(records(jam.plans));
+    expect((await replaySession(jam.file, { compare: {} })).differences).toEqual([]);
+    const player = new SessionPlayer(old);
+    for (let k = 0; k < jam.plans.length; k++) player.nextBar();
+    expect(player.engine.controls).toEqual(jam.file.controls);
+  });
+
+  it("can start with the musicians on and substitutions allowed, as the page does, and still play back", async () => {
+    const on = record({ spec: SIX, steps: SIX.steps, version: COMPING_VERSION, player: riffFrom(FIRST_BAR), bars: 20 });
+    expect(on.file.musicians).toEqual({ version: COMPING_VERSION });
+    const engine = engineFor({ ...SIX, steps: {} }, { musicians: { version: COMPING_VERSION } });
+    engine.setSubstitutions(true);
+    expect(engine.controls).toEqual([{ at: -1, kind: "substitutions", on: true }]);
+    const rec = new SessionRecorder({ chart: CHARTS.funk, genre: "funk", swing: null, band: engine.band, seed: SIX.seed, countIn: SIX.countIn ?? 0, config: {}, leader: "none", everyBars: 1, musicians: { version: COMPING_VERSION } });
+    const tracker = new NoteTracker();
+    engine.listenTo(tracker);
+    const plans: BarPlan[] = [];
+    for (let b = 0; b < 12; b++) {
+      const plan = engine.nextBar()!;
+      plans.push(plan);
+      rec.bar(plan);
+    }
+    const file = JSON.parse(JSON.stringify(rec.finish(engine))) as SessionFile;
+    const back = await replaySession(file);
+    expect(back.mismatches).toEqual([]);
+    expect(records(back.plans)).toEqual(records(plans));
+  });
+});
+
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);

@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import type { BarPlan, Engine } from "../src/core/engine";
 import { NoteTracker } from "../src/core/features";
-import { COMPING_VERSION, LISTENING_VERSION, reasonFor, type EnsemblePlan, type PlayedAction } from "../src/core/musicians";
+import { COMPING_VERSION, LISTENING_VERSION, PASS_THROUGH_VERSION, reasonFor, type EnsemblePlan, type PlayedAction } from "../src/core/musicians";
 import { replaySession, SessionPlayer, SessionRecorder, type SessionFile } from "../src/core/session";
 import type { NoteEvent, Part } from "../src/core/types";
 import { applySteps, barHashes, CHARTS, engineFor, SONGS, type SongSpec } from "./musicians-songs";
@@ -173,6 +173,18 @@ describe("the Stage when the musicians come on", () => {
     engine.setMusicians(true, COMPING_VERSION);
     expect(engine.controls.map((c) => c.kind)).toEqual(["musicians", "stage", "musicians", "musicians", "stage"]);
     expect(engine.controls[4]).toMatchObject({ kind: "stage", muted: [], solo: [] });
+  });
+});
+
+describe("the Stage of the pass-through band", () => {
+  it("is a mix change: nothing is recorded, and nothing is heard differently", () => {
+    const engine = engineFor({ ...SIX, steps: {} }, { musicians: { version: PASS_THROUGH_VERSION } });
+    engine.nextBar();
+    engine.setStage(["chords"], ["drums"]);
+    engine.nextBar();
+    expect(engine.controls).toEqual([]);
+    engine.setMusicians(true, COMPING_VERSION);
+    expect(engine.controls.map((c) => c.kind)).toEqual(["musicians", "stage"]);
   });
 });
 
