@@ -530,8 +530,9 @@ describe("the cutoff", () => {
   // A one-bar figure, played from bar 4: the first bar a catch can come on is 7 (passes 4, 5, with 6 played so far).
   const ahead = (0.1 * CHARTS.funk.bpm) / 60;
   const figure: Player = (bar) => (bar >= FIRST_BAR ? ONE_BAR : null);
-  // In bar 6 the attack on beat three (a due one: the figure has it a sixteenth and more before the cutoff) is detected just before or just after the cutoff.
-  const detected = (offset: number | null): Touch => ({ available: (bar, at) => (bar === 6 && at === 2 && offset !== null ? cutoffOf(7) + offset : undefined) });
+  // In bar 6 the attacks on the "and" of two and on beat three (due ones: the figure has them a sixteenth and more before the cutoff) are
+  // detected just before or just after the cutoff. Two of them: one due attack unheard is forgiven (an audio listener misses one now and then).
+  const detected = (offset: number | null): Touch => ({ available: (bar, at) => (bar === 6 && (at === 1.5 || at === 2) && offset !== null ? cutoffOf(7) + offset : undefined) });
 
   it("makes a note available just before it count for the next bar, and one just after for the bar after that", () => {
     expect(cutoffOf(7) - 6 * BPB).toBeCloseTo(3 - ahead, 9);
@@ -545,9 +546,12 @@ describe("the cutoff", () => {
     // The last attack of the one-bar figure, on the "and" of beat three, is 0.09 beats short of the cutoff in bar 6: left out, the pass is still the figure.
     const late: Player = (bar) => (bar === 6 ? ONE_BAR.slice(0, -1) : figure(bar));
     expect(caught(jam({ version: LISTENING_VERSION, player: late, bars: 12 }).plans)[0]).toBe(7);
-    // An attack that is due and left out is a different pass.
-    const missed: Player = (bar) => (bar === 6 ? ONE_BAR.filter((t) => t !== 2) : figure(bar));
+    // Two attacks that are due and left out are a different pass.
+    const missed: Player = (bar) => (bar === 6 ? ONE_BAR.filter((t) => t !== 2 && t !== 1.5) : figure(bar));
     expect(caught(jam({ version: LISTENING_VERSION, player: missed, bars: 12 }).plans)[0]).not.toBe(7);
+    // One is forgiven: the figure has six attacks, and a listener can miss one.
+    const one: Player = (bar) => (bar === 6 ? ONE_BAR.filter((t) => t !== 2) : figure(bar));
+    expect(caught(jam({ version: LISTENING_VERSION, player: one, bars: 12 }).plans)[0]).toBe(7);
   });
 
   it("does not count a held note's future end as evidence", () => {
@@ -665,9 +669,30 @@ describe("the figure the drummer hears", () => {
     const heard = pass([4, 5, 6, 7, 8], RIFF);
     expect(findFigure(snap(9, heard))).toMatchObject({ bars: 2, from: 3, to: 4, recurring: 2 });
     expect(findFigure(snap(7, pass([4, 5, 6], RIFF)))).toBeNull(); // two passes are not yet two earlier passes
-    expect(findFigure(snap(9, heard.filter(([b, at]) => !(b === 8 && at === 2))))).toBeNull(); // the pass under way played it differently
+    expect(findFigure(snap(9, heard.filter(([b, at]) => !(b === 8 && (at === 2 || at === 1.25)))))).toBeNull(); // the pass under way played it differently
+    expect(findFigure(snap(9, heard.filter(([b, at]) => !(b === 8 && at === 2))))).toMatchObject({ bars: 2 }); // one attack of it unheard is forgiven
     expect(findFigure(snap(9, heard.filter(([b, at]) => !(b === 8 && at === 2.75))))).toMatchObject({ bars: 2 }); // not yet, as far as a sixteenth before the cutoff
-    expect(findFigure(snap(9, heard.filter(([b, at]) => !(b === 5 && at === 1.5))))).toBeNull(); // an earlier pass did
+    expect(findFigure(snap(9, heard.map(([b, at]): [number, number] => [b, b === 5 && at === 1.5 ? 1 : at])))).toBeNull(); // an earlier pass did: an attack moved
+    expect(findFigure(snap(9, heard.filter(([b, at]) => !(b === 5 && at === 1.5))))).toMatchObject({ bars: 2, recurring: 2 }); // one attack of it unheard is forgiven
+  });
+
+  it("forgives one attack unheard in a bar of four or more, but not two, not a moved one, not in a short bar, and not one in the open beat", () => {
+    const heard = pass([4, 5, 6, 7, 8], RIFF);
+    const without = (drop: (b: number, at: number) => boolean) => heard.filter(([b, at]) => !drop(b, at));
+    // One strum of an earlier pass ran into the one before it (the listener heard a single long chord): still the figure.
+    expect(findFigure(snap(9, without((b, at) => b === 4 && at === 1.5)))).toMatchObject({ bars: 2, recurring: 2 });
+    // One in each bar of a pass: one a bar is the allowance. The same one missing from two passes is the same figure too.
+    expect(findFigure(snap(9, without((b, at) => (b === 4 && at === 1.5) || (b === 5 && at === 0.75))))).toMatchObject({ bars: 2, recurring: 2 });
+    expect(findFigure(snap(9, without((b, at) => (b === 4 || b === 6) && at === 1.5)))).toMatchObject({ bars: 2, recurring: 2 });
+    // Two in one bar is another figure.
+    expect(findFigure(snap(9, without((b, at) => b === 4 && (at === 1.5 || at === 0.75))))).toBeNull();
+    // A one-bar figure of three attacks has none to spare.
+    const three = [0, 1, 2];
+    expect(findFigure(snap(7, pass([4, 5, 6], [three])))).toMatchObject({ bars: 1 });
+    expect(findFigure(snap(7, pass([4, 5, 6], [three]).filter(([b, at]) => !(b === 5 && at === 1))))).toBeNull();
+    // An earlier pass that plays into the open beat did not leave it open, one extra attack or not.
+    expect(findFigure(snap(7, pass([4, 5, 6], [ONE_BAR])))).toMatchObject({ bars: 1, recurring: 2 });
+    expect(findFigure(snap(7, [...pass([4, 5, 6], [ONE_BAR]), [4, 3.25]]))).toBeNull();
   });
 
   it("prefers the shortest figure that repeats, and finds a long one when no shorter does", () => {
@@ -842,6 +867,22 @@ describe("a player who strums, and one who is loose", () => {
     for (let seed = 1; seed <= 40; seed++) {
       expect(caught(jam({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), touch: loose(0.08, seed), bars: 24 }).plans).slice(0, 2), `seed ${seed}`).toEqual(metronome.slice(0, 2));
       expect(caught(jam({ version: LISTENING_VERSION, player: (bar) => (bar >= FIRST_BAR ? ONE_BAR : null), touch: loose(0.08, seed), bars: 24 }).plans), `one bar, seed ${seed}`).toEqual(solid);
+    }
+  });
+
+  it("is caught on the same bars when the listener misses one strum a bar now and then, whatever the seed", () => {
+    // What a probe of the page's audio listener found: the re-strike of a chord a sixteenth after the one before (the riff's 1.5, after
+    // 1.25) is heard as one long chord in some passes and not in others. Here it goes unheard in a random half of the bars.
+    for (let seed = 1; seed <= 40; seed++) {
+      const r = rngFor(seed, "merge");
+      const merged = new Map<number, boolean>();
+      const player: Player = (bar) => {
+        const riff = riffFrom(FIRST_BAR)(bar);
+        if (!riff) return riff;
+        if (!merged.has(bar)) merged.set(bar, r() < 1 / 2);
+        return merged.get(bar) ? riff.filter((t) => t !== 1.5) : riff;
+      };
+      expect(caught(jam({ version: LISTENING_VERSION, player, bars: 24 }).plans).slice(0, 2), `seed ${seed}`).toEqual(metronome.slice(0, 2));
     }
   });
 

@@ -125,13 +125,14 @@ describe("when the band heard the player", () => {
     expect((await replaySession(old)).mismatches).toEqual([]);
   });
 
-  // The same riff, but each attack of the bar before the catch is heard a beat late (an estimate that took its time).
-  const delayed = (from: number, to: number): Touch => ({ available: (bar, at) => (bar >= from && bar <= to ? bar * BPB + at + 1 : undefined) });
+  // The same riff, but each attack of the bar before the catch is heard a beat and a half late (an estimate that took its time): two of
+  // the attacks the figure has due by the cutoff are not heard by it, one more than a pass may be short of.
+  const delayed = (from: number, to: number): Touch => ({ available: (bar, at) => (bar >= from && bar <= to ? bar * BPB + at + 1.5 : undefined) });
 
   it("moves the first bar a note can shape, live and in a replay of what was recorded", async () => {
     const prompt = record({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR) });
     const late = record({ version: LISTENING_VERSION, player: riffFrom(FIRST_BAR), touch: delayed(8, 8) });
-    // The riff's third pass ends on bar 9: with its last bar heard a beat late the catch has to wait for the next pass.
+    // The riff's third pass ends on bar 9: with the bar before it heard a beat and a half late the catch has to wait for the next pass.
     expect(caught(prompt.plans)[0]).toBe(9);
     expect(caught(late.plans)[0]).not.toBe(9);
     expect(late.file.player.some((e) => e.length === 4)).toBe(true);
