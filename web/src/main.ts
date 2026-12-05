@@ -32,6 +32,7 @@ import type { SessionMeta, SessionStore } from "./core/platform";
 import { ServerSessionStore, webPlatform } from "./platform/web";
 import { renderSession } from "./render";
 import { attachKeyboard } from "./ui/keyboard";
+import { June } from "./ui/june";
 import { Overlay } from "./ui/overlay";
 import { FretboardView } from "./ui/fretboard";
 import { AudioInputPanel } from "./ui/audio-input";
@@ -46,6 +47,7 @@ import { chordView, FRETBOARD_KINDS, FRETBOARD_MODES, TUNING_IDS, type Fretboard
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const overlay = new Overlay();
+const june = new June($("drummer"));
 
 let audio: AudioContext | null = null;
 const getAudio = () => (audio ??= new AudioContext({ latencyHint: "interactive" }));
@@ -1596,7 +1598,6 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   ticker.start();
   setRunning(true);
 
-  const drummer = document.getElementById("drummer")!;
   // Smooth 60fps Stage visual loop (playhead sweep, beat dots, next-chord preview, musician hit pulses).
   const rafFrame = () => {
     const cur = session;
@@ -1607,13 +1608,8 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     const plan = committedPlans[k];
     const nextPlan = committedPlans[k + 1];
     const beatInBar = Math.max(0, beat - k * c.beatsPerBar);
-    // June looks up during the count-in and cues the last beat of a fill bar.
-    const cue = plan?.kind === "count_in"
-      ? beatInBar % 1 < 0.5
-      : plan?.layers.includes("drums") && plan.stingers.includes("fill")
-        && beatInBar >= c.beatsPerBar - 1.5 && beatInBar < c.beatsPerBar - 1;
-    const pose = cue ? "cue" : "pocket";
-    if (drummer.dataset.pose !== pose) drummer.dataset.pose = pose;
+    const drumsAudible = !mutedParts.has("drums") && (!soloParts.size || soloParts.has("drums"));
+    june.play(plan, beatInBar, c.beatsPerBar, drumsAudible);
     const { next, anticipate } = upcomingChord(c, plan, beatInBar, nextPlan);
     const hitLevels: Partial<Record<Part, number>> = {};
     for (const p of plan?.lineup ?? PARTS) hitLevels[p] = cur.hits.level(p, now);
@@ -1632,7 +1628,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
 }
 
 function stop(): void {
-  document.getElementById("drummer")!.dataset.pose = "cue";
+  june.rest();
   if (coldListen) {
     cancelColdListen();
     setRunning(false);
