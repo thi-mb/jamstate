@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>June · portrait and turntable</title>
+<style>
+.sheet{display:grid;grid-template-columns:1fr 1fr;border-radius:12px;overflow:hidden;background:#e5ccad}.portrait{width:100%;display:block}.plate{position:relative;aspect-ratio:410/460;overflow:hidden;touch-action:pan-y;cursor:ew-resize}.plate img{position:absolute;width:600%;max-width:none;pointer-events:none;user-select:none}.angle{display:flex;align-items:center;gap:12px;margin-top:10px;font:14px system-ui}.angle input{flex:1;min-width:2em;accent-color:#af4838}
+</style>
+<div class="sheet"><div class="plate" id="plate"><img id="strip" src="turntable.webp" alt="June, full figure. Drag horizontally to rotate."></div><img class="portrait" src="portrait.webp" alt="Close-up of June's face and side-swept locs"></div>
+<label class="angle">Rotate June <input type="range" id="angle" min="0" max="23" value="0" aria-label="Viewing angle"></label>
+<script>
+const angle=document.getElementById('angle'),plate=document.getElementById('plate'),strip=document.getElementById('strip');
+function update(){const n=Number(angle.value);strip.style.left=-(n%6)*100+'%';strip.style.top=-Math.floor(n/6)*100+'%';angle.setAttribute('aria-valuetext',n*15+' degrees')}
+angle.oninput=update;update();
+let start,initial;
+plate.onpointerdown=e=>{plate.setPointerCapture(e.pointerId);start=e.clientX;initial=Number(angle.value)};
+plate.onpointermove=e=>{if(!plate.hasPointerCapture(e.pointerId))return;angle.value=((initial+Math.round((e.clientX-start)*24/plate.clientWidth))%24+24)%24;update()};
+</script></html>
