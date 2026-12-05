@@ -1596,6 +1596,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   ticker.start();
   setRunning(true);
 
+  const drummer = document.getElementById("drummer")!;
   // Smooth 60fps Stage visual loop (playhead sweep, beat dots, next-chord preview, musician hit pulses).
   const rafFrame = () => {
     const cur = session;
@@ -1606,6 +1607,13 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     const plan = committedPlans[k];
     const nextPlan = committedPlans[k + 1];
     const beatInBar = Math.max(0, beat - k * c.beatsPerBar);
+    // June looks up during the count-in and cues the last beat of a fill bar.
+    const cue = plan?.kind === "count_in"
+      ? beatInBar % 1 < 0.5
+      : plan?.layers.includes("drums") && plan.stingers.includes("fill")
+        && beatInBar >= c.beatsPerBar - 1.5 && beatInBar < c.beatsPerBar - 1;
+    const pose = cue ? "cue" : "pocket";
+    if (drummer.dataset.pose !== pose) drummer.dataset.pose = pose;
     const { next, anticipate } = upcomingChord(c, plan, beatInBar, nextPlan);
     const hitLevels: Partial<Record<Part, number>> = {};
     for (const p of plan?.lineup ?? PARTS) hitLevels[p] = cur.hits.level(p, now);
@@ -1624,6 +1632,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
 }
 
 function stop(): void {
+  document.getElementById("drummer")!.dataset.pose = "cue";
   if (coldListen) {
     cancelColdListen();
     setRunning(false);

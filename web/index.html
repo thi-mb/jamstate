@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="./src/ui/rehearsal.css" />
     <title>jamstate — AI backing band</title>
     <meta name="description" content="An open-source AI backing band in the browser that follows a song's structure and reacts to what you play." />
     <link rel="stylesheet" href="./src/ui/style.css" />
@@ -50,7 +51,15 @@
         </div>
       </div>
 
-      <section class="stage-hero" aria-label="Current bar and chord">
+      <section class="rehearsal" aria-label="Rehearsal room and live chart">
+        <figure class="june" id="drummer" data-pose="cue">
+          <img src="./src/ui/art/june-pocket.webp" alt="June at her snare in the sunlit rehearsal room" />
+          <img class="june-cue" src="./src/ui/art/june-cue.webp" alt="" />
+          <figcaption>June <span>on drums</span></figcaption>
+        </figure>
+        <div class="room-chart">
+          <h2>The rehearsal<br><i>room.</i></h2>
+          <div class="room-music">
         <div class="hero-left">
           <div class="hero-meta-row">
             <span class="label">section</span>
@@ -72,9 +81,9 @@
           </div>
         </div>
 
-        <div class="playhead-track" aria-hidden="true">
-          <div id="playhead" class="playhead-fill"></div>
+          </div>
         </div>
+        <div class="playhead-track" aria-hidden="true"><div id="playhead" class="playhead-fill"></div></div>
       </section>
 
       <section id="follow-strip" class="follow-strip" aria-label="Follow Me live detection" hidden>
