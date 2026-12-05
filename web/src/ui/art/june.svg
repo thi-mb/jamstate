@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="June, a silver-haired drummer in gold glasses, at her turquoise kit">
+<defs>
+  <linearGradient id="wall" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#172c40"/><stop offset=".65" stop-color="#314957"/><stop offset="1" stop-color="#744756"/></linearGradient>
+  <linearGradient id="shell"><stop stop-color="#173d44"/><stop offset=".22" stop-color="#438f86"/><stop offset=".45" stop-color="#78bd9e"/><stop offset=".62" stop-color="#388c84"/><stop offset="1" stop-color="#184b56"/></linearGradient>
+  <linearGradient id="brass"><stop stop-color="#ad7051"/><stop offset=".32" stop-color="#fff1a3"/><stop offset=".58" stop-color="#edb863"/><stop offset="1" stop-color="#ac6952"/></linearGradient>
+  <pattern id="grooves" width="14" height="14" patternUnits="userSpaceOnUse"><path d="M1 0v14" stroke="#131d31" stroke-width="4"/></pattern>
+  <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".9" fill="#332437" opacity=".4"/></pattern>
+  <pattern id="knit" width="27" height="30" patternUnits="userSpaceOnUse"><path d="m5 8 4 -4 4 4 -4 4z" fill="#eac880"/><path d="m18 23 4 -4 4 4 -4 4z" fill="#699e8c"/></pattern>
+  <g id="tom">
+    <path d="M-69 0v44q69 19 138 0V0" fill="url(#shell)" stroke="#252938" stroke-width="4"/>
+    <path d="M-68 34q68 18 136 0" fill="none" stroke="#b8cead" stroke-width="2"/>
+    <ellipse rx="70" ry="14" fill="#dfd8bf" stroke="#29303b" stroke-width="4"/><ellipse rx="59" ry="9" fill="none" stroke="#a59f92"/>
+    <path d="M-59 9v28m30-23v28m59-28v28m29-33v28" stroke="#2b3840" stroke-width="7"/><path d="M-60 10v21m30-17v21m60-21v21m29-25v21" stroke="#d6d5bb" stroke-width="3"/>
+  </g>
+</defs>
+<!-- Acoustic panels and a sunburst mural behind the bandstand. -->
+<rect width="800" height="450" fill="url(#wall)"/><path d="M0 0h195v320L0 350zM646 0h154v349l-154-40z" fill="url(#grooves)"/>
+<path d="M186 0v317m13-317v314M637 0v312m12-312v316" fill="none" stroke="#cb9c70" opacity=".5" stroke-width="3"/>
+<circle cx="410" cy="151" r="142" fill="#d7775f"/><circle cx="410" cy="151" r="134" fill="#ef9b70"/><circle cx="410" cy="151" r="125" fill="none" stroke="#ffcb88" stroke-width="2"/>
+<path d="M277 204q135-54 260 2l-9 19q-128-44-241-1zm17 33q104-35 218 0l-18 18q-97-24-180 0z" fill="#d87a64"/>
+<circle cx="410" cy="151" r="139" fill="url(#dots)" opacity=".33"/>
+<path d="M0 320q430-88 800 0v130H0" fill="#262d37"/><path d="m0 426 800-78m-696 102 696-68m-380 68 380-35" stroke="#635053" stroke-width="2"/>
+<!-- The drummer's seated body and quilt-patterned vest. -->
+<g stroke="#302938" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+<path d="M362 201q-29 3-48 47l-22 61q3 15 18 13 17-2 30-30l31-49m83-39q30 5 40 33l21 69q-4 20-21 14l-38-73" fill="#aa604c"/>
+<path d="M364 195q22-9 33-13l25-2 36 14q14 31 20 85l10 47-156 2q10-36 12-82z" fill="#235d60"/>
+<path d="M364 195q22-9 33-13l25-2 36 14q14 31 20 85l10 47-156 2q10-36 12-82z" fill="url(#knit)" stroke="none"/>
+<path d="m391 168-3 24q7 22 22 27 19-15 23-32l-13-27" fill="#ad6351"/>
+<path d="M388 189q7 23 22 31 18-12 25-32" fill="none" stroke="#e8bb72" stroke-width="5"/>
+<!-- June's sculpted fringe, tinted glasses, hoops and smile. -->
+<g class="june-head">
+<path d="M354 123q-14-44 14-64 35-26 75-9 31 14 24 57l-6 33z" fill="#555768"/>
+<path d="M361 97q20-35 51-30 43 4 45 44l-2 28q-3 28-26 42-17 9-40-5-16-10-24-34-12 3-16-11-5-15 12-13z" fill="#b96f58"/>
+<path d="M430 79q27 31 15 68-5 18-23 31 31-8 35-40l1-27q1-22-28-32" fill="#944e48" stroke="none"/>
+<path d="M350 117q-14-16-9-31-10-18 8-26-2-20 17-22 5-17 23-12 13-13 28-3 22-5 30 8 23 3 23 22 15 12 6 26-5 15-19 21l-2-15q-13 8-28 5l8-13q-21 14-44 10l8-12q-18 17-36 19l-2 25z" fill="#d3cec0"/>
+<path d="M347 81q7-20 29-23m-11 19q6-27 31-35m-4 27q11-21 34-29m-8 25q17-18 32-16m-4 25 13-9" fill="none" stroke="#8b8c93" stroke-width="4"/>
+<path d="M374 104q10-8 24-4m23 1q12-8 23-4" fill="none" stroke-width="5"/>
+<path d="m359 112 12 1m30-2q9-6 16-2" fill="none" stroke="#ffd280"/>
+<g stroke="#f6c575" stroke-width="4"><path d="m371 109 31-2q0 20-13 21-15 1-18-19zM416 106l31-4q1 18-12 21-13 3-19-17z" fill="#67414a"/></g>
+<path d="m376 114 7-2m38-1 7-2" stroke="#ffe2b2" stroke-width="2"/>
+<path d="m411 115-3 16 8 1" fill="none" stroke="#713c38" stroke-width="3"/>
+<path d="M391 144q20 8 40-6-4 18-20 19-12 0-20-13z" fill="#5b3336" stroke-width="2"/>
+<path d="M395 146q17 4 32-4-9 11-23 10z" fill="#ffe0aa" stroke="none"/>
+<path d="M353 134q-9 22 4 24 10 1 10-14m86-13q9 17-1 21" fill="none" stroke="#efbc6b"/>
+</g>
+<!-- Elbows are local pivots. Hands and sticks travel together. -->
+<g class="arm-hat">
+<path d="M303 299q7-6 15 0l37 26q7 5 3 14-5 9-18 1l-39-22q-10-8 2-19z" fill="#be785a"/>
+<path d="m358 334-127-56" stroke="#422d37" stroke-width="7"/><path d="m358 332-127-55" stroke="#f8cf91" stroke-width="4"/>
+<path d="M341 325q6-8 12-4l11 7q5 7-2 12-7 4-15-2z" fill="#c17a5b"/>
+</g>
+<g class="arm-snare">
+<path d="M494 304q7-11 15-5 10 8 0 19l-47 22q-10 4-14-5-2-8 8-13z" fill="#bf7658"/>
+<path d="m465 324-83 31" stroke="#422d37" stroke-width="7"/><path d="m465 324-83 31" stroke="#ffda98" stroke-width="4"/>
+<path d="M460 317q-5-2-13 4l-7 8q0 8 8 10 7 0 12-7l6-8z" fill="#c98160"/>
+</g></g>
+<!-- Tripod stands, brass, and lacquered shells. -->
+<g stroke="#a4aba6" stroke-width="4" fill="none"><path d="m208 278-6 140m1-23-33 33m33-33 29 28m361-178 10 166m-1-24-32 39m32-39 31 31"/><path d="m188 338 31-1m368-38 18-2" stroke="#4e5960" stroke-width="7"/></g>
+<g class="june-hats"><ellipse cx="208" cy="278" rx="68" ry="10" fill="#916951" stroke="#302938" stroke-width="3"/><path d="M139 272q31-4 57-11l8-7 8 6q35 5 65 10-52 13-138 2z" fill="url(#brass)" stroke="#493740" stroke-width="3"/></g>
+<g transform="rotate(-9 590 234)"><path d="M500 238q53-5 82-18l9-8 10 8q36 7 80 15-87 20-181 3z" fill="url(#brass)" stroke="#42363b" stroke-width="3"/><path d="M518 237q77 3 145-4m-126 0q66 0 100-5" fill="none" stroke="#9f7956"/><path d="m590 203 1 16" stroke="#c6c6af" stroke-width="4"/></g>
+<use href="#tom" transform="translate(490 357) rotate(6) scale(.99 1.3)"/>
+<use href="#tom" transform="translate(347 353) rotate(-6) scale(.96 .85)"/>
+<ellipse cx="414" cy="436" rx="71" ry="67" fill="url(#shell)" stroke="#26343c" stroke-width="6"/><ellipse cx="407" cy="437" rx="64" ry="64" fill="#e6d5af" stroke="#b9b29e" stroke-width="5"/>
+<path d="M359 427q9-43 48-44" fill="none" stroke="#faf1cb" stroke-width="3"/><text x="407" y="423" text-anchor="middle" fill="#594547" font-family="Georgia,serif" font-weight="bold" font-size="18" font-style="italic">June</text>
+</svg>
