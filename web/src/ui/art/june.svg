@@ -1,11 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="June, a silver-haired drummer in gold glasses, at her turquoise kit">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="June, a drummer with turquoise-tipped locs and a red racing jersey, at her turquoise kit">
 <defs>
   <linearGradient id="wall" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#172c40"/><stop offset=".65" stop-color="#314957"/><stop offset="1" stop-color="#744756"/></linearGradient>
   <linearGradient id="shell"><stop stop-color="#173d44"/><stop offset=".22" stop-color="#438f86"/><stop offset=".45" stop-color="#78bd9e"/><stop offset=".62" stop-color="#388c84"/><stop offset="1" stop-color="#184b56"/></linearGradient>
   <linearGradient id="brass"><stop stop-color="#ad7051"/><stop offset=".32" stop-color="#fff1a3"/><stop offset=".58" stop-color="#edb863"/><stop offset="1" stop-color="#ac6952"/></linearGradient>
   <pattern id="grooves" width="14" height="14" patternUnits="userSpaceOnUse"><path d="M1 0v14" stroke="#131d31" stroke-width="4"/></pattern>
   <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".9" fill="#332437" opacity=".4"/></pattern>
-  <pattern id="knit" width="27" height="30" patternUnits="userSpaceOnUse"><path d="m5 8 4 -4 4 4 -4 4z" fill="#eac880"/><path d="m18 23 4 -4 4 4 -4 4z" fill="#699e8c"/></pattern>
   <g id="tom">
     <path d="M-69 0v44q69 19 138 0V0" fill="url(#shell)" stroke="#252938" stroke-width="4"/>
     <path d="M-68 34q68 18 136 0" fill="none" stroke="#b8cead" stroke-width="2"/>
@@ -20,28 +19,37 @@
 <path d="M277 204q135-54 260 2l-9 19q-128-44-241-1zm17 33q104-35 218 0l-18 18q-97-24-180 0z" fill="#d87a64"/>
 <circle cx="410" cy="151" r="139" fill="url(#dots)" opacity=".33"/>
 <path d="M0 320q430-88 800 0v130H0" fill="#262d37"/><path d="m0 426 800-78m-696 102 696-68m-380 68 380-35" stroke="#635053" stroke-width="2"/>
-<!-- The drummer's seated body and quilt-patterned vest. -->
-<g stroke="#302938" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
-<path d="M362 201q-29 3-48 47l-22 61q3 15 18 13 17-2 30-30l31-49m83-39q30 5 40 33l21 69q-4 20-21 14l-38-73" fill="#aa604c"/>
-<path d="M364 195q22-9 33-13l25-2 36 14q14 31 20 85l10 47-156 2q10-36 12-82z" fill="#235d60"/>
-<path d="M364 195q22-9 33-13l25-2 36 14q14 31 20 85l10 47-156 2q10-36 12-82z" fill="url(#knit)" stroke="none"/>
-<path d="m391 168-3 24q7 22 22 27 19-15 23-32l-13-27" fill="#ad6351"/>
-<path d="M388 189q7 23 22 31 18-12 25-32" fill="none" stroke="#e8bb72" stroke-width="5"/>
-<!-- June's sculpted fringe, tinted glasses, hoops and smile. -->
+<!-- Cropped racing jersey over a tank, with rolled sleeves and a stitched lightning patch. -->
+<g stroke="#302536" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+<path d="M362 201q-29 3-48 47l-22 61q3 15 18 13 17-2 30-30l31-49m83-39q30 5 40 33l21 69q-4 20-21 14l-38-73" fill="#a7614d"/>
+<path d="m382 191 49-6 25 13 13 128-129 3 10-125z" fill="#263043"/>
+<path d="M385 186q-26 4-43 14l-25 30 26 18 8-9-13 75 43-5 14-107zm46-3 33 7q19 9 36 40l-26 14-9-8 14 68-39 2-18-106z" fill="#db5051"/>
+<path d="m345 203-19 26 8 5 21-29m105-7 23 34 8-5-22-32" fill="#ffe4b7" stroke="none"/>
+<path d="m381 189-12 23 15 1-7 13 5 10 11-37zm53-3 15 24-13 2 8 12-6 9-13-36z" fill="#ff876b" stroke-width="2"/>
+<path d="m448 240 14-5-6 10 7-2-12 18 2-12-7 2z" fill="#ffdc73" stroke-width="1.5"/>
+<path d="m384 162 1 27q2 11 18 17 21-6 27-19l-9-27" fill="#b57156"/>
+<path d="M386 191q15 30 41 1" stroke="#efc16f" stroke-width="3" fill="none"/>
+<!-- Swept locs bound in a high knot, asymmetric fringe and shaved temple. -->
 <g class="june-head">
-<path d="M354 123q-14-44 14-64 35-26 75-9 31 14 24 57l-6 33z" fill="#555768"/>
-<path d="M361 97q20-35 51-30 43 4 45 44l-2 28q-3 28-26 42-17 9-40-5-16-10-24-34-12 3-16-11-5-15 12-13z" fill="#b96f58"/>
-<path d="M430 79q27 31 15 68-5 18-23 31 31-8 35-40l1-27q1-22-28-32" fill="#944e48" stroke="none"/>
-<path d="M350 117q-14-16-9-31-10-18 8-26-2-20 17-22 5-17 23-12 13-13 28-3 22-5 30 8 23 3 23 22 15 12 6 26-5 15-19 21l-2-15q-13 8-28 5l8-13q-21 14-44 10l8-12q-18 17-36 19l-2 25z" fill="#d3cec0"/>
-<path d="M347 81q7-20 29-23m-11 19q6-27 31-35m-4 27q11-21 34-29m-8 25q17-18 32-16m-4 25 13-9" fill="none" stroke="#8b8c93" stroke-width="4"/>
-<path d="M374 104q10-8 24-4m23 1q12-8 23-4" fill="none" stroke-width="5"/>
-<path d="m359 112 12 1m30-2q9-6 16-2" fill="none" stroke="#ffd280"/>
-<g stroke="#f6c575" stroke-width="4"><path d="m371 109 31-2q0 20-13 21-15 1-18-19zM416 106l31-4q1 18-12 21-13 3-19-17z" fill="#67414a"/></g>
-<path d="m376 114 7-2m38-1 7-2" stroke="#ffe2b2" stroke-width="2"/>
-<path d="m411 115-3 16 8 1" fill="none" stroke="#713c38" stroke-width="3"/>
-<path d="M391 144q20 8 40-6-4 18-20 19-12 0-20-13z" fill="#5b3336" stroke-width="2"/>
-<path d="M395 146q17 4 32-4-9 11-23 10z" fill="#ffe0aa" stroke="none"/>
-<path d="M353 134q-9 22 4 24 10 1 10-14m86-13q9 17-1 21" fill="none" stroke="#efbc6b"/>
+<path d="M368 90q-17-34 5-52 25-18 48-7 30-1 45 26 12 25-7 68l-15 26-73-11z" fill="#292334"/>
+<path d="M399 43q-13-20-1-31 7-7 16-5 10-9 22 0 17-4 22 11 13 10 5 24-6 14-26 13z" fill="#292334"/>
+<path d="M404 30q-4-12 6-18m4 26q-2-16 9-24m4 25q5-15 13-19m0 21 10-10" stroke="#595060" fill="none"/>
+<path d="m403 40 39 8-3 9-40-8z" fill="#6cdcc8" stroke-width="2"/>
+<path d="M368 94q13-35 49-31 32 3 38 28l4 31q2 23-13 38l-20 17q-12 8-25 1l-22-16q-9-8-14-23-13 1-16-13-2-12 11-14z" fill="#bf795c"/>
+<path d="M444 76q17 33 5 66-5 16-24 34 15-4 28-23 10-17 7-33l-3-27z" fill="#a55b4e" stroke="none"/>
+<path d="M356 112q-12-26 2-49 16-21 50-25 22-1 39 9 15 7 22 24-17-6-28-3-18 5-37 27l-16 16 3-20q-14 18-23 23l5-20-13 21z" fill="#282436"/>
+<g fill="none"><path d="M362 96q12-40 58-49m-44 46q19-32 54-42m-37 40q20-26 48-34" stroke="#4d465a" stroke-width="6"/>
+<path d="M383 85q-6 16-19 28m35-33q-6 14-19 29m35-33-16 19" stroke="#65cbbd" stroke-width="7"/>
+<path d="m444 79 12-4m-10 10 11-4" stroke="#e8aa7b" stroke-width="2"/></g>
+<path d="M377 111q12-8 23-6m23-6q11-7 21-2" fill="none" stroke-width="4"/>
+<path d="M375 117q12-7 25-2-8 8-19 5zm45-7q10-8 23-7-5 10-16 11z" fill="#fff1cf" stroke-width="2.5"/>
+<g fill="#342739" stroke="none"><circle cx="389" cy="116" r="3.6"/><circle cx="432" cy="109" r="3.6"/></g>
+<path d="m375 116-5-3m72-9 5-6" fill="none" stroke-width="2.5"/>
+<path d="m411 114-2 15 7 1" fill="none" stroke="#8b4a3e" stroke-width="2.5"/>
+<circle cx="416" cy="127" r="2" fill="#ffe4a4" stroke="none"/>
+<path d="M394 148q16 1 34-11-4 14-17 17-9 2-17-6z" fill="#6c383f" stroke-width="2"/>
+<path d="M399 148q13-1 24-7-6 8-19 10z" fill="#ffe2b6" stroke="none"/>
+<path d="m354 138-3 14 10 4 5-17" fill="none" stroke="#fbd282" stroke-width="3"/>
 </g>
 <!-- Elbows are local pivots. Hands and sticks travel together. -->
 <g class="arm-hat">
