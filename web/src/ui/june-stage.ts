@@ -99,8 +99,9 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
     if (!voice) return { yaw: -sign * 1.04, pitch: -0.22 };
     const contact = contacts[voice];
     if (voice === "hat" || voice === "openHat") return { yaw: 1.19, pitch: -0.43 };
-    if (voice === "ride") return { yaw: -0.8, pitch: -0.115 };
-    if (voice === "bell") return { yaw: -0.71, pitch: -0.14 };
+    if (voice === "ride") return { yaw: -0.59, pitch: -0.14 };
+    if (voice === "tomLo") return { yaw: -1.32, pitch: -0.48 };
+    if (voice === "bell") return { yaw: -0.82, pitch: -0.12 };
     if (voice === "snare" || voice === "stick") return { yaw: -sign * 1.03, pitch: -0.31 };
     return { yaw: Math.atan2(contact.x - sign * 0.88, Math.max(0.32, contact.z - 1)), pitch: voice === "crash" ? -0.15 : -0.68 };
   }
@@ -122,6 +123,10 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
     // fold the arm against the shoulder on a change from the hi-hat.
     const travel = 4 * ride * (1 - ride);
     tip.z += 0.6 * travel;
+    const floor = (voice?: Voice) => (voice === "tomLo" ? 1 : 0);
+    const tom = blend(floor(before?.voice), floor(after?.voice), 0);
+    // Clear the inside rim on the shorter path from the floor tom.
+    tip.x += 0.36 * travel * tom;
     const yaw = raisedCue ? 1.17 : blend(from.yaw, to.yaw, idle.yaw);
     // Keep the backbeat low so the right stick can pass above it.
     const low = (voice?: Voice) => (voice === "snare" || voice === "stick" ? 1 : 0);
@@ -165,13 +170,13 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
     const pole = new V(sign * (1 - 0.55 * outside), -0.43 - 0.15 * stroke - 0.34 * outside, 0.16 - 0.69 * outside);
     pole.lerp(ridePole, ride);
 
-    // On the ride the wrist continues the line of the forearm. Solve to the
-    // heel first to find that direction. Blend the directions
-    // so the wrist keeps its length when switching cymbals.
+    // Follow the forearm through the floor tom and straighten on the ride.
+    // Solve to the heel first, then blend directions to preserve wrist length.
     const towardWrist = new V(-sign * 0.24, -0.72 + 0.55 * outside, 0.65).normalize().applyQuaternion(hand.quaternion);
-    if (ride > 0) {
+    const align = ride + 0.72 * tom;
+    if (align > 0) {
       const aligned = solveElbow(start, heel.clone(), pole, upper.length, forearm.length + wrist.length);
-      towardWrist.lerp(aligned.sub(heel).normalize(), ride).normalize();
+      towardWrist.lerp(aligned.sub(heel).normalize(), align).normalize();
     }
     const hinge = heel.clone().addScaledVector(towardWrist, wrist.length);
     const elbow = solveElbow(start, hinge, pole, upper.length, forearm.length);
@@ -269,7 +274,7 @@ export class JuneStage {
   }
 
   private scene = new T.Scene();
-  private camera = new T.OrthographicCamera(-4.6, 4.6, 2.5875, -2.5875, 0.01, 30);
+  private camera = new T.OrthographicCamera(-4.8, 4.8, 2.7, -2.7, 0.01, 30);
   private drummer: ReturnType<typeof rig>;
   private kit = buildKit(this.scene);
   private live = false;
@@ -283,8 +288,8 @@ export class JuneStage {
   ) {
     this.scene.add(model);
     this.drummer = rig(model, handTemplate);
-    this.camera.position.set(0.52, 5.5, 13);
-    this.camera.lookAt(0, 2.38, 1.24);
+    this.camera.position.set(0.52, 6.3, 13);
+    this.camera.lookAt(0, 2.27, 1.28);
     const canvas = renderer.domElement;
     const resize = () => {
       const width = Math.min(1536, Math.round(room.clientWidth * devicePixelRatio));

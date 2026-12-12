@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
-import { Line3, MeshBasicMaterial, SkinnedMesh, Vector3 } from "three";
+import { type Object3D, Box3, Raycaster, Scene, Line3, MeshBasicMaterial, SkinnedMesh, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it } from "vitest";
 import { loadChart, type ChartJSON } from "../src/core/chart";
 import { Engine } from "../src/core/engine";
 import { DRUM } from "../src/core/groove";
 import { Transport } from "../src/core/transport";
-import { contacts } from "../src/ui/june-kit";
+import { buildKit, contacts } from "../src/ui/june-kit";
 import { JuneScore } from "../src/ui/june-score";
 import { fingers, musicianHand } from "../src/ui/musician-hand";
 import { rig } from "../src/ui/june-stage";
@@ -25,6 +25,47 @@ async function loadRig() {
   const scene = await model("june");
   return { scene, pose: rig(scene, await model("musician-hand")) };
 }
+
+function surfaceHeight(mesh: Object3D, point: Vector3) {
+  const ray = new Raycaster(new Vector3(point.x, 6, point.z), new Vector3(0, -1, 0));
+  return ray.intersectObject(mesh)[0]?.point.y;
+}
+
+describe("June's kit", () => {
+  it("keeps the tilted rack toms above the kick and the floor tom beside the snare", () => {
+    const scene = new Scene();
+    buildKit(scene);
+    const kick = scene.getObjectByName("kick")!;
+    const snare = scene.getObjectByName("snare")!;
+    const floor = scene.getObjectByName("tomLo")!;
+    for (const key of ["tomHi", "tomMid"]) {
+      const rack = scene.getObjectByName(key)!;
+      expect(rack.position.z).toBeGreaterThan(snare.position.z);
+      expect(rack.position.z).toBeGreaterThan(floor.position.z);
+      expect(new Box3().setFromObject(rack, true).min.y).toBeGreaterThan(new Box3().setFromObject(kick, true).max.y);
+    }
+  });
+
+  it("lands on the near bow and dips that side on impact", () => {
+    const scene = new Scene();
+    const play = buildKit(scene);
+    const ride = scene.getObjectByName("ride")!;
+    scene.updateMatrixWorld(true);
+    const bow = ride.worldToLocal(contacts.ride.clone());
+    expect(bow.x).toBeGreaterThan(0);
+    expect(bow.z).toBeLessThan(0);
+    expect(Math.hypot(bow.x, bow.z)).toBeCloseTo(0.45, 2);
+    for (const voice of ["ride", "bell", "crash", "hat"] as const) {
+      const mesh = scene.getObjectByName(voice === "bell" ? "ride" : voice)!;
+      expect(surfaceHeight(mesh, contacts[voice])).toBeCloseTo(contacts[voice].y, 3);
+    }
+    const hit = { ride: { voice: "ride" as const, time: 0, force: 1 } };
+    play(hit, 0.04);
+    expect(ride.localToWorld(bow.clone()).y).toBeLessThan(contacts.ride.y);
+    play(hit, 3);
+    expect(ride.localToWorld(bow.clone()).distanceTo(contacts.ride)).toBeLessThan(0.001);
+  });
+});
 
 describe("Musician hands", () => {
   it("deforms each fingertip independently and returns to the open pose", async () => {
@@ -248,13 +289,18 @@ describe("June's live drum part", () => {
   it("clears the ride during a quiet floor tom fill in both directions", async () => {
     const { scene, pose } = await loadRig();
     const score = new JuneScore();
+    const kit = new Scene();
+    buildKit(kit);
+    kit.updateMatrixWorld(true);
+    const ride = kit.getObjectByName("ride")!;
     score.commit([event(DRUM.tomLo, 0, 40), event(DRUM.ride, 0.45, 40), event(DRUM.tomLo, 0.9, 40)], seconds);
     const hand = scene.getObjectByName("LiveHandR")!;
     for (let i = 0; i <= 108; i++) {
       const time = i / 120;
       pose(score, time, time * 2, undefined, false);
       const tip = hand.localToWorld(new Vector3(0, 0.89, 0.042));
-      if (Math.hypot(tip.x + 2.25, tip.z - 1.39) < 0.69) expect(tip.y).toBeGreaterThanOrEqual(contacts.ride.y - 0.001);
+      const metal = surfaceHeight(ride, tip);
+      if (metal !== undefined) expect(tip.y, String(time)).toBeGreaterThanOrEqual(metal - 0.001);
     }
   });
 

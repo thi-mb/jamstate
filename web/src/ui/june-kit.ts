@@ -3,29 +3,62 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Stroke, Voice } from "./june-score";
 
 const V = T.Vector3;
-// Camera faces -Z. Positions are the centres of the playing surfaces.
+// June faces +Z. The snare sits between her knees, the floor tom beside
+// her right leg, and the rack toms above the far end of the kick.
 const pads = {
-  kick: new V(0, 0.9, 2.47),
-  snare: new V(0, 2.05, 1.42),
-  tomHi: new V(-0.57, 1.88, 2.22),
-  tomMid: new V(0.44, 1.84, 2.24),
-  tomLo: new V(-1.65, 1.8, 1.85),
+  kick: new V(0, 0.78, 2.64),
+  snare: new V(0.06, 2.1, 1.34),
+  tomHi: new V(-0.54, 2.06, 2.28),
+  tomMid: new V(0.49, 2.04, 2.38),
+  tomLo: new V(-1.82, 1.82, 1.48),
   clap: new V(1.26, 1.72, 2.02),
-  hat: new V(1.53, 2.39, 1.21),
-  crash: new V(2.24, 3.01, 0.78),
-  ride: new V(-2.25, 2.53, 1.39),
+  hat: new V(1.53, 2.39, 1.12),
+  crash: new V(2.21, 3.16, 2.05),
+  ride: new V(-2.56, 2.61, 1.81),
 };
+const hatRadius = 0.502;
+const hatTilt = new T.Euler();
+const openGap = 0.03;
+const rideRadius = 0.698;
+const crashRadius = 0.624;
+const rideTilt = new T.Euler(-0.09, 0, -0.15);
+const crashTilt = new T.Euler(-0.095, 0, 0.11);
+
+// Use one radial cross-section for both the rendered metal and stick targets.
+function cymbalProfile(radius: number) {
+  return [
+    [0, 0.115],
+    [0.088, 0.113],
+    [0.16, 0.049],
+    [radius - 0.03, 0.008],
+    [radius, 0],
+    [radius, -0.015],
+    [0, 0.04],
+  ];
+}
+
+function cymbalPoint(center: T.Vector3, tilt: T.Euler, radius: number, x: number, z: number) {
+  const r = Math.hypot(x, z);
+  const profile = cymbalProfile(radius);
+  const i = profile.findIndex(([distance], index) => index > 0 && distance >= r);
+  if (i < 0) throw new RangeError("Strike outside cymbal");
+  const [inner, high] = profile[i - 1];
+  const [outer, low] = profile[i];
+  const y = T.MathUtils.mapLinear(r, inner, outer, high, low);
+  return new V(x, y, z).applyEuler(tilt).add(center);
+}
+
+const hatPoint = cymbalPoint(pads.hat, hatTilt, hatRadius, -0.35, 0.24);
 const at = (p: T.Vector3, x: number, y: number, z: number) => p.clone().add(new V(x, y, z));
 export const contacts: Record<Voice, T.Vector3> = {
   ...pads,
   stick: at(pads.snare, -0.37, 0.02, 0.16),
-  hat: at(pads.hat, -0.35, 0.023, 0.24),
+  hat: hatPoint,
   pedalHat: pads.hat,
-  openHat: at(pads.hat, -0.35, 0.053, 0.24),
-  crash: at(pads.crash, -0.32, 0.018, 0.31),
-  // Play the drummer-facing half so the elbow can stay behind the wrist.
-  ride: at(pads.ride, -0.28, 0.025, -0.31),
-  bell: at(pads.ride, -0.04, 0.112, -0.078),
+  openHat: at(hatPoint, 0, openGap, 0),
+  crash: cymbalPoint(pads.crash, crashTilt, crashRadius, -0.32, -0.31),
+  ride: cymbalPoint(pads.ride, rideTilt, rideRadius, 0.275, -0.355),
+  bell: cymbalPoint(pads.ride, rideTilt, rideRadius, 0.05, -0.066),
 };
 
 // Two bands of warm illustrated shading from June's Blender palette.
@@ -111,15 +144,7 @@ function drum(r: number, depth: number, shell: number) {
 
 function cymbal(radius: number) {
   const a = new Assembly();
-  const profile = [
-    [0, 0.115],
-    [0.088, 0.113],
-    [0.16, 0.049],
-    [radius - 0.03, 0.008],
-    [radius, 0],
-    [radius, -0.015],
-    [0, 0.04],
-  ];
+  const profile = cymbalProfile(radius);
   a.add(
     new T.LatheGeometry(
       profile.map(([x, y]) => new T.Vector2(x, y)),
@@ -161,40 +186,77 @@ export function buildKit(scene: T.Scene) {
   const parts = {
     kick: bassDrum(),
     snare: drum(0.426, 0.29, 0x27928e).mesh(),
-    tomHi: drum(0.414, 0.39, 0xd94c34).mesh(),
-    tomMid: drum(0.477, 0.44, 0xcf4537).mesh(),
+    tomHi: drum(0.414, 0.34, 0xd94c34).mesh(),
+    tomMid: drum(0.477, 0.38, 0xcf4537).mesh(),
     tomLo: drum(0.523, 0.72, 0xb83d34).mesh(),
     clap: clapPad(),
-    ride: cymbal(0.698),
-    hat: cymbal(0.502),
-    crash: cymbal(0.624),
+    ride: cymbal(rideRadius),
+    hat: cymbal(hatRadius),
+    crash: cymbal(crashRadius),
   };
+  // Dip the struck side around the stand, then settle back to its own tilt.
+  function mountCymbal(key: "ride" | "hat" | "crash", tilt: T.Euler, amplitude: number) {
+    const mesh = parts[key];
+    const rest = mesh.quaternion.setFromEuler(tilt).clone();
+    const axis = contacts[key]
+      .clone()
+      .sub(pads[key])
+      .cross(new V(0, -1, 0))
+      .normalize();
+    return (swing: number) => mesh.quaternion.setFromAxisAngle(axis, amplitude * swing).multiply(rest);
+  }
+  const rock = {
+    ride: mountCymbal("ride", rideTilt, 0.122),
+    crash: mountCymbal("crash", crashTilt, 0.22),
+    hat: mountCymbal("hat", hatTilt, 0.045),
+  };
+  parts.tomHi.rotation.set(-0.12, 0, -0.05);
+  parts.tomMid.rotation.set(-0.11, 0, 0.05);
   const stands = new Assembly();
+  function tube(from: T.Vector3, to: T.Vector3, radius: number) {
+    const axis = to.clone().sub(from);
+    const center = from.clone().lerp(to, 0.5);
+    const rod = new T.CylinderGeometry(radius, radius, axis.length(), 10);
+    rod.applyQuaternion(new T.Quaternion().setFromUnitVectors(new V(0, 1, 0), axis.normalize()));
+    stands.add(rod, chrome, center.x, center.y, center.z);
+  }
+
+  function foot(from: T.Vector3, x: number, z: number) {
+    tube(from, new V(x, 0.03, z), 0.021);
+    stands.add(new T.CylinderGeometry(0.04, 0.04, 0.06, 8), dark, x, 0.03, z);
+  }
+
   for (const key of Object.keys(parts) as (keyof typeof parts)[]) {
     const p = pads[key];
     const mesh = parts[key];
     mesh.position.copy(p);
+    mesh.name = key;
     scene.add(mesh);
-    if (key !== "kick") {
-      stands.add(new T.CylinderGeometry(0.017, 0.023, p.y, 10), chrome, p.x, p.y / 2 - 0.025, p.z);
-      stands.add(new T.CylinderGeometry(0.04, 0.04, 0.14, 10), dark, p.x, 0.89, p.z);
-      if (key === "hat" || key === "ride" || key === "crash" || key === "clap") {
-        for (const sign of [-1, 1]) {
-          stands.add(new T.CylinderGeometry(0.019, 0.022, 0.52, 8).rotateZ(sign * 0.66), chrome, p.x + sign * 0.16, 0.21, p.z);
-          stands.add(new T.CylinderGeometry(0.04, 0.04, 0.06, 8), dark, p.x + sign * 0.32, 0.024, p.z);
-        }
-      }
+    if (key === "kick" || key === "tomHi" || key === "tomMid" || key === "tomLo") continue;
+    const base = new V(p.x, 0.38, p.z);
+    tube(base, p, 0.02);
+    stands.add(new T.CylinderGeometry(0.04, 0.04, 0.14, 10), dark, p.x, 0.89, p.z);
+    for (let i = 0; i < 3; i++) {
+      const angle = (i * 2 * Math.PI) / 3;
+      foot(base, p.x + 0.36 * Math.sin(angle), p.z + 0.36 * Math.cos(angle));
     }
   }
+  for (let i = 0; i < 3; i++) {
+    const angle = (i * 2 * Math.PI) / 3;
+    const leg = at(pads.tomLo, 0.51 * Math.sin(angle), -0.47, 0.51 * Math.cos(angle));
+    foot(leg, leg.x + 0.11 * Math.sin(angle), leg.z + 0.11 * Math.cos(angle));
+  }
+  // Both rack toms mount to the top of the bass drum.
+  const mount = at(pads.kick, 0, 0.89, -0.36);
+  tube(at(mount, 0, -0.22, 0), mount, 0.035);
+  for (const tom of [pads.tomHi, pads.tomMid]) tube(mount, at(tom, 0, -0.26, 0), 0.028);
   for (const sign of [-1, 1]) {
-    stands.add(new T.CylinderGeometry(0.022, 0.022, 1.1, 10), chrome, -1.65 + sign * 0.42, 0.66, 2.05);
-    stands.add(new T.CylinderGeometry(0.028, 0.028, 0.92, 10).rotateZ(sign * 0.38), chrome, sign * 0.72, 0.42, 2.36);
-    stands.add(new T.CylinderGeometry(0.036, 0.036, 0.52, 10).rotateZ(sign * 0.69), chrome, sign * 0.35, 1.36, 2.28);
+    foot(at(pads.kick, sign * 0.63, -0.18, -0.23), sign * 0.85, pads.kick.z - 0.12);
   }
   scene.add(stands.mesh());
   const rug = new T.Mesh(new T.CircleGeometry(1, 64), new T.MeshBasicMaterial({ color: 0x100f1e }));
   rug.rotation.x = -Math.PI / 2;
-  rug.scale.set(3.18, 1.48, 1);
+  rug.scale.set(3.34, 1.58, 1);
   rug.position.set(0, -0.016, 1.41);
   scene.add(rug);
   parts.kick.rotation.x = Math.PI / 2;
@@ -218,10 +280,10 @@ export function buildKit(scene: T.Scene) {
       const pulse = force * Math.exp(-t * 13);
       mesh.material.uniforms.hit.value = pulse;
       if (key === "hat" || key === "ride" || key === "crash") {
-        const wobble = key === "crash" ? 0.22 : key === "ride" ? 0.122 : 0.063;
-        mesh.rotation.x = wobble * force * Math.sin(32 * t) * Math.exp(-t * 5);
-        mesh.rotation.z = mesh.rotation.x * 0.49;
-        if (key === "hat") mesh.position.y = pads.hat.y + (hit?.voice === "openHat" ? 0.03 : -0.036 * pulse);
+        const strength = hit?.voice === "bell" ? 0.25 * force : force;
+        rock[key](strength * Math.sin(32 * t) * Math.exp(-t * 5));
+        if (key === "hat")
+          mesh.position.y = pads.hat.y + (hit?.voice === "openHat" ? openGap : -0.018 * pulse * Math.sin(45 * t));
       } else if (key === "kick") {
         mesh.scale.setScalar(1 + 0.046 * pulse);
       } else mesh.position.y = pads[key].y - 0.029 * pulse * Math.sin(45 * t);
