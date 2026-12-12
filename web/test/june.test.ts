@@ -219,7 +219,7 @@ describe("June's live drum part", () => {
     expect(peak(0.25, 110)).toBeGreaterThan(peak(0.25, 55) * 1.5);
   });
 
-  it("keeps palms down and clears the snare through the crossover, rebound and ride change", async () => {
+  it("rolls the snare grip partway and brings the ride thumb on top", async () => {
     const { scene, pose } = await loadRig();
     const score = new JuneScore();
     score.commit(
@@ -236,14 +236,33 @@ describe("June's live drum part", () => {
     );
     const right = scene.getObjectByName("LiveHandR")!;
     const left = scene.getObjectByName("LiveHandL")!;
+    // Direction from the stick to a hand bone, around the stick.
+    function around(hand: Object3D, name: string) {
+      const stick = new Vector3(0, 1, 0).applyQuaternion(hand.quaternion);
+      const bone = hand.getObjectByName(name)!.getWorldPosition(new Vector3());
+      const offset = bone.sub(hand.localToWorld(new Vector3(0, 0, 0.042)));
+      return offset.addScaledVector(stick, -offset.dot(stick)).normalize();
+    }
     for (let i = 0; i <= 180; i++) {
       const time = i / 120;
       pose(score, time, time * 2);
-      for (const hand of [left, right]) {
+      for (const hand of time <= 0.5 ? [left, right] : [left]) {
         const palm = new Vector3(0, 0, 1).applyQuaternion(hand.quaternion);
         expect(palm.y).toBeLessThan(-0.6);
       }
-      if (time <= 0.5) expect(right.position.y - left.position.y).toBeGreaterThan(0.24);
+      if (time <= 0.5) {
+        expect(right.position.y - left.position.y).toBeGreaterThan(0.24);
+        const thumb = around(left, "Thumb2");
+        expect(thumb.y).toBeGreaterThan(0.25);
+        expect(thumb.y).toBeLessThan(0.65);
+      }
+      if (time === 1 || time === 1.5) {
+        // The thumb rides on top and the back of the hand faces out, away from her body.
+        expect(around(right, "Thumb2").y).toBeGreaterThan(0.8);
+        const knuckles = around(right, "Middle1");
+        expect(Math.abs(knuckles.y)).toBeLessThan(0.35);
+        expect(knuckles.x).toBeLessThan(-0.5);
+      }
     }
   });
 
@@ -261,6 +280,7 @@ describe("June's live drum part", () => {
       gripMax = -Infinity,
       lift = 0;
     const lastElbow = elbow.position.clone();
+    const wristEnd = hand.position.clone().sub(wrist.position);
     for (let i = 0; i <= 180; i++) {
       const time = i / 120;
       pose(score, time, time * 2, undefined, false);
@@ -269,6 +289,14 @@ describe("June's live drum part", () => {
       lastElbow.copy(elbow.position);
       const arm = wrist.position.clone().sub(elbow.position);
       expect(arm.length()).toBeCloseTo(length, 5);
+      // Check both directions of the crossover, including the frames
+      // between hits where the butt can sweep through the wrist.
+      const heel = wrist.localToWorld(wristEnd.clone());
+      const butt = hand.localToWorld(new Vector3(0, -0.26, 0.042));
+      for (const end of [elbow.position, heel]) {
+        const nearest = new Line3(wrist.position, end).closestPointToPoint(butt, true, new Vector3());
+        expect(nearest.distanceTo(butt)).toBeGreaterThan(0.12);
+      }
       if (time < 0.5 || time > 1) continue;
       // The elbow stays outside the shoulder and behind the wrist.
       expect(elbow.position.x).toBeLessThan(shoulder.position.x - 0.3);
