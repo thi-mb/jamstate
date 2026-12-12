@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>June · Model study</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e5ccad;color:#352b34;font:14px system-ui}canvas{width:100%;height:100dvh;display:block;touch-action:none}header,footer{position:absolute;left:5%;pointer-events:none}header{top:6%}h1{font:italic bold clamp(44px,8vw,104px)/.9 Georgia,serif;letter-spacing:-.08em;margin:6px 0}small{font-weight:700;text-transform:uppercase;letter-spacing:.18em}footer{bottom:5%;display:flex;flex-wrap:wrap;gap:6px}button{pointer-events:auto;border:1px solid #897465;background:#f6e5ce;color:#392d32;border-radius:20px;padding:7px 12px;cursor:pointer}button[aria-pressed=true]{background:#392d32;color:#fff1d7}body.capture header,body.capture footer{display:none}
+</style>
+<canvas aria-label="Interactive three-dimensional model of June"></canvas>
+<header><small>Jamstate · drums</small><h1>June</h1></header>
+<footer><button data-view="full">Full figure</button><button data-view="face">Portrait</button><button data-view="back">Reverse</button><button id="save">Save GLB</button></footer>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script>
+<script type="module" src="./studio.js"></script>
+</html>

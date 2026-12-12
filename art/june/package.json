@@ -1,0 +1,8 @@
+{
+  "name": "jamstate-june-model",
+  "version": "1.0.0",
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "private": true
+}

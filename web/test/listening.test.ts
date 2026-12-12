@@ -234,6 +234,10 @@ describe("phrasing", () => {
       recent_moves: [], phrasing,
     });
     expect(new RuleLeader().decide(ctx(2, of("xx..")))).toEqual([]);
+    const alternating = ctx(1, of("x.x."));
+    alternating.player.energy = 0.42;
+    expect(new RuleLeader().decide(alternating)).toContainEqual(expect.objectContaining({ move: "fire_stinger", stinger: "fill" }));
+    expect(new RuleLeader().decide({ ...alternating, phrasing: of("xxx.") })).not.toContainEqual(expect.objectContaining({ move: "fire_stinger" }));
     expect(new RuleLeader().decide(ctx(2, of("xx..xx..")))[0]).toMatchObject({ move: "fire_stinger", stinger: "fill" });
     expect(new RuleLeader().decide(ctx(2, of("x...")))).toContainEqual(expect.objectContaining({ move: "drop_layer", part: "drums" }));
   });
