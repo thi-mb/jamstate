@@ -206,6 +206,28 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
   };
 }
 
+// Exact step of a critically damped spring. Keep velocity when the target
+// changes mid-gesture, including notes recognized after their onset.
+function follow(rate = 20) {
+  let value = 0;
+  let velocity = 0;
+  return (target: number, dt: number) => {
+    if (dt === 0) return value;
+    // Reset on a new take, a seek or resuming after a suspended tab.
+    if (dt < 0 || dt > 0.35 || (Math.abs(value - target) < 1e-5 && Math.abs(velocity) < 1e-4)) {
+      velocity = 0;
+      value = target;
+      return value;
+    }
+    const offset = value - target;
+    const impulse = (velocity + rate * offset) * dt;
+    const decay = Math.exp(-rate * dt);
+    velocity = (velocity - rate * impulse) * decay;
+    value = target + (offset + impulse) * decay;
+    return value;
+  };
+}
+
 export function rig(model: T.Group, handTemplate: T.Group) {
   const part = (name: string) => model.getObjectByName("Live" + name)!;
   const material = paint();
@@ -258,21 +280,46 @@ export function rig(model: T.Group, handTemplate: T.Group) {
     right = arm("R", part, body, handTemplate, material);
   const feet = [part("FootR"), part("FootL")];
   const base = body.position.clone();
+  // Smooth the size and direction of a gesture, never the transport phase
+  // or the drum targets. The gaze takes longer to settle than an accent.
+  const gaze = follow(15),
+    intensity = follow(),
+    halfTime = follow(),
+    doubleTime = follow();
+  const groove = follow(),
+    fill = follow(),
+    tension = follow(),
+    release = follow();
+  const accent = follow(32),
+    smileAtPlayer = follow();
+  let previousScore: JuneScore | undefined;
+  let previousTime = 0;
   return (score: JuneScore, now: number, beat: number, plan?: BarPlan, brushes = true) => {
+    const dt = score === previousScore ? now - previousTime : Infinity;
+    previousScore = score;
+    previousTime = now;
     const playing = !!plan;
-    const count = plan?.kind === "count_in";
     const face = score.expression.sample(beat);
+    const attention = gaze(Math.max(plan?.kind === "count_in" ? 1 : 0, face.cue, face.listen, face.reply), dt);
+    face.groove = groove(face.groove, dt);
+    face.fill = fill(face.fill, dt);
+    face.tension = tension(face.tension, dt);
+    face.release = release(face.release, dt);
+    face.accent = accent(face.accent, dt);
     const phase = beat * Math.PI * 2;
     const breath = Math.sin(now * 1.65);
-    const energy = playing ? (0.38 + 0.19 * plan.level + 0.14 * face.pocket) * (1 - 0.42 * face.quiet) : 0;
+    const energy = intensity(playing ? (0.38 + 0.19 * plan.level + 0.14 * face.pocket) * (1 - 0.42 * face.quiet) : 0, dt);
     const sway = Math.sin(phase / 4) * energy;
-    const time = plan?.feel === "half_time" ? phase / 2 : phase;
-    const pulse = Math.sin(time - 0.86) * energy;
-    const subdivision = plan?.feel === "double_time" ? 0.12 * Math.cos(2 * phase - 0.62) : 0;
-    const down = (0.5 + 0.5 * Math.cos(time - 0.62) + subdivision) * energy + 0.35 * face.accent;
-    const attention = Math.max(count ? 1 : 0, face.cue, face.listen, face.reply);
+    // Crossfade two beat-locked rhythms so switching feel cannot jump phase.
+    const half = halfTime(plan?.feel === "half_time" ? 1 : 0, dt);
+    const double = doubleTime(plan?.feel === "double_time" ? 1 : 0, dt);
+    const oscillate = (wave: (phase: number) => number, lag: number) =>
+      T.MathUtils.lerp(wave(phase - lag), wave(phase / 2 - lag), half);
+    const pulse = oscillate(Math.sin, 0.86) * energy;
+    const subdivision = double * 0.12 * Math.cos(2 * phase - 0.62);
+    const down = (0.5 + 0.5 * oscillate(Math.cos, 0.62) + subdivision) * energy + 0.35 * face.accent;
     const pinch = Math.max(face.groove, 0.68 * face.fill, 0.5 * face.tension);
-    const grin = Math.max(face.reply, 0.85 * face.pocket, 0.72 * face.release) * (1 - pinch);
+    const grin = smileAtPlayer(Math.max(face.reply, 0.85 * face.pocket, 0.72 * face.release), dt) * (1 - pinch);
     const lean = face.tension + 0.65 * face.fill;
     body.position.copy(base);
     body.position.y += 0.022 * breath - 0.041 * down + 0.035 * face.release;
@@ -297,7 +344,7 @@ export function rig(model: T.Group, handTemplate: T.Group) {
     const blink = playing ? 1 - ease(Math.abs((now % 3.71) - 1.8) / 0.112) : 0;
     const squint = Math.max(pinch, 0.56 * face.release) * (1 - attention);
     const lift = Math.max(attention, grin) - 0.22 * pulse;
-    const swing = energy * Math.sin(time - 1.4) + face.accent * 0.38;
+    const swing = energy * oscillate(Math.sin, 1.4) + face.accent * 0.38;
     eyes[0](Math.max(blink, squint), lift, pinch, swing);
     eyes[1](Math.max(blink, 0.86 * squint), lift, pinch, swing);
     smile.scale.set(1 + 0.19 * grin - 0.28 * pinch, 1 + 0.42 * grin, 1);
