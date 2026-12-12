@@ -25,12 +25,11 @@ def suffix(index):
 # Keep pivots in model units. Only the hands use grip-local axes.
 pivots = {"Body": origin("Chest"), "Head": origin("Head"), "Legs": Vector()}
 groups = {"Chest": "Body", "Head": "Head", actor.name: "Legs"}
-local = {}
+
 for i, side in enumerate(("R", "L")):
     grip = "Grip • cue" if i else "Grip • sweep"
     hand, upper, lower = "Hand"+side, "Upper"+side, "Lower"+side
     pivots[hand] = origin(grip)
-    local[hand] = objects[grip].matrix_world.to_quaternion().inverted().to_matrix().to_4x4()
     groups[grip] = hand
     for name in ("Upper arm", "Short sleeve", "Turned sleeve"):
         groups[name+suffix(2*i)] = upper
@@ -73,18 +72,18 @@ for obj in actor.children_recursive:
         obj.data.bevel_resolution = 1
 deps = bpy.context.evaluated_depsgraph_get()
 for obj in actor.children_recursive:
-    if obj.type not in {"MESH", "CURVE"} or obj.name.startswith(
-        ("Wire fan", "Snare sweep", "Brush grip", "Metal ferrule", "Brush end")
-    ):
+    if obj.type not in {"MESH", "CURVE"}:
         continue
     parent = obj
     while parent.name not in groups:
         parent = parent.parent
     name = groups[parent.name]
+    if name.startswith("Hand"):
+        continue  # Keep the grip anchor. The player attaches the shared finger rig.
     verts, faces, colors = batches[name]
     evaluated = obj.evaluated_get(deps)
     mesh = evaluated.to_mesh()
-    transform = (local.get(name, Matrix.Identity(4)) @ Matrix.Translation(-pivots[name])
+    transform = (Matrix.Translation(-pivots[name])
                  @ Matrix.Scale(1/scale, 4) @ obj.matrix_world)
     start = len(verts)
     verts.extend(transform @ v.co for v in mesh.vertices)
@@ -94,6 +93,12 @@ for obj in actor.children_recursive:
 
 bpy.ops.object.select_all(action="DESELECT")
 for name, (vertices, polygons, colors) in batches.items():
+    if not vertices:
+        anchor = bpy.data.objects.new("Live"+name, None)
+        bpy.context.scene.collection.objects.link(anchor)
+        anchor.location = pivots[name]
+        anchor.select_set(True)
+        continue
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(vertices, [], polygons)
     mesh.polygons.foreach_set("use_smooth", [True]*len(polygons))

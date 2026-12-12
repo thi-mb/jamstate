@@ -34,11 +34,17 @@ export function paint() {
     side: T.DoubleSide,
     uniforms: { hit: { value: 0 } },
     vertexShader: `
+      #include <skinning_pars_vertex>
       varying vec3 tint, n;
       void main(){
+        vec3 objectNormal = normal;
+        vec3 transformed = position;
+        #include <skinbase_vertex>
+        #include <skinnormal_vertex>
+        #include <skinning_vertex>
         tint = color.rgb;
-        n = normalMatrix * normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+        n = normalMatrix * objectNormal;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed,1.);
       }`,
     fragmentShader: `
       uniform float hit;
