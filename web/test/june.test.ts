@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { type Object3D, Box3, Raycaster, Scene, Line3, Mesh, MeshBasicMaterial, SkinnedMesh, Vector3 } from "three";
+import { type Object3D, Box3, Raycaster, Scene, Line3, Mesh, MeshBasicMaterial, Quaternion, SkinnedMesh, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it } from "vitest";
 import { loadChart, type ChartJSON } from "../src/core/chart";
@@ -182,6 +182,56 @@ describe("June listening to the player", () => {
     expect(face.sample(3).cue).toBe(1);
     expect(face.sample(3.5)).toMatchObject({ tension: 1, fill: 1, release: 0 });
     expect(face.sample(4.3)).toMatchObject({ fill: 0, release: 1 });
+  });
+
+  it("keeps the head moving continuously out of count-in, through feel changes and a late attack", async () => {
+    const { scene, pose } = await loadRig();
+    const head = scene.getObjectByName("LiveHead")!;
+    const score = new JuneScore();
+    const count = { ...plan, kind: "count_in" as const, level: 1 };
+    const loud = { ...plan, level: 3, feel: "double_time" as const };
+    const quiet = { ...plan, level: 0, feel: "half_time" as const };
+    score.expression.commit(count, 0, 4);
+    score.expression.commit(loud, 4, 4);
+    score.expression.commit(quiet, 8, 4);
+    const rotation = new Quaternion();
+    const last = new Quaternion();
+    const position = new Vector3();
+    const lastPosition = new Vector3();
+    for (let frame = -3; frame <= 300; frame++) {
+      const beat = frame / 30;
+      // The input device reports the attack 200 ms after the player sounded it.
+      if (frame === 162) score.expression.note(5, 60, 90);
+      pose(score, 1 + frame / 60, beat, beat < 0 ? undefined : beat < 4 ? count : beat < 8 ? loud : quiet);
+      head.getWorldQuaternion(rotation);
+      head.getWorldPosition(position);
+      if (frame > -3) {
+        expect(rotation.angleTo(last), "rotation at " + beat).toBeLessThan(0.06);
+        expect(position.distanceTo(lastPosition), "travel at " + beat).toBeLessThan(0.045);
+      }
+      last.copy(rotation);
+      lastPosition.copy(position);
+    }
+  });
+
+  it("eases into eye contact at the same speed at different frame rates and resets on seek", async () => {
+    const { scene, pose } = await loadRig();
+    const head = scene.getObjectByName("LiveHead")!;
+    const run = (fps: number) => {
+      const score = new JuneScore();
+      pose(score, 1, 2, plan);
+      const initial = head.getWorldQuaternion(new Quaternion());
+      score.expression.note(1.5, 60, 92);
+      for (let i = 1; i <= fps / 10; i++) pose(score, 1 + i / fps, 2 + (2 * i) / fps, plan);
+      const halfway = head.getWorldQuaternion(new Quaternion());
+      expect(halfway.angleTo(initial)).toBeGreaterThan(0.07);
+      pose(score, 0.5, 1, plan);
+      const reset = head.getWorldQuaternion(new Quaternion());
+      pose(new JuneScore(), 0.5, 1, plan);
+      expect(reset.angleTo(head.getWorldQuaternion(new Quaternion()))).toBeLessThan(1e-6);
+      return halfway;
+    };
+    expect(run(30).angleTo(run(120))).toBeLessThan(0.005);
   });
 
   it("changes the face on the rig while the stick still hits its target, then resets", async () => {
