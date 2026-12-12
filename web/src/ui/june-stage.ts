@@ -87,10 +87,23 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
   const tools = implementsFor(hand);
   const ready = side === "L" ? new V(0.07, 2.2, 1.45) : new V(-0.13, 2.45, 1.63);
 
-  // Local wrist attachments keep the butt clear as the grip rotates.
-  const gripHeel = new V(-sign * 0.135, -0.058, -0.058);
-  const rideHeel = new V(-sign * 0.108, -0.082, -0.044);
-  const ridePole = new V(-0.12, -1, -0.085);
+  // Keep the wrist behind the knuckles as the palm rolls. The leading
+  // hand stays on the same side of the shaft between hats and ride.
+  const neutral = { heel: new V(-sign * 0.135, -0.058, -0.058), roll: 0, align: 0 };
+  const lead = { heel: new V(-0.116, -0.1, -0.047), roll: 0, align: 0.92 };
+  const crossover = { heel: new V(-0.098, -0.1, -0.04), roll: 0.26, align: 0.92 };
+  const thumbUp = { heel: new V(-0.08, -0.092, -0.091), roll: 1.3, align: 1 };
+  const snare = { heel: side === "L" ? new V(-0.128, -0.086, -0.066) : lead.heel, roll: 0.58, align: side === "L" ? 0.75 : lead.align };
+  const floorTom = { ...neutral, align: 0.72 };
+  function grip(voice?: Voice) {
+    if (!voice) return neutral;
+    if (voice === "ride" || voice === "bell") return thumbUp;
+    if (voice === "hat" || voice === "openHat") return crossover;
+    if (voice === "snare" || voice === "stick") return snare;
+    if (voice === "tomLo") return floorTom;
+    return side === "R" ? lead : neutral;
+  }
+  const ridePole = new V(-0.28, -0.62, -0.55);
   const cue = new V(1.6, 3.69, 1.38);
 
   // Horizontal heading and pitch are independent. A change of target turns
@@ -98,11 +111,11 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
   function aim(voice?: Voice) {
     if (!voice) return { yaw: -sign * 1.04, pitch: -0.22 };
     const contact = contacts[voice];
-    if (voice === "hat" || voice === "openHat") return { yaw: 1.19, pitch: -0.43 };
+    if (voice === "hat" || voice === "openHat") return { yaw: 1.09, pitch: -0.43 };
     if (voice === "ride") return { yaw: -0.59, pitch: -0.14 };
     if (voice === "tomLo") return { yaw: -1.32, pitch: -0.48 };
     if (voice === "bell") return { yaw: -0.82, pitch: -0.12 };
-    if (voice === "snare" || voice === "stick") return { yaw: -sign * 1.03, pitch: -0.31 };
+    if (voice === "snare" || voice === "stick") return { yaw: side === "R" ? 0.64 : -1.03, pitch: -0.31 };
     return { yaw: Math.atan2(contact.x - sign * 0.88, Math.max(0.32, contact.z - 1)), pitch: voice === "crash" ? -0.15 : -0.68 };
   }
   return (score: JuneScore, now: number, brushes: boolean) => {
@@ -117,21 +130,22 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
       to = aim(after?.voice),
       idle = aim();
     const blend = (a: number, b: number, c: number) => T.MathUtils.lerp(T.MathUtils.lerp(a, b, mix), c, settle);
-    const riding = (voice?: Voice) => (voice === "ride" || voice === "bell" ? 1 : 0);
-    const ride = blend(riding(before?.voice), riding(after?.voice), 0);
+    const startGrip = grip(before?.voice);
+    const endGrip = grip(after?.voice);
+    const weight = (target: typeof neutral) => blend(Number(startGrip === target), Number(endGrip === target), 0);
+    const ride = weight(thumbUp);
+    const hats = weight(crossover);
     // Sweep around the front of the kit so the closer ride target doesn't
     // fold the arm against the shoulder on a change from the hi-hat.
     const travel = 4 * ride * (1 - ride);
     tip.z += 0.6 * travel;
-    const floor = (voice?: Voice) => (voice === "tomLo" ? 1 : 0);
-    const tom = blend(floor(before?.voice), floor(after?.voice), 0);
+    const tom = weight(floorTom);
     // Clear the inside rim on the shorter path from the floor tom.
     tip.x += 0.36 * travel * tom;
     const yaw = raisedCue ? 1.17 : blend(from.yaw, to.yaw, idle.yaw);
     // Keep the backbeat low so the right stick can pass above it.
-    const low = (voice?: Voice) => (voice === "snare" || voice === "stick" ? 1 : 0);
-    const stroke = lift * (1 - 0.6 * blend(low(before?.voice), low(after?.voice), 1));
-    const tilt = thumbTilt + 0.19 * ride;
+    const stroke = lift * (1 - 0.6 * (weight(snare) + settle));
+    const tilt = thumbTilt - blend(startGrip.roll, endGrip.roll, neutral.roll);
     tools(brushes, sign * (Math.min(1, stroke * 2.5 + settle) * 1.48 - tilt));
     // Pinch the fulcrum. The remaining fingers open progressively
     // during the rebound and close again for the next stroke.
@@ -151,7 +165,7 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
     tip.y += ease(ride / 0.44) * Math.max(0, clearance - tip.y);
 
     // Local +Y runs along the stick and +Z points out of the palm. Project
-    // gravity into the grip plane, then allow a small mirrored thumb tilt.
+    // gravity into the grip plane, then roll the grip by the mirrored tilt.
     const x = axis
       .clone()
       .cross(down)
@@ -161,19 +175,20 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
     hand.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(x, axis, z));
     const palm = tip.addScaledVector(axis, -reach).addScaledVector(z, -0.042);
     hand.position.copy(palm);
-    const heel = gripHeel.clone().lerp(rideHeel, ride).applyQuaternion(hand.quaternion).add(palm);
+    const heel = startGrip.heel.clone().lerp(endGrip.heel, mix).lerp(neutral.heel, settle);
+    heel.applyQuaternion(hand.quaternion).add(palm);
 
     const outside = ease((sign * palm.x - 0.77) / 0.46);
     const start = body.localToWorld(shoulder.clone());
-    // Keep the ride elbow back beside the hip, outside the knee.
-    // Blend into the crossover as the hand travels across the kit.
-    const pole = new V(sign * (1 - 0.55 * outside), -0.43 - 0.15 * stroke - 0.34 * outside, 0.16 - 0.69 * outside);
+    // Lift the ride elbow out and back so the forearm runs into the
+    // thumb-up grip. Blend into the crossover as the hand travels across the kit.
+    const pole = new V(sign * (1 - 0.55 * outside), -0.43 - 0.15 * stroke - 0.34 * outside, 0.16 - 0.69 * outside - 0.2 * hats);
     pole.lerp(ridePole, ride);
 
     // Follow the forearm through the floor tom and straighten on the ride.
     // Solve to the heel first, then blend directions to preserve wrist length.
     const towardWrist = new V(-sign * 0.24, -0.72 + 0.55 * outside, 0.65).normalize().applyQuaternion(hand.quaternion);
-    const align = ride + 0.72 * tom;
+    const align = blend(startGrip.align, endGrip.align, neutral.align);
     if (align > 0) {
       const aligned = solveElbow(start, heel.clone(), pole, upper.length, forearm.length + wrist.length);
       towardWrist.lerp(aligned.sub(heel).normalize(), align).normalize();
