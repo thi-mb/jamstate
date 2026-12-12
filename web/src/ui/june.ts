@@ -1,36 +1,39 @@
 import type { BarPlan } from "../core/engine";
-import illustration from "./art/june.svg?raw";
+import { JuneScore } from "./june-score";
+import type { JuneStage } from "./june-stage";
 
 export class June {
-  constructor(private readonly stage: HTMLElement) {
-    stage.querySelector(".june-scene")!.innerHTML = illustration;
+  private score = new JuneScore();
+  private view?: JuneStage;
+  private reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  private visible = true;
+
+  constructor(stage: HTMLElement) {
+    const room = stage.querySelector<HTMLElement>(".june-scene")!;
+    // Loading or losing WebGL must never block playback.
+    import("./june-stage")
+      .then(async ({ JuneStage }) => {
+        const view = await JuneStage.create(room);
+        this.view = view;
+        this.reduced.addEventListener("change", () => view.rest());
+        new IntersectionObserver(([entry]) => {
+          this.visible = entry.isIntersecting;
+        }).observe(room);
+      })
+      .catch((error) => console.warn("June will use the still portrait", error));
+  }
+
+  commit(plan: BarPlan, timeAt: (start: number) => number): void {
+    this.score.commit(plan.events, timeAt);
   }
 
   rest(): void {
-    this.stage.removeAttribute("style");
+    this.score = new JuneScore();
+    this.view?.rest();
   }
 
-  play(plan: BarPlan | undefined, beat: number, beatsPerBar: number, audible: boolean): void {
-    if (!plan || (!plan.layers.includes("drums") && plan.kind !== "count_in") || !audible) {
-      this.rest();
-      return;
-    }
-    // Lift before each scheduled stroke and arrive at the skin on its onset.
-    let hatLift = 0;
-    let snareLift = 0;
-    for (const hit of plan.events) {
-      if (hit.part !== "drums") continue;
-      const lead = hit.start - beat;
-      if (lead < 0 || lead > 0.45) continue;
-      const lift = Math.sin(Math.PI * lead / 0.45);
-      if ([42, 44, 46, 51].includes(hit.note)) hatLift = Math.max(hatLift, lift);
-      else if (hit.note > 36) snareLift = Math.max(snareLift, lift);
-    }
-    const count = plan.kind === "count_in";
-    const fill = plan.stingers.includes("fill") && beat >= beatsPerBar - 1.5 && beat < beatsPerBar - 1;
-    const wave = Math.sin(beat * Math.PI * 2);
-    this.stage.style.setProperty("--hat", (count ? 12 + 12 * wave : 22 * hatLift) + "deg");
-    this.stage.style.setProperty("--snare", (count ? 42 - 14 * wave : fill ? 55 : 28 * snareLift) + "deg");
-    this.stage.style.setProperty("--nod", (fill ? -8 : 3 * wave) + "deg");
+  play(plan: BarPlan | undefined, beat: number, now: number, audible: boolean, instrument: string | null): void {
+    if (!this.view || !this.visible || this.reduced.matches) return;
+    this.view.play(this.score, plan, beat, now, audible, (instrument ?? plan?.band.drums?.instrument) === "brushes");
   }
 }

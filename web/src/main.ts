@@ -1504,6 +1504,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     {
       onCommit: (plan, startBeat) => {
         committedPlans[Math.round(startBeat / c.beatsPerBar)] = plan;
+        june.commit(plan, (start) => transport.timeAt(startBeat + start));
         recorder?.bar(plan);
         updateSessionStatus();
         if (replay) {
@@ -1609,7 +1610,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     const nextPlan = committedPlans[k + 1];
     const beatInBar = Math.max(0, beat - k * c.beatsPerBar);
     const drumsAudible = !mutedParts.has("drums") && (!soloParts.size || soloParts.has("drums"));
-    june.play(plan, beatInBar, c.beatsPerBar, drumsAudible);
+    june.play(plan, beat, now, drumsAudible, cur.synth.sounding("drums"));
     const { next, anticipate } = upcomingChord(c, plan, beatInBar, nextPlan);
     const hitLevels: Partial<Record<Part, number>> = {};
     for (const p of plan?.lineup ?? PARTS) hitLevels[p] = cur.hits.level(p, now);
