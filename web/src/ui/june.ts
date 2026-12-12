@@ -23,8 +23,13 @@ export class June {
       .catch((error) => console.warn("June will use the still portrait", error));
   }
 
-  commit(plan: BarPlan, timeAt: (start: number) => number): void {
+  note(beat: number, pitch: number, vel: number): void {
+    this.score.expression.note(beat, pitch, vel);
+  }
+
+  commit(plan: BarPlan, startBeat: number, beats: number, timeAt: (start: number) => number): void {
     this.score.commit(plan.events, timeAt);
+    this.score.expression.commit(plan, startBeat, beats);
   }
 
   rest(): void {

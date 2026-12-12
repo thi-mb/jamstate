@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { type Object3D, Box3, Raycaster, Scene, Line3, MeshBasicMaterial, SkinnedMesh, Vector3 } from "three";
+import { type Object3D, Box3, Raycaster, Scene, Line3, Mesh, MeshBasicMaterial, SkinnedMesh, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it } from "vitest";
 import { loadChart, type ChartJSON } from "../src/core/chart";
@@ -118,6 +118,88 @@ describe("Musician hands", () => {
     expect(little).toBeGreaterThan(ring);
     pose(score, 0.32, 0.64, undefined, brushes);
     curls().forEach((q, i) => expect(q.angleTo(grip[i])).toBeLessThan(0.00001));
+  });
+});
+
+describe("June listening to the player", () => {
+  const plan = new Engine(loadChart(nightShift as ChartJSON), { seed: 9, countIn: 0 }).nextBar()!;
+  function phrase(shift = 0, vel = 95) {
+    const score = new JuneScore();
+    const events = [0, 0.66, 1, 1.66, 2].map((beat) => event(DRUM.hat, beat));
+    score.expression.commit({ ...plan, events }, 0, 4);
+    for (const { start } of events) {
+      score.expression.note(start + shift, 60, vel);
+      score.expression.note(start + shift + 0.18, 60, 0);
+    }
+    return score;
+  }
+
+  it("only reacts to sounded notes and rewards locking in with swung drums", () => {
+    const face = phrase().expression;
+    expect(face.sample(-0.1).listen).toBe(0);
+    expect(face.sample(0.6).listen).toBe(1);
+    expect(face.sample(0.99).pocket).toBe(0);
+    expect(face.sample(1.5).pocket).toBe(1);
+    expect(face.sample(2.5).groove).toBe(1);
+    expect(phrase(0.15).expression.sample(2.5).pocket).toBe(0);
+    expect(phrase(0, 45).expression.sample(2.5).groove).toBe(0);
+    // Rendering a previous beat after a seek doesn't carry a later reaction.
+    expect(face.sample(0.6)).toEqual(phrase().expression.sample(0.6));
+  });
+
+  it("waits for release and eases the nod away as the player comes back", () => {
+    const face = phrase().expression;
+    face.note(2.5, 70, 90);
+    expect(face.sample(4).reply).toBe(0);
+    face.note(4, 70, 0);
+    expect(face.sample(5.2).reply).toBe(1);
+    face.note(5.2, 65, 90);
+    expect(face.sample(5.2).reply).toBe(1);
+    expect(face.sample(5.7).reply).toBe(0);
+    face.note(6, 65, 0);
+    expect(face.sample(9).quiet).toBe(1);
+    expect(face.sample(12).quiet).toBe(0);
+  });
+
+  it("doesn't mistake count-in notes or one strummed chord for a phrase", () => {
+    const face = new JuneScore().expression;
+    face.commit({ ...plan, kind: "count_in" }, 0, 4);
+    face.note(1, 50, 95);
+    expect(face.sample(1.5).listen).toBe(0);
+    for (const [i, note] of [60, 64, 67, 71].entries()) {
+      face.note(4 + 0.03 * i, note, 96);
+      face.note(5, note, 0);
+    }
+    expect(face.sample(4.6).listen).toBe(1);
+    expect(face.sample(6.2).reply).toBe(0);
+  });
+
+  it("looks up before a fill, leans into it and releases across the bar line", () => {
+    const face = new JuneScore().expression;
+    face.commit({ ...plan, stingers: ["riser", "fill"] }, 0, 4);
+    face.commit(plan, 4, 4);
+    expect(face.sample(1).cue).toBe(0);
+    expect(face.sample(3).cue).toBe(1);
+    expect(face.sample(3.5)).toMatchObject({ tension: 1, fill: 1, release: 0 });
+    expect(face.sample(4.3)).toMatchObject({ fill: 0, release: 1 });
+  });
+
+  it("changes the face on the rig while the stick still hits its target, then resets", async () => {
+    const { scene, pose } = await loadRig();
+    const score = phrase();
+    score.commit([event(DRUM.hat, 1.25)], seconds);
+    const eye = scene.getObjectByName("LiveEyeL")!;
+    const smile = scene.getObjectByName("LiveSmile") as Mesh;
+    const lip = smile.geometry.getAttribute("position");
+    const initial = Array.from(lip.array);
+    pose(score, 1.25, 2.5, plan, false);
+    expect(eye.visible).toBe(false);
+    expect(Array.from(lip.array)).not.toEqual(initial);
+    const hand = scene.getObjectByName("LiveHandR")!;
+    expect(hand.localToWorld(new Vector3(0, 0.89, 0.042)).distanceTo(contacts.hat)).toBeLessThan(0.001);
+    pose(new JuneScore(), 0, 0);
+    expect(eye.visible).toBe(true);
+    expect(Array.from(lip.array)).toEqual(initial);
   });
 });
 

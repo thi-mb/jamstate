@@ -1083,6 +1083,7 @@ function playerNote(on: boolean, note: number, vel: number, audioTime?: number, 
   if (!audio || !session || session.replay) return;
   const beat = session.transport.beatAt(audioTime ?? audio.currentTime);
   session.recorder?.note(beat, note, on ? vel : 0);
+  june.note(beat, note, on ? vel : 0);
   fretboard.note(on, note, place);
   if (on) {
     held.get(note)?.();
@@ -1482,6 +1483,12 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   conductor.listening = replay ? (replay.listening?.length ? parseListening(replay.listening[0].groups) : { ...NO_LISTENING }) : { ...listening };
   const ctx = audio;
   const replayNotes = replay ? pairNotes(replay) : [];
+  const scheduledNote = (start: number, n: PlayedNote) => {
+    tracker.noteOn(start, n.note, n.vel);
+    tracker.noteOff(start + n.dur, n.note);
+    june.note(start, n.note, n.vel);
+    june.note(start + n.dur, n.note, 0);
+  };
   let mismatches = 0;
   let heardBand = startBand;
   let heardGenre = replay?.genre;
@@ -1504,7 +1511,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     {
       onCommit: (plan, startBeat) => {
         committedPlans[Math.round(startBeat / c.beatsPerBar)] = plan;
-        june.commit(plan, (start) => transport.timeAt(startBeat + start));
+        june.commit(plan, startBeat, c.beatsPerBar, (start) => transport.timeAt(startBeat + start));
         recorder?.bar(plan);
         updateSessionStatus();
         if (replay) {
@@ -1520,8 +1527,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
             if (n.start < startBeat || n.start >= startBeat + c.beatsPerBar) continue;
             // Notes heard from an instrument (audio input) were never sounded by the page; a replay doesn't either.
             if (replay.input?.kind !== "audio") transport.inject({ start: 0, dur: n.dur, note: n.note, vel: n.vel, part: "player" }, n.start);
-            tracker.noteOn(n.start, n.note, n.vel);
-            tracker.noteOff(n.start + n.dur, n.note);
+            scheduledNote(n.start, n);
           }
           return;
         }
@@ -1530,8 +1536,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
         if (!mode) return;
         for (const n of sim.play(plan, mode, c.beatsPerBar)) {
           transport.inject({ ...n, part: "player" }, startBeat + n.start);
-          tracker.noteOn(startBeat + n.start, n.note, n.vel);
-          tracker.noteOff(startBeat + n.start + n.dur, n.note);
+          scheduledNote(startBeat + n.start, n);
           recorder?.note(startBeat + n.start, n.note, n.vel);
           recorder?.note(startBeat + n.start + n.dur, n.note, 0);
         }
