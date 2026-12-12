@@ -1,6 +1,7 @@
 import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { BarPlan } from "../core/engine";
+import { musicianHand } from "./musician-hand";
 import { buildKit, contacts, paint } from "./june-kit";
 import { ease, JuneScore, type Hand, type Voice } from "./june-score";
 
@@ -55,7 +56,7 @@ function limb(mesh: T.Object3D, end: T.Object3D) {
   };
 }
 
-function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D) {
+function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, template: T.Group, material: T.Material) {
   const sign = side === "L" ? 1 : -1;
   const top = part("Upper" + side),
     lower = part("Lower" + side);
@@ -65,6 +66,8 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D) {
   const upper = limb(top, lower),
     forearm = limb(lower, joint),
     wrist = limb(joint, hand);
+  const fingers = musicianHand(template, side, material);
+  hand.add(fingers.model);
   const tools = implementsFor(hand);
   const ready = side === "L" ? new V(0.07, 2.2, 1.45) : new V(-0.13, 2.45, 1.63);
 
@@ -97,6 +100,15 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D) {
     const low = (voice?: Voice) => (voice === "snare" || voice === "stick" ? 1 : 0);
     const stroke = lift * (1 - 0.6 * blend(low(before?.voice), low(after?.voice), 1));
     tools(brushes, sign * (Math.min(1, stroke * 2.5 + settle) * 1.48 - thumbTilt));
+    // Pinch the fulcrum. The remaining fingers open progressively
+    // during the rebound and close again for the next stroke.
+    const release = Math.min(1, stroke * 1.7 + 0.25 * settle);
+    const gap = brushes ? 2 : 0;
+    fingers.pose("Thumb", 58, -32, -25, -6);
+    fingers.pose("Index", 78 - gap, 69, 58, 1);
+    fingers.pose("Middle", 79 - gap - 3 * release, 70 - 5 * release, 58 - 5 * release);
+    fingers.pose("Ring", 77 - gap - 6 * release, 70 - 11 * release, 59 - 8 * release, -1);
+    fingers.pose("Little", 67 - gap - 10 * release, 74 - 17 * release, 57 - 15 * release, -3);
     const pitch = raisedCue ? 0.95 : blend(from.pitch, to.pitch, idle.pitch) + 0.86 * stroke;
     const axis = new V(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
     tip.y += 1.17 * stroke;
@@ -111,18 +123,28 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D) {
     const z = x.clone().cross(axis);
     hand.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(x, axis, z));
     const palm = tip.addScaledVector(axis, -reach).addScaledVector(z, -0.042);
+    hand.position.copy(palm);
+    // Offset the wrist from the heel of the palm so the stick butt clears
+    // the forearm. Let the wrist drop farther when reaching out to a cymbal.
+    const outside = ease((sign * palm.x - 0.77) / 0.46);
+    const heel = palm
+      .clone()
+      .addScaledVector(x, -sign * 0.135)
+      .addScaledVector(axis, -0.058)
+      .addScaledVector(z, -0.058);
 
     // Two-link inverse kinematics. Elbow follows the outside of the knee.
     const start = body.localToWorld(shoulder.clone());
-    const ray = palm.clone().sub(start);
+    const towardWrist = new V(-sign * 0.24, -0.72 + 0.55 * outside, 0.65).normalize().applyQuaternion(hand.quaternion);
+    const hinge = heel.clone().addScaledVector(towardWrist, wrist.length);
+    const ray = hinge.clone().sub(start);
     const a = upper.length,
-      b = forearm.length + wrist.length;
+      b = forearm.length;
     const distance = T.MathUtils.clamp(ray.length(), Math.abs(a - b) + 0.002, a + b - 0.002);
     ray.normalize();
-    hand.position.copy(start).addScaledVector(ray, distance);
+    hinge.copy(start).addScaledVector(ray, distance);
     // Let the elbow drop beneath the wrist when reaching out to the ride
     // or crash. On the crossover, keep the forearm clear of the torso.
-    const outside = ease((sign * palm.x - 0.77) / 0.46);
     const pole = new V(sign * (1 - 0.55 * outside), -0.43 - 0.15 * stroke - 0.34 * outside, 0.16 - 0.69 * outside);
     pole.addScaledVector(ray, -ray.dot(pole)).normalize();
     const along = (a * a - b * b + distance * distance) / (2 * distance);
@@ -130,14 +152,14 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D) {
       .clone()
       .addScaledVector(ray, along)
       .addScaledVector(pole, Math.sqrt(Math.max(0, a * a - along * along)));
-    const hinge = elbow.clone().lerp(hand.position, forearm.length / b);
+
     upper.pose(start, elbow);
     forearm.pose(elbow, hinge);
-    wrist.pose(hinge, hand.position);
+    wrist.pose(hinge, heel);
   };
 }
 
-export function rig(model: T.Group) {
+export function rig(model: T.Group, handTemplate: T.Group) {
   const part = (name: string) => model.getObjectByName("Live" + name)!;
   const material = paint();
   model.traverse((o) => {
@@ -173,8 +195,8 @@ export function rig(model: T.Group) {
   model.add(neck);
   neck.attach(head);
   body.attach(neck);
-  const left = arm("L", part, body),
-    right = arm("R", part, body);
+  const left = arm("L", part, body, handTemplate, material),
+    right = arm("R", part, body, handTemplate, material);
   const feet = [part("FootR"), part("FootL")];
   const base = body.position.clone();
   return (score: JuneScore, now: number, beat: number, plan?: BarPlan, brushes = true) => {
@@ -215,9 +237,13 @@ export class JuneStage {
     canvas.setAttribute("aria-label", "June playing drums");
     const context = canvas.getContext("webgl2", { antialias: true, alpha: true });
     if (!context) throw new Error("WebGL 2 unavailable");
-    const { scene } = await new GLTFLoader().loadAsync(new URL("./art/june.glb", import.meta.url).href);
+    const loader = new GLTFLoader();
+    const [june, hand] = await Promise.all([
+      loader.loadAsync(new URL("./art/june.glb", import.meta.url).href),
+      loader.loadAsync(new URL("./art/musician-hand.glb", import.meta.url).href),
+    ]);
     const renderer = new T.WebGLRenderer({ canvas, context, alpha: true, antialias: true });
-    return new JuneStage(room, renderer, scene);
+    return new JuneStage(room, renderer, june.scene, hand.scene);
   }
 
   private scene = new T.Scene();
@@ -231,9 +257,10 @@ export class JuneStage {
     room: HTMLElement,
     private renderer: T.WebGLRenderer,
     model: T.Group,
+    handTemplate: T.Group,
   ) {
     this.scene.add(model);
-    this.drummer = rig(model);
+    this.drummer = rig(model, handTemplate);
     this.camera.position.set(0.52, 5.5, 13);
     this.camera.lookAt(0, 2.38, 1.24);
     const canvas = renderer.domElement;

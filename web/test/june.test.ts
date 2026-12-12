@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { Vector3 } from "three";
+import { Line3, MeshBasicMaterial, SkinnedMesh, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it } from "vitest";
 import { loadChart, type ChartJSON } from "../src/core/chart";
@@ -8,17 +8,77 @@ import { DRUM } from "../src/core/groove";
 import { Transport } from "../src/core/transport";
 import { contacts } from "../src/ui/june-kit";
 import { JuneScore } from "../src/ui/june-score";
+import { fingers, musicianHand } from "../src/ui/musician-hand";
 import { rig } from "../src/ui/june-stage";
 import nightShift from "../public/charts/night-shift.json";
 
 const event = (note: number, start: number, vel = 92) => ({ part: "drums" as const, note, start, vel, dur: 0.1 });
 const seconds = (t: number) => t;
 
-async function loadRig() {
-  const bytes = readFileSync("src/ui/art/june.glb");
+async function model(name: string) {
+  const bytes = readFileSync(`src/ui/art/${name}.glb`);
   const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
-  return { scene, pose: rig(scene) };
+  return scene;
 }
+
+async function loadRig() {
+  const scene = await model("june");
+  return { scene, pose: rig(scene, await model("musician-hand")) };
+}
+
+describe("Musician hands", () => {
+  it("deforms each fingertip independently and returns to the open pose", async () => {
+    const template = await model("musician-hand");
+    const material = new MeshBasicMaterial();
+    const left = musicianHand(template, "L", material);
+    const right = musicianHand(template, "R", material);
+    const skin = left.model.getObjectByName("Hand") as SkinnedMesh;
+    const other = right.model.getObjectByName("Hand") as SkinnedMesh;
+    const { skinIndex, skinWeight } = skin.geometry.attributes;
+    const tips = fingers.map((name) => {
+      const joint = skin.skeleton.bones.findIndex((b) => b.name === name + "3");
+      expect(joint).toBeGreaterThan(0);
+      expect(skin.skeleton.bones[joint]).not.toBe(other.skeleton.bones[joint]);
+      for (let i = 0; i < skinIndex.count; i++) {
+        if (skinIndex.getX(i) === joint && skinWeight.getX(i) > 0.999) return i;
+      }
+      throw new Error("No skinned tip for " + name);
+    });
+    function positions() {
+      left.model.updateMatrixWorld(true);
+      return tips.map((i) => skin.getVertexPosition(i, new Vector3()));
+    }
+    const open = positions();
+    for (const [i, name] of fingers.entries()) {
+      left.pose(name, 35, 40, 15, 5);
+      positions().forEach((p, j) => {
+        if (i === j) expect(p.distanceTo(open[j])).toBeGreaterThan(0.08);
+        else expect(p.distanceTo(open[j])).toBeLessThan(0.00001);
+      });
+      left.pose(name, 0, 0, 0);
+      expect(positions()[i].distanceTo(open[i])).toBeLessThan(0.00001);
+    }
+  });
+
+  it.each([true, false])("keeps the pinch steady and releases the trailing fingers on rebound (brushes %s)", async (brushes) => {
+    const { scene, pose } = await loadRig();
+    const score = new JuneScore();
+    score.commit([event(DRUM.hat, 0), event(DRUM.hat, 0.32, 120)], seconds);
+    const hand = scene.getObjectByName("LiveHandR")!;
+    const curls = () => fingers.map((name) => hand.getObjectByName(name + "1")!.quaternion.clone());
+    pose(score, 0, 0, undefined, brushes);
+    const grip = curls();
+    pose(score, 0.17, 0.34, undefined, brushes);
+    const [thumb, index, middle, ring, little] = curls().map((q, i) => q.angleTo(grip[i]));
+    expect(thumb).toBeLessThan(0.00001);
+    expect(index).toBeLessThan(0.00001);
+    expect(middle).toBeGreaterThan(0.01);
+    expect(ring).toBeGreaterThan(middle);
+    expect(little).toBeGreaterThan(ring);
+    pose(score, 0.32, 0.64, undefined, brushes);
+    curls().forEach((q, i) => expect(q.angleTo(grip[i])).toBeLessThan(0.00001));
+  });
+});
 
 describe("June's live drum part", () => {
   it("uses the same onsets as the audio sink through count-in, swing and tempo changes", () => {
@@ -161,6 +221,13 @@ describe("June's live drum part", () => {
         seen.add(hit.voice);
         pose(score, hit.time, (hit.time * plan.bpm) / 60, plan, false);
         const hand = scene.getObjectByName("LiveHand" + hit.hand)!;
+        const wrist = scene.getObjectByName("LiveWrist" + hit.hand)!;
+        const elbow = scene.getObjectByName("LiveLower" + hit.hand)!;
+        const butt = hand.localToWorld(new Vector3(0, -0.26, 0.042));
+        const forearm = new Line3(wrist.position, elbow.position);
+        const nearest = forearm.closestPointToPoint(butt, true, new Vector3());
+        // Allow the radius of the wrist plus the thickness of the stick.
+        expect(nearest.distanceTo(butt), hit.voice).toBeGreaterThan(0.12);
         const tip = hand.localToWorld(new Vector3(0, 0.89, 0.042));
         expect(tip.distanceTo(contacts[hit.voice]), hit.voice + " " + hit.hand + " bar " + i).toBeLessThan(0.001);
       }
