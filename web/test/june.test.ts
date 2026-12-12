@@ -206,6 +206,37 @@ describe("June's live drum part", () => {
     }
   });
 
+  it.each([DRUM.ride, DRUM.bell])("carries the wrist in line with the forearm through cymbal %i rebounds", async (note) => {
+    const { scene, pose } = await loadRig();
+    const score = new JuneScore();
+    score.commit([event(DRUM.hat, 0), event(note, 0.5, 67), event(note, 1, 120), event(DRUM.hat, 1.5)], seconds);
+    const elbow = scene.getObjectByName("LiveLowerR")!;
+    const wrist = scene.getObjectByName("LiveWristR")!;
+    const hand = scene.getObjectByName("LiveHandR")!;
+    const length = elbow.position.distanceTo(wrist.position);
+    const surface = contacts[note === DRUM.ride ? "ride" : "bell"];
+    let gripMin = Infinity,
+      gripMax = -Infinity,
+      lift = 0;
+    for (let i = 0; i <= 180; i++) {
+      const time = i / 120;
+      pose(score, time, time * 2, undefined, false);
+      const arm = wrist.position.clone().sub(elbow.position);
+      expect(arm.length()).toBeCloseTo(length, 5);
+      if (time < 0.5 || time > 1) continue;
+      // Measure the visible bend to the grip, independent of local bone axes.
+      const grip = hand.position.clone().sub(wrist.position);
+      expect(arm.angleTo(grip)).toBeLessThan(Math.PI / 6);
+      const tip = hand.localToWorld(new Vector3(0, 0.89, 0.042));
+      if (time === 0.5 || time === 1) expect(tip.distanceTo(surface)).toBeLessThan(0.001);
+      gripMin = Math.min(gripMin, hand.position.y);
+      gripMax = Math.max(gripMax, hand.position.y);
+      lift = Math.max(lift, tip.y - surface.y);
+    }
+    expect(lift).toBeGreaterThan(0.3);
+    expect(gripMax - gripMin).toBeLessThan(0.35 * lift);
+  });
+
   it("reaches the ride, tom fill, and chorus crash on Night Shift", async () => {
     const chart = loadChart(nightShift as ChartJSON);
     const engine = new Engine(chart, { seed: 4, countIn: 0 });
