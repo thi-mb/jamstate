@@ -8,13 +8,12 @@
   background: #222f39;
   color: #fff0d5;
 }
-.june { margin: 0; position: relative; overflow: hidden; background: #233543; }
-.june-scene { display: grid; height: 100%; align-items: end; }
-.june-scene svg { width: 100%; display: block; }
-.arm-hat { transform-origin: 308px 309px; transform: rotate(var(--hat, 12deg)); }
-.arm-snare { transform-origin: 502px 309px; transform: rotate(var(--snare, 53deg)); }
-.june-head { transform-origin: 411px 170px; transform: rotate(var(--nod, -6deg)); }
-.june figcaption { position: absolute; left: 4.5%; bottom: 8%; display: grid; color: #ffe6b5; font: italic bold clamp(44px, 6.2vw, 95px)/.95 Georgia, serif; letter-spacing: -.08em; text-shadow: 0 2px 1px #27303d; }
+.june { margin: 0; position: relative; overflow: hidden; background: #191728; align-content: center; }
+.june-scene { width: 100%; aspect-ratio: 16/9; background: url("./art/cat-room.svg") center/cover; }
+.june-scene:empty, .june-scene:has(canvas[hidden]) { background-image: url("./art/june.webp"); }
+.june-scene canvas { display: block; width: 100%; height: 100%; }
+.june-scene canvas[hidden] { display: none; }
+.june figcaption { position: absolute; left: 4.5%; bottom: 8%; display: grid; color: #ffe6b5; font: italic bold clamp(30px, 4.2vw, 74px)/.95 Georgia, serif; letter-spacing: -.08em; text-shadow: 0 2px 1px #27303d; }
 .june figcaption span, .room-chart h2 { font: 700 10px/1.5 system-ui,sans-serif; text-transform: uppercase; letter-spacing: .2em; }
 .room-chart { padding: clamp(14px,2.2vw,36px); align-self: center; }
 .room-chart h2 { color: #efae83; margin: 0 0 20px; }
@@ -30,7 +29,4 @@
   .room-chart h2 { margin-bottom: 8px; }
   .room-music { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .room-chart .hero-chords { margin: 0; padding: 0; border: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .june-head, .arm-snare, .arm-hat { transform: none; }
 }
