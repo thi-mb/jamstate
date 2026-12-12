@@ -5,6 +5,7 @@ blender -b art/june/blender/june-session.blend -P art/june/blender/export-live.p
 Batch the rigid parts of the approved seated model by joint. The live player
 adds its own kit and sticks. Vertex colours keep each part to one draw call.
 """
+from math import cos, pi, sin
 from pathlib import Path
 import bpy
 from mathutils import Matrix, Vector
@@ -86,9 +87,30 @@ for obj in actor.children_recursive:
     transform = (Matrix.Translation(-pivots[name])
                  @ Matrix.Scale(1/scale, 4) @ obj.matrix_world)
     start = len(verts)
-    verts.extend(transform @ v.co for v in mesh.vertices)
-    faces.extend(tuple(start+j for j in f.vertices) for f in mesh.polygons)
-    colors.extend([tuple(obj.active_material.diffuse_color)] * len(mesh.vertices))
+    if obj.name in ("Wrist", "Wrist.001"):
+        # The wrist pivots on a sphere at z=0. Round the other end into the
+        # moving hand, keeping the forearm taper through the joint.
+        length = max(v.co.z for v in mesh.vertices)
+        rings = [(0, .088), (length-.02, .077), (length, .073),
+                 (length+.022, .055), (length+.032, .03)]
+        for j, (z, radius) in enumerate(rings):
+            row = len(verts)
+            for i in range(32):
+                angle = i*pi/16
+                verts.append(transform @ Vector((radius*cos(angle), radius*sin(angle), z)))
+                if j:
+                    a, b = row+i, row+(i+1)%32
+                    faces.append((a-32, b-32, b, a))
+        faces.append(tuple(range(row, row+32)))
+    else:
+        verts.extend(transform @ v.co for v in mesh.vertices)
+        for f in mesh.polygons:
+            # The wrist sphere closes the forearm. Its internal flat cap
+            # would otherwise leave a bright band in the smoothed normals.
+            if obj.name.startswith("Forearm") and len(f.vertices) > 4 and f.center.z > 0:
+                continue
+            faces.append(tuple(start+j for j in f.vertices))
+    colors.extend([tuple(obj.active_material.diffuse_color)] * (len(verts)-start))
     evaluated.to_mesh_clear()
 
 bpy.ops.object.select_all(action="DESELECT")

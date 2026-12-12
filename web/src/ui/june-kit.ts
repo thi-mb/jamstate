@@ -23,7 +23,7 @@ export const contacts: Record<Voice, T.Vector3> = {
   pedalHat: pads.hat,
   openHat: at(pads.hat, -0.35, 0.053, 0.24),
   crash: at(pads.crash, -0.32, 0.018, 0.31),
-  ride: at(pads.ride, 0.31, 0.025, 0.29),
+  ride: at(pads.ride, -0.04, 0.025, 0.42),
   bell: at(pads.ride, 0.078, 0.112, 0.04),
 };
 
