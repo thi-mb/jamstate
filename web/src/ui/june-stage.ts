@@ -90,7 +90,7 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
   // Local wrist attachments keep the butt clear as the grip rotates.
   const gripHeel = new V(-sign * 0.135, -0.058, -0.058);
   const rideHeel = new V(-sign * 0.108, -0.082, -0.044);
-  const ridePole = new V(0.32, -0.78, 0.72);
+  const ridePole = new V(-0.12, -1, -0.085);
   const cue = new V(1.6, 3.69, 1.38);
 
   // Horizontal heading and pitch are independent. A change of target turns
@@ -99,7 +99,8 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
     if (!voice) return { yaw: -sign * 1.04, pitch: -0.22 };
     const contact = contacts[voice];
     if (voice === "hat" || voice === "openHat") return { yaw: 1.19, pitch: -0.43 };
-    if (voice === "ride" || voice === "bell") return { yaw: -1.02, pitch: -0.16 };
+    if (voice === "ride") return { yaw: -0.8, pitch: -0.115 };
+    if (voice === "bell") return { yaw: -0.71, pitch: -0.14 };
     if (voice === "snare" || voice === "stick") return { yaw: -sign * 1.03, pitch: -0.31 };
     return { yaw: Math.atan2(contact.x - sign * 0.88, Math.max(0.32, contact.z - 1)), pitch: voice === "crash" ? -0.15 : -0.68 };
   }
@@ -117,11 +118,15 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
     const blend = (a: number, b: number, c: number) => T.MathUtils.lerp(T.MathUtils.lerp(a, b, mix), c, settle);
     const riding = (voice?: Voice) => (voice === "ride" || voice === "bell" ? 1 : 0);
     const ride = blend(riding(before?.voice), riding(after?.voice), 0);
+    // Sweep around the front of the kit so the closer ride target doesn't
+    // fold the arm against the shoulder on a change from the hi-hat.
+    const travel = 4 * ride * (1 - ride);
+    tip.z += 0.6 * travel;
     const yaw = raisedCue ? 1.17 : blend(from.yaw, to.yaw, idle.yaw);
     // Keep the backbeat low so the right stick can pass above it.
     const low = (voice?: Voice) => (voice === "snare" || voice === "stick" ? 1 : 0);
     const stroke = lift * (1 - 0.6 * blend(low(before?.voice), low(after?.voice), 1));
-    const tilt = thumbTilt + 0.12 * ride;
+    const tilt = thumbTilt + 0.19 * ride;
     tools(brushes, sign * (Math.min(1, stroke * 2.5 + settle) * 1.48 - tilt));
     // Pinch the fulcrum. The remaining fingers open progressively
     // during the rebound and close again for the next stroke.
@@ -136,6 +141,9 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
     const pitch = raisedCue ? 0.95 : blend(from.pitch, to.pitch, idle.pitch) + (0.86 - 0.24 * ride) * stroke;
     const axis = new V(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
     tip.y += (1.17 - 0.49 * ride) * stroke;
+    // Even a quiet fill has to clear the rim on the way up from the floor tom.
+    const clearance = contacts.ride.y + 0.14 * travel;
+    tip.y += ease(ride / 0.44) * Math.max(0, clearance - tip.y);
 
     // Local +Y runs along the stick and +Z points out of the palm. Project
     // gravity into the grip plane, then allow a small mirrored thumb tilt.
@@ -152,8 +160,8 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
 
     const outside = ease((sign * palm.x - 0.77) / 0.46);
     const start = body.localToWorld(shoulder.clone());
-    // Tuck the elbow alongside the ribs on the ride. Keep it out of the
-    // torso on the crossover, blending through fills just like the stick.
+    // Keep the ride elbow back beside the hip, outside the knee.
+    // Blend into the crossover as the hand travels across the kit.
     const pole = new V(sign * (1 - 0.55 * outside), -0.43 - 0.15 * stroke - 0.34 * outside, 0.16 - 0.69 * outside);
     pole.lerp(ridePole, ride);
 

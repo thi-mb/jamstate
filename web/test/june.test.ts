@@ -210,6 +210,7 @@ describe("June's live drum part", () => {
     const { scene, pose } = await loadRig();
     const score = new JuneScore();
     score.commit([event(DRUM.hat, 0), event(note, 0.5, 67), event(note, 1, 120), event(DRUM.hat, 1.5)], seconds);
+    const shoulder = scene.getObjectByName("LiveUpperR")!;
     const elbow = scene.getObjectByName("LiveLowerR")!;
     const wrist = scene.getObjectByName("LiveWristR")!;
     const hand = scene.getObjectByName("LiveHandR")!;
@@ -218,12 +219,19 @@ describe("June's live drum part", () => {
     let gripMin = Infinity,
       gripMax = -Infinity,
       lift = 0;
+    const lastElbow = elbow.position.clone();
     for (let i = 0; i <= 180; i++) {
       const time = i / 120;
       pose(score, time, time * 2, undefined, false);
+      // No sudden elbow flip as the stick crosses between cymbals.
+      if (i > 0) expect(elbow.position.distanceTo(lastElbow)).toBeLessThan(0.15);
+      lastElbow.copy(elbow.position);
       const arm = wrist.position.clone().sub(elbow.position);
       expect(arm.length()).toBeCloseTo(length, 5);
       if (time < 0.5 || time > 1) continue;
+      // The elbow stays outside the shoulder and behind the wrist.
+      expect(elbow.position.x).toBeLessThan(shoulder.position.x - 0.3);
+      expect(elbow.position.z).toBeLessThan(wrist.position.z - 0.08);
       // Measure the visible bend to the grip, independent of local bone axes.
       const grip = hand.position.clone().sub(wrist.position);
       expect(arm.angleTo(grip)).toBeLessThan(Math.PI / 6);
@@ -235,6 +243,19 @@ describe("June's live drum part", () => {
     }
     expect(lift).toBeGreaterThan(0.3);
     expect(gripMax - gripMin).toBeLessThan(0.35 * lift);
+  });
+
+  it("clears the ride during a quiet floor tom fill in both directions", async () => {
+    const { scene, pose } = await loadRig();
+    const score = new JuneScore();
+    score.commit([event(DRUM.tomLo, 0, 40), event(DRUM.ride, 0.45, 40), event(DRUM.tomLo, 0.9, 40)], seconds);
+    const hand = scene.getObjectByName("LiveHandR")!;
+    for (let i = 0; i <= 108; i++) {
+      const time = i / 120;
+      pose(score, time, time * 2, undefined, false);
+      const tip = hand.localToWorld(new Vector3(0, 0.89, 0.042));
+      if (Math.hypot(tip.x + 2.25, tip.z - 1.39) < 0.69) expect(tip.y).toBeGreaterThanOrEqual(contacts.ride.y - 0.001);
+    }
   });
 
   it("reaches the ride, tom fill, and chorus crash on Night Shift", async () => {

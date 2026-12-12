@@ -105,10 +105,13 @@ for obj in actor.children_recursive:
     else:
         verts.extend(transform @ v.co for v in mesh.vertices)
         for f in mesh.polygons:
-            # The wrist sphere closes the forearm. Its internal flat cap
-            # would otherwise leave a bright band in the smoothed normals.
-            if obj.name.startswith("Forearm") and len(f.vertices) > 4 and f.center.z > 0:
-                continue
+            # The elbow and wrist spheres close these ends. Internal caps
+            # pull the smoothed normals inward and leave rings at the joints.
+            if len(f.vertices) > 4:
+                if obj.name.startswith("Forearm"):
+                    continue
+                if obj.name.startswith("Upper arm") and f.center.z > 0:
+                    continue
             faces.append(tuple(start+j for j in f.vertices))
     colors.extend([tuple(obj.active_material.diffuse_color)] * (len(verts)-start))
     evaluated.to_mesh_clear()
