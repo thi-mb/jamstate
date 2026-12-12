@@ -1,3 +1,4 @@
+import { JuneExpression, ease } from "./june-expression";
 import { DRUM } from "../core/groove";
 import type { NoteEvent } from "../core/types";
 
@@ -7,15 +8,11 @@ export type Stroke = { voice: Voice; time: number; force: number; hand?: Hand };
 const voices = new Map<number, Voice>(Object.entries(DRUM).map(([voice, note]) => [note, voice as Voice]));
 const timekeepers: Voice[] = ["hat", "openHat", "ride", "bell"];
 const opposite = (side: Hand): Hand => (side === "L" ? "R" : "L");
-export function ease(t: number): number {
-  t = Math.max(0, Math.min(1, t));
-  return t * t * (3 - 2 * t);
-}
-
 // In seconds on the audio clock. Keep the windup across bar lines, including
 // notes that humanization pulled just ahead of a downbeat.
 export class JuneScore {
   strokes: Stroke[] = [];
+  readonly expression = new JuneExpression();
 
   commit(events: NoteEvent[], timeAt: (start: number) => number): void {
     // At 40 BPM the next bar can commit 1.6 s early. Keep the full

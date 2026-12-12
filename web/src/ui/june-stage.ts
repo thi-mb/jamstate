@@ -3,7 +3,8 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { BarPlan } from "../core/engine";
 import { musicianHand } from "./musician-hand";
 import { buildKit, contacts, paint } from "./june-kit";
-import { ease, JuneScore, type Hand, type Voice } from "./june-score";
+import { ease } from "./june-expression";
+import { JuneScore, type Hand, type Voice } from "./june-score";
 
 const V = T.Vector3;
 const down = new V(0, -1, 0);
@@ -93,7 +94,11 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
   const lead = { heel: new V(-0.116, -0.1, -0.047), roll: 0, align: 0.92 };
   const crossover = { heel: new V(-0.098, -0.1, -0.04), roll: 0.26, align: 0.92 };
   const thumbUp = { heel: new V(-0.08, -0.092, -0.091), roll: 1.3, align: 1 };
-  const snare = { heel: side === "L" ? new V(-0.128, -0.086, -0.066) : lead.heel, roll: 0.58, align: side === "L" ? 0.75 : lead.align };
+  const snare = {
+    heel: side === "L" ? new V(-0.128, -0.086, -0.066) : lead.heel,
+    roll: 0.58,
+    align: side === "L" ? 0.75 : lead.align,
+  };
   const floorTom = { ...neutral, align: 0.72 };
   function grip(voice?: Voice) {
     if (!voice) return neutral;
@@ -221,17 +226,29 @@ export function rig(model: T.Group, handTemplate: T.Group) {
     head.attach(brow);
     head.attach(hoop);
     const top = lid.position.y;
-    return (closed: number, upbeat: number, sway: number) => {
+    const left = side === "L";
+    return (closed: number, lift: number, pinch: number, sway: number) => {
       lid.position.y = top - 0.062 * closed;
       eye.scale.y = Math.max(0.01, 1 - closed);
       eye.visible = closed < 0.96;
-      brow.position.y = upbeat * (side === "L" ? 0.027 : 0.015) - 0.014 * closed;
+      // Brows share the head pivot. Turn them inward and offset the raised
+      // one a little more so June keeps her crooked, questioning look.
+      brow.position.y = lift * (left ? 0.058 : 0.024) - 0.014 * closed - (left ? 0.06 : 0.033) * pinch;
+      brow.rotation.z = (left ? 0.15 : -0.13) * pinch;
       hoop.rotation.x = 0.16 * sway;
       hoop.rotation.z = 0.09 * sway;
     };
   });
   head.attach(hair);
   head.attach(smile);
+  // Bend the corners of the drawn mouth through a straight line without
+  // collapsing the thickness of the stroke when her expression reverses.
+  const lip = (smile as T.Mesh).geometry.getAttribute("position");
+  const corners = Array.from({ length: lip.count }, (_, i) => ({
+    y: lip.getY(i),
+    bend: 2.45 * (lip.getX(i) - 0.025) ** 2,
+  }));
+  let lastPinch = 0;
   const neck = new T.Group();
   neck.position.copy(head.position).y -= 0.4;
   model.add(neck);
@@ -244,25 +261,52 @@ export function rig(model: T.Group, handTemplate: T.Group) {
   return (score: JuneScore, now: number, beat: number, plan?: BarPlan, brushes = true) => {
     const playing = !!plan;
     const count = plan?.kind === "count_in";
-    const energy = playing ? 0.55 + 0.15 * plan.level : 0;
+    const face = score.expression.sample(beat);
     const phase = beat * Math.PI * 2;
+    const breath = Math.sin(now * 1.65);
+    const energy = playing ? (0.38 + 0.19 * plan.level + 0.14 * face.pocket) * (1 - 0.42 * face.quiet) : 0;
     const sway = Math.sin(phase / 4) * energy;
-    const down = (0.5 + 0.5 * Math.cos(phase - 0.62)) * energy;
-    const accent = plan?.kind === "ending" || plan?.stingers.includes("fill") || plan?.solo?.part === "drums";
-    const pulse = playing ? Math.sin(phase - 0.86) * energy : 0;
+    const time = plan?.feel === "half_time" ? phase / 2 : phase;
+    const pulse = Math.sin(time - 0.86) * energy;
+    const subdivision = plan?.feel === "double_time" ? 0.12 * Math.cos(2 * phase - 0.62) : 0;
+    const down = (0.5 + 0.5 * Math.cos(time - 0.62) + subdivision) * energy + 0.35 * face.accent;
+    const attention = Math.max(count ? 1 : 0, face.cue, face.listen, face.reply);
+    const pinch = Math.max(face.groove, 0.68 * face.fill, 0.5 * face.tension);
+    const grin = Math.max(face.reply, 0.85 * face.pocket, 0.72 * face.release) * (1 - pinch);
+    const lean = face.tension + 0.65 * face.fill;
     body.position.copy(base);
-    body.position.y += 0.022 * Math.sin(beat * 1.3) - 0.041 * down;
-    body.rotation.set(0.057 * down, -0.061 * sway, 0.037 * sway);
-    neck.rotation.set(
-      0.065 + 0.154 * down + (accent ? 0.09 : 0),
-      -0.19 + (count ? 0 : 0.24 * sway),
-      0.081 + 0.09 * sway + 0.054 * Math.sin(phase / 2) * energy,
+    body.position.y += 0.022 * breath - 0.041 * down + 0.035 * face.release;
+    body.rotation.set(
+      0.057 * down + 0.04 * lean - 0.044 * face.groove,
+      -0.061 * sway,
+      0.037 * sway + 0.023 * pulse + 0.022 * face.groove,
     );
-    hair.rotation.x = -0.042 * pulse;
+    // Look up to the player before a change, then follow through on the
+    // downbeat. Keep a smaller nod while making eye contact.
+    const nod = 0.154 * down + 0.094 * lean - 0.135 * face.groove;
+    neck.rotation.set(
+      0.065 + nod * (1 - 0.73 * attention) - 0.245 * attention - 0.08 * face.release,
+      -0.19 + 0.24 * sway * (1 - attention) - 0.16 * face.fill + 0.11 * face.groove,
+      0.081 +
+        (0.09 * sway + 0.054 * Math.sin(phase / 2) * energy) * (1 - attention) +
+        0.13 * attention -
+        0.15 * face.groove +
+        0.07 * grin,
+    );
+    hair.rotation.x = -0.042 * pulse + 0.055 * face.accent;
     const blink = playing ? 1 - ease(Math.abs((now % 3.71) - 1.8) / 0.112) : 0;
-    const groove = playing && !count ? ease((Math.cos(phase / 8) - 0.84) / 0.12) : 0;
-    for (const eye of eyes) eye(Math.max(blink, groove), count ? 1 : -pulse, pulse);
-    smile.scale.x = 1 + 0.12 * groove + 0.065 * sway;
+    const squint = Math.max(pinch, 0.56 * face.release) * (1 - attention);
+    const lift = Math.max(attention, grin) - 0.22 * pulse;
+    const swing = energy * Math.sin(time - 1.4) + face.accent * 0.38;
+    eyes[0](Math.max(blink, squint), lift, pinch, swing);
+    eyes[1](Math.max(blink, 0.86 * squint), lift, pinch, swing);
+    smile.scale.set(1 + 0.19 * grin - 0.28 * pinch, 1 + 0.42 * grin, 1);
+    if (pinch !== lastPinch) {
+      for (let i = 0; i < lip.count; i++) lip.setY(i, corners[i].y - corners[i].bend * pinch);
+      lip.needsUpdate = true;
+      lastPinch = pinch;
+    }
+    smile.rotation.z = 0.105 * grin - 0.15 * pinch;
     for (const [i, voice] of (["kick", "pedalHat"] as const).entries()) {
       const next = score.strokes.find((h) => h.voice === voice && h.time > now);
       const lead = (next?.time ?? Infinity) - now;

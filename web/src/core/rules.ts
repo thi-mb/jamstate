@@ -270,7 +270,10 @@ export class RuleLeader {
     const has = (p: Part) => ctx.layers.includes(p);
     // Phrasing (v0.3): a short gap after playing is a breath, or room left for
     // the band to answer. Keep the mood and fill the gap instead of dropping out.
-    if (ph && mood === "silent" && ph.state === "breathing" && prev !== "silent") {
+    // Alternating one-bar calls and rests leave a two-bar decision window
+    // half full. Answer the gap even when the preceding call was energetic.
+    const answering = ph?.call_response && ph.gap_bars === 1 && !ctx.trading && has("drums");
+    if (ph?.state === "breathing" && (mood === "silent" || answering) && prev !== "silent") {
       this.mood = prev;
       // Trading phrases: answer in the gap. A plain breath: hold and wait.
       return ph.call_response && has("drums") ? [{ move: "fire_stinger", stinger: "fill", reason: "Answering in your gap" }] : [];
