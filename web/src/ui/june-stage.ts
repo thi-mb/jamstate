@@ -5,8 +5,9 @@ import { buildKit, contacts, paint } from "./june-kit";
 import { ease, JuneScore, type Hand, type Voice } from "./june-score";
 
 const V = T.Vector3;
-const front = new V(0, 0, 1);
+const down = new V(0, -1, 0);
 const reach = 0.89;
+const thumbTilt = 0.43;
 const empty = new JuneScore();
 
 function implementsFor(hand: T.Object3D) {
@@ -32,7 +33,10 @@ function implementsFor(hand: T.Object3D) {
   brush.add(new T.LineSegments(geometry, new T.LineBasicMaterial({ color: 0x625063 })));
   stick.position.z = brush.position.z = 0.042;
   hand.add(stick, brush);
-  return (useBrush: boolean) => {
+  return (useBrush: boolean, spread: number) => {
+    // Roll the brush in the grip so the fan lies flat at contact and
+    // opens toward the audience on a lift, without rolling the wrist.
+    brush.rotation.y = spread;
     brush.visible = useBrush;
     stick.visible = !useBrush;
   };
@@ -62,27 +66,48 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D) {
     forearm = limb(lower, joint),
     wrist = limb(joint, hand);
   const tools = implementsFor(hand);
-  const rest = side === "L" ? new V(1.56, 3.74, 1.32) : new V(-0.06, 2.26, 1.82);
-  const idle = side === "L" ? new V(0.31, 0.95, 0.12).normalize() : new V(0.76, -0.36, 0.41).normalize();
+  const ready = side === "L" ? new V(0.07, 2.2, 1.45) : new V(-0.13, 2.45, 1.63);
 
+  const cue = new V(1.6, 3.69, 1.38);
+
+  // Horizontal heading and pitch are independent. A change of target turns
+  // through the front of the kit rather than turning the grip inside out.
   function aim(voice?: Voice) {
-    if (!voice) return idle;
+    if (!voice) return { yaw: -sign * 1.04, pitch: -0.22 };
     const contact = contacts[voice];
-    const palm = new V(sign * 0.88, Math.max(2.46, contact.y + 0.33), 1.15);
-    return contact.clone().sub(palm).normalize();
+    if (voice === "hat" || voice === "openHat") return { yaw: 1.19, pitch: -0.43 };
+    if (voice === "ride" || voice === "bell") return { yaw: -0.94, pitch: -0.29 };
+    if (voice === "snare" || voice === "stick") return { yaw: -sign * 1.03, pitch: -0.31 };
+    return { yaw: Math.atan2(contact.x - sign * 0.88, Math.max(0.32, contact.z - 1)), pitch: voice === "crash" ? -0.15 : -0.68 };
   }
   return (score: JuneScore, now: number, brushes: boolean) => {
-    tools(brushes);
     const { before, after, mix, lift, settle } = score.hand(side, now);
+    const raisedCue = side === "L" && score.strokes.length === 0;
+    const rest = raisedCue ? cue : ready;
     const tip = (before ? contacts[before.voice] : rest)
       .clone()
       .lerp(after ? contacts[after.voice] : rest, mix)
       .lerp(rest, settle);
-    const axis = aim(before?.voice).clone().lerp(aim(after?.voice), mix).lerp(idle, settle);
-    axis.y += lift * 1.18;
-    axis.normalize();
-    tip.y += lift * 1.17;
-    const x = axis.clone().cross(front).normalize();
+    const from = aim(before?.voice),
+      to = aim(after?.voice),
+      idle = aim();
+    const blend = (a: number, b: number, c: number) => T.MathUtils.lerp(T.MathUtils.lerp(a, b, mix), c, settle);
+    const yaw = raisedCue ? 1.17 : blend(from.yaw, to.yaw, idle.yaw);
+    // Keep the backbeat low so the right stick can pass above it.
+    const low = (voice?: Voice) => (voice === "snare" || voice === "stick" ? 1 : 0);
+    const stroke = lift * (1 - 0.6 * blend(low(before?.voice), low(after?.voice), 1));
+    tools(brushes, sign * (Math.min(1, stroke * 2.5 + settle) * 1.48 - thumbTilt));
+    const pitch = raisedCue ? 0.95 : blend(from.pitch, to.pitch, idle.pitch) + 0.86 * stroke;
+    const axis = new V(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+    tip.y += 1.17 * stroke;
+
+    // Local +Y runs along the stick and +Z points out of the palm. Project
+    // gravity into the grip plane, then allow a small mirrored thumb tilt.
+    const x = axis
+      .clone()
+      .cross(down)
+      .normalize()
+      .applyAxisAngle(axis, sign * thumbTilt);
     const z = x.clone().cross(axis);
     hand.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(x, axis, z));
     const palm = tip.addScaledVector(axis, -reach).addScaledVector(z, -0.042);
@@ -95,7 +120,10 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D) {
     const distance = T.MathUtils.clamp(ray.length(), Math.abs(a - b) + 0.002, a + b - 0.002);
     ray.normalize();
     hand.position.copy(start).addScaledVector(ray, distance);
-    const pole = new V(sign, -0.42 - 0.42 * lift - 0.43 * settle, -0.15);
+    // Let the elbow drop beneath the wrist when reaching out to the ride
+    // or crash. On the crossover, keep the forearm clear of the torso.
+    const outside = ease((sign * palm.x - 0.77) / 0.46);
+    const pole = new V(sign * (1 - 0.55 * outside), -0.43 - 0.15 * stroke - 0.34 * outside, 0.16 - 0.69 * outside);
     pole.addScaledVector(ray, -ray.dot(pole)).normalize();
     const along = (a * a - b * b + distance * distance) / (2 * distance);
     const elbow = start

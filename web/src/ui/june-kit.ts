@@ -11,17 +11,17 @@ const pads = {
   tomMid: new V(0.44, 1.84, 2.24),
   tomLo: new V(-1.65, 1.8, 1.85),
   clap: new V(1.26, 1.72, 2.02),
-  hat: new V(1.73, 2.18, 1.26),
+  hat: new V(1.53, 2.39, 1.21),
   crash: new V(2.24, 3.01, 0.78),
-  ride: new V(-2.25, 2.69, 0.98),
+  ride: new V(-2.25, 2.53, 1.39),
 };
 const at = (p: T.Vector3, x: number, y: number, z: number) => p.clone().add(new V(x, y, z));
 export const contacts: Record<Voice, T.Vector3> = {
   ...pads,
   stick: at(pads.snare, -0.37, 0.02, 0.16),
-  hat: at(pads.hat, -0.24, 0.023, 0.24),
+  hat: at(pads.hat, -0.35, 0.023, 0.24),
   pedalHat: pads.hat,
-  openHat: at(pads.hat, -0.24, 0.053, 0.24),
+  openHat: at(pads.hat, -0.35, 0.053, 0.24),
   crash: at(pads.crash, -0.32, 0.018, 0.31),
   ride: at(pads.ride, 0.31, 0.025, 0.29),
   bell: at(pads.ride, 0.078, 0.112, 0.04),

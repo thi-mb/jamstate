@@ -14,6 +14,12 @@ import nightShift from "../public/charts/night-shift.json";
 const event = (note: number, start: number, vel = 92) => ({ part: "drums" as const, note, start, vel, dur: 0.1 });
 const seconds = (t: number) => t;
 
+async function loadRig() {
+  const bytes = readFileSync("src/ui/art/june.glb");
+  const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+  return { scene, pose: rig(scene) };
+}
+
 describe("June's live drum part", () => {
   it("uses the same onsets as the audio sink through count-in, swing and tempo changes", () => {
     const engine = new Engine(loadChart(nightShift as ChartJSON), { seed: 19, countIn: 1 });
@@ -50,10 +56,10 @@ describe("June's live drum part", () => {
     const score = new JuneScore();
     score.commit([event(DRUM.hat, 3.7)], seconds);
     score.commit([event(DRUM.hat, -0.02), { ...event(42, 0.1), part: "bass" }], (t) => 4 + t);
-    expect(score.hand("L", 3.83).lift).toBeGreaterThan(0);
-    expect(score.hand("L", 3.98).lift).toBe(0);
+    expect(score.hand("R", 3.83).lift).toBeGreaterThan(0);
+    expect(score.hand("R", 3.98).lift).toBe(0);
     expect(score.strokes).toHaveLength(2);
-    expect(score.hand("L", 40).settle).toBe(1);
+    expect(score.hand("R", 40).settle).toBe(1);
   });
 
   it("separates hands, doubles layered hits, and gives the pedals independent events", () => {
@@ -73,22 +79,78 @@ describe("June's live drum part", () => {
       [0, 0.125, 0.25, 0.375].map((t) => event(DRUM.snare, t)),
       seconds,
     );
-    expect(score.strokes.map((h) => h.hand)).toEqual(["R", "L", "R", "L"]);
+    expect(score.strokes.map((h) => h.hand)).toEqual(["L", "R", "L", "R"]);
     const lift = (vel: number) => {
       const single = new JuneScore();
       single.commit([event(DRUM.snare, 1, vel)], seconds);
-      return single.hand("R", 0.86).lift;
+      return single.hand("L", 0.86).lift;
     };
     expect(lift(113)).toBeGreaterThan(lift(30));
+  });
+
+  it.each([DRUM.hat, DRUM.openHat, DRUM.ride, DRUM.bell])("keeps cymbal %i in the right hand over the backbeat", (note) => {
+    const score = new JuneScore();
+    score.commit(
+      [
+        event(DRUM.snare, 0),
+        event(note, 0.004),
+        event(DRUM.snare, 0.12),
+        event(note, 0.125),
+        event(DRUM.stick, 0.25),
+        event(note, 0.25),
+      ],
+      seconds,
+    );
+    expect(score.strokes.map((h) => h.hand)).toEqual(["L", "R", "L", "R", "L", "R"]);
+  });
+
+  it.each([DRUM.hat, DRUM.ride])("varies cymbal %i height with cadence and upcoming velocity", (note) => {
+    function peak(interval: number, velocity: number) {
+      const score = new JuneScore();
+      score.commit([event(note, 0, 76), event(note, interval, velocity)], seconds);
+      const heights = Array.from({ length: 101 }, (_, i) => score.hand("R", (interval * i) / 100).lift);
+      expect(heights[0]).toBe(0);
+      expect(heights[100]).toBeCloseTo(0);
+      return Math.max(...heights);
+    }
+    expect(peak(0.125, 90)).toBeLessThan(peak(0.25, 90));
+    expect(peak(0.25, 90)).toBeLessThan(peak(0.5, 90));
+    expect(peak(0.25, 110)).toBeGreaterThan(peak(0.25, 55) * 1.5);
+  });
+
+  it("keeps palms down and clears the snare through the crossover, rebound and ride change", async () => {
+    const { scene, pose } = await loadRig();
+    const score = new JuneScore();
+    score.commit(
+      [
+        event(DRUM.hat, 0),
+        event(DRUM.snare, 0),
+        event(DRUM.openHat, 0.25, 124),
+        event(DRUM.hat, 0.5, 65),
+        event(DRUM.snare, 0.5, 120),
+        event(DRUM.ride, 1, 127),
+        event(DRUM.bell, 1.5),
+      ],
+      seconds,
+    );
+    const right = scene.getObjectByName("LiveHandR")!;
+    const left = scene.getObjectByName("LiveHandL")!;
+    for (let i = 0; i <= 180; i++) {
+      const time = i / 120;
+      pose(score, time, time * 2);
+      for (const hand of [left, right]) {
+        const palm = new Vector3(0, 0, 1).applyQuaternion(hand.quaternion);
+        expect(palm.y).toBeLessThan(-0.6);
+      }
+      if (time <= 0.5) expect(right.position.y - left.position.y).toBeGreaterThan(0.24);
+    }
   });
 
   it("reaches the ride, tom fill, and chorus crash on Night Shift", async () => {
     const chart = loadChart(nightShift as ChartJSON);
     const engine = new Engine(chart, { seed: 4, countIn: 0 });
     const score = new JuneScore();
-    const bytes = readFileSync("src/ui/art/june.glb");
-    const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
-    const pose = rig(scene);
+    const { scene, pose } = await loadRig();
     const seen = new Set();
     for (let i = 0; i <= 40; i++) {
       const plan = engine.nextBar()!;
@@ -107,9 +169,7 @@ describe("June's live drum part", () => {
   });
 
   it("lands the actual exported hand tools on each surface", async () => {
-    const bytes = readFileSync("src/ui/art/june.glb");
-    const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
-    const pose = rig(scene);
+    const { scene, pose } = await loadRig();
     const score = new JuneScore();
     score.commit(
       Object.values(DRUM).map((n, i) => event(n, i * 0.5)),
