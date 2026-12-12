@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900">
+  <defs>
+    <pattern id="wall" width="72" height="900" patternUnits="userSpaceOnUse">
+      <path fill="#191827" d="M0 0h72v900H0z"/>
+      <path fill="#29273d" d="M0 0h54v900H0z"/>
+      <path fill="#413048" d="M0 0h5v900H0z"/>
+    </pattern>
+    <radialGradient id="warm">
+      <stop stop-color="#ffb260"/><stop offset="1" stop-color="#ff9055"/>
+    </radialGradient>
+    <radialGradient id="light">
+      <stop stop-color="#ffad64" stop-opacity=".66"/><stop offset="1" stop-color="#ff6633" stop-opacity="0"/>
+    </radialGradient>
+    <g id="lamp">
+      <path stroke="#171424" stroke-width="6" d="M0-460V-33"/>
+      <rect fill="#c48149" x="-13" y="-67" width="26" height="32" rx="4"/>
+      <circle r="166" fill="url(#light)"/>
+      <circle r="44" fill="#fff1ba" stroke="#ffa248" stroke-width="4"/>
+    </g>
+    <path id="star" d="M0-27Q2-2 18 0Q2 2 0 27Q-2 2-18 0Q-2-2 0-27" fill="#ffd17e"/>
+    <clipPath id="disc"><circle cx="800" cy="328" r="413"/></clipPath>
+  </defs>
+  <path fill="url(#wall)" d="M0 0h1600v900H0z"/>
+  <g fill="none" stroke="#b35244" stroke-width="3">
+    <circle cx="800" cy="328" r="449"/><circle cx="800" cy="328" r="436"/>
+  </g>
+  <g clip-path="url(#disc)">
+    <circle cx="800" cy="328" r="413" fill="#9c4247"/>
+    <circle cx="800" cy="328" r="392" fill="#c04d40"/>
+    <circle cx="800" cy="328" r="366" fill="#da5d41"/>
+    <circle cx="800" cy="328" r="338" fill="#fa794c"/>
+    <circle cx="800" cy="328" r="308" fill="url(#warm)"/>
+    <path fill="#302037" d="M365 321h870v4H365zM365 362h870v7H365zM365 403h870v11H365zM365 444h870v15H365zM365 485h870v23H365zM365 526h870v31H365zM365 567h870v38H365z"/>
+  </g>
+  <use href="#lamp" transform="translate(128 251)"/><use href="#lamp" transform="translate(283 96) scale(.59)"/>
+  <use href="#lamp" transform="translate(1338 125) scale(.89)"/><use href="#lamp" transform="translate(1490 311) scale(.65)"/>
+  <use href="#star" transform="translate(431 186)"/><use href="#star" transform="translate(392 231) scale(.52)"/>
+  <use href="#star" transform="translate(1121 207) scale(.85)"/><use href="#star" transform="translate(1159 244) scale(.43)"/>
+  <use href="#star" transform="translate(184 419) scale(.5)"/><use href="#star" transform="translate(1391 361) scale(.56)"/>
+  <path fill="#191728" stroke="#814141" stroke-width="8" d="M-10 587h1620v355H-10z"/>
+</svg>
