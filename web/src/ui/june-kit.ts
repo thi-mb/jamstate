@@ -182,7 +182,7 @@ function clapPad() {
   return a.mesh();
 }
 
-export function buildKit(scene: T.Scene) {
+export function buildKit(scene: T.Object3D) {
   const parts = {
     kick: bassDrum(),
     snare: drum(0.426, 0.29, 0x27928e).mesh(),

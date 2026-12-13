@@ -1,0 +1,59 @@
+import type { BarPlan } from "../core/engine";
+import type { BandStage } from "./band-stage";
+import { BandChemistry } from "./band-chemistry";
+import { DomScore } from "./dom-score";
+import { JuneScore } from "./june-score";
+
+export class RhythmSection {
+  private chemistry = new BandChemistry();
+  private bass = new DomScore();
+  private score = new JuneScore();
+  private view?: BandStage;
+  private reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  private visible = true;
+
+  constructor(stage: HTMLElement) {
+    const room = stage.querySelector<HTMLElement>(".band-scene")!;
+    // Loading or losing WebGL must never block playback.
+    import("./band-stage")
+      .then(async ({ BandStage }) => {
+        const view = await BandStage.create(room);
+        this.view = view;
+        this.reduced.addEventListener("change", () => view.rest());
+        new IntersectionObserver(([entry]) => {
+          this.visible = entry.isIntersecting;
+        }).observe(room);
+      })
+      .catch((error) => console.warn("The band will use the still portrait", error));
+  }
+
+  note(beat: number, pitch: number, vel: number): void {
+    this.score.expression.note(beat, pitch, vel);
+  }
+
+  commit(plan: BarPlan, startBeat: number, beats: number, timeAt: (start: number) => number): void {
+    this.chemistry.commit(plan, timeAt, beats);
+    this.bass.commit(plan.events, timeAt, 60 / plan.bpm);
+    this.score.commit(plan.events, timeAt);
+    this.score.expression.commit(plan, startBeat, beats);
+  }
+
+  rest(): void {
+    this.chemistry = new BandChemistry();
+    this.bass = new DomScore();
+    this.score = new JuneScore();
+    this.view?.rest();
+  }
+
+  play(plan: BarPlan | undefined, beat: number, now: number, drums: boolean, bass: boolean, instrument: string | null): void {
+    if (!this.view || !this.visible || this.reduced.matches) return;
+    this.view.play({
+      drums: drums ? this.score : null,
+      bass: bass ? this.bass : null,
+      brushes: (instrument ?? plan?.band.drums?.instrument) === "brushes",
+      face: this.score.expression.sample(beat),
+      exchange: drums && bass ? this.chemistry.sample(now) : undefined,
+      plan, beat, now,
+    });
+  }
+}
