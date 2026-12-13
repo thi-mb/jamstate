@@ -1,8 +1,9 @@
 import * as T from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { follow, solveElbow } from "./motion";
+import type { Reaction } from "./band-chemistry";
 import type { BarPlan } from "../core/engine";
 import { musicianHand } from "./musician-hand";
-import { buildKit, contacts, paint } from "./june-kit";
+import { contacts, paint } from "./june-kit";
 import { ease } from "./june-expression";
 import { JuneScore, type Hand, type Voice } from "./june-score";
 
@@ -10,7 +11,6 @@ const V = T.Vector3;
 const down = new V(0, -1, 0);
 const reach = 0.89;
 const thumbTilt = 0.43;
-const empty = new JuneScore();
 
 function implementsFor(hand: T.Object3D) {
   const stick = new T.Group(),
@@ -55,22 +55,6 @@ function limb(mesh: T.Object3D, end: T.Object3D) {
       mesh.quaternion.setFromUnitVectors(axis, to.clone().sub(from).normalize());
     },
   };
-}
-
-// Two-link inverse kinematics. Project the preferred bend direction
-// onto the plane perpendicular to the shoulder-to-target line.
-// Clamp the target to the reachable arc in place.
-function solveElbow(start: T.Vector3, target: T.Vector3, pole: T.Vector3, a: number, b: number) {
-  const ray = target.clone().sub(start);
-  const distance = T.MathUtils.clamp(ray.length(), Math.abs(a - b) + 0.002, a + b - 0.002);
-  ray.normalize();
-  target.copy(start).addScaledVector(ray, distance);
-  const bend = pole.clone().addScaledVector(ray, -ray.dot(pole)).normalize();
-  const along = (a * a - b * b + distance * distance) / (2 * distance);
-  return start
-    .clone()
-    .addScaledVector(ray, along)
-    .addScaledVector(bend, Math.sqrt(Math.max(0, a * a - along * along)));
 }
 
 function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, template: T.Group, material: T.Material) {
@@ -123,9 +107,9 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
     if (voice === "snare" || voice === "stick") return { yaw: side === "R" ? 0.64 : -1.03, pitch: -0.31 };
     return { yaw: Math.atan2(contact.x - sign * 0.88, Math.max(0.32, contact.z - 1)), pitch: voice === "crash" ? -0.15 : -0.68 };
   }
-  return (score: JuneScore, now: number, brushes: boolean) => {
+  return (score: JuneScore, now: number, brushes: boolean, playing: boolean) => {
     const { before, after, mix, lift, settle } = score.hand(side, now);
-    const raisedCue = side === "L" && score.strokes.length === 0;
+    const raisedCue = side === "L" && !playing && score.strokes.length === 0;
     const rest = raisedCue ? cue : ready;
     const tip = (before ? contacts[before.voice] : rest)
       .clone()
@@ -184,7 +168,7 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
     heel.applyQuaternion(hand.quaternion).add(palm);
 
     const outside = ease((sign * palm.x - 0.77) / 0.46);
-    const start = body.localToWorld(shoulder.clone());
+    const start = shoulder.clone().applyQuaternion(body.quaternion).add(body.position);
     // Lift the ride elbow out and back so the forearm runs into the
     // thumb-up grip. Blend into the crossover as the hand travels across the kit.
     const pole = new V(sign * (1 - 0.55 * outside), -0.43 - 0.15 * stroke - 0.34 * outside, 0.16 - 0.69 * outside - 0.2 * hats);
@@ -203,28 +187,6 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
     upper.pose(start, elbow);
     forearm.pose(elbow, hinge);
     wrist.pose(hinge, heel);
-  };
-}
-
-// Exact step of a critically damped spring. Keep velocity when the target
-// changes mid-gesture, including notes recognized after their onset.
-function follow(rate = 20) {
-  let value = 0;
-  let velocity = 0;
-  return (target: number, dt: number) => {
-    if (dt === 0) return value;
-    // Reset on a new take, a seek or resuming after a suspended tab.
-    if (dt < 0 || dt > 0.35 || (Math.abs(value - target) < 1e-5 && Math.abs(velocity) < 1e-4)) {
-      velocity = 0;
-      value = target;
-      return value;
-    }
-    const offset = value - target;
-    const impulse = (velocity + rate * offset) * dt;
-    const decay = Math.exp(-rate * dt);
-    velocity = (velocity - rate * impulse) * decay;
-    value = target + (offset + impulse) * decay;
-    return value;
   };
 }
 
@@ -292,14 +254,17 @@ export function rig(model: T.Group, handTemplate: T.Group) {
     release = follow();
   const accent = follow(32),
     smileAtPlayer = follow();
+  const turn = follow(19),
+    approval = follow(27);
   let previousScore: JuneScore | undefined;
   let previousTime = 0;
-  return (score: JuneScore, now: number, beat: number, plan?: BarPlan, brushes = true) => {
+  return (score: JuneScore, now: number, beat: number, plan?: BarPlan, brushes = true, reaction?: Reaction, face = score.expression.sample(beat)) => {
     const dt = score === previousScore ? now - previousTime : Infinity;
     previousScore = score;
     previousTime = now;
     const playing = !!plan;
-    const face = score.expression.sample(beat);
+    const partner = turn(reaction?.look ?? 0, dt);
+    const replyNod = approval(reaction?.nod ?? 0, dt);
     const attention = gaze(Math.max(plan?.kind === "count_in" ? 1 : 0, face.cue, face.listen, face.reply), dt);
     face.groove = groove(face.groove, dt);
     face.fill = fill(face.fill, dt);
@@ -318,32 +283,31 @@ export function rig(model: T.Group, handTemplate: T.Group) {
     const pulse = oscillate(Math.sin, 0.86) * energy;
     const subdivision = double * 0.12 * Math.cos(2 * phase - 0.62);
     const down = (0.5 + 0.5 * oscillate(Math.cos, 0.62) + subdivision) * energy + 0.35 * face.accent;
-    const pinch = Math.max(face.groove, 0.68 * face.fill, 0.5 * face.tension);
-    const grin = smileAtPlayer(Math.max(face.reply, 0.85 * face.pocket, 0.72 * face.release), dt) * (1 - pinch);
+    const pinch = Math.max(face.groove, 0.68 * face.fill, 0.5 * face.tension) * (1 - partner);
+    const grin = smileAtPlayer(Math.max(face.reply, 0.85 * face.pocket, 0.72 * face.release, reaction?.grin ?? 0), dt) * (1 - pinch);
     const lean = face.tension + 0.65 * face.fill;
     body.position.copy(base);
     body.position.y += 0.022 * breath - 0.041 * down + 0.035 * face.release;
     body.rotation.set(
       0.057 * down + 0.04 * lean - 0.044 * face.groove,
-      -0.061 * sway,
+      -0.061 * sway + 0.08 * partner,
       0.037 * sway + 0.023 * pulse + 0.022 * face.groove,
     );
-    // Look up to the player before a change, then follow through on the
-    // downbeat. Keep a smaller nod while making eye contact.
+    // Turn up and to the right towards Dom. Crossfade out of the ordinary
+    // groove so her answering nod doesn't stack on top of a downbeat.
     const nod = 0.154 * down + 0.094 * lean - 0.135 * face.groove;
+    const tilt = 0.081 + (0.09 * sway + 0.054 * Math.sin(phase / 2) * energy) * (1 - attention)
+      + 0.13 * attention - 0.15 * face.groove + 0.07 * grin;
+    const towardDom = (base: number, looking: number) => T.MathUtils.lerp(base, looking, partner);
     neck.rotation.set(
-      0.065 + nod * (1 - 0.73 * attention) - 0.245 * attention - 0.08 * face.release,
-      -0.19 + 0.24 * sway * (1 - attention) - 0.16 * face.fill + 0.11 * face.groove,
-      0.081 +
-        (0.09 * sway + 0.054 * Math.sin(phase / 2) * energy) * (1 - attention) +
-        0.13 * attention -
-        0.15 * face.groove +
-        0.07 * grin,
+      towardDom(0.065 + nod * (1 - 0.73 * attention) - 0.245 * attention - 0.08 * face.release, -0.46) + 0.22 * replyNod,
+      towardDom(-0.19 + 0.24 * sway * (1 - attention) - 0.16 * face.fill + 0.11 * face.groove, 0.55),
+      towardDom(tilt, 0.32),
     );
     hair.rotation.x = -0.042 * pulse + 0.055 * face.accent;
     const blink = playing ? 1 - ease(Math.abs((now % 3.71) - 1.8) / 0.112) : 0;
     const squint = Math.max(pinch, 0.56 * face.release) * (1 - attention);
-    const lift = Math.max(attention, grin) - 0.22 * pulse;
+    const lift = Math.max(attention, grin, partner) - 0.22 * pulse;
     const swing = energy * oscillate(Math.sin, 1.4) + face.accent * 0.38;
     eyes[0](Math.max(blink, squint), lift, pinch, swing);
     eyes[1](Math.max(blink, 0.86 * squint), lift, pinch, swing);
@@ -359,81 +323,7 @@ export function rig(model: T.Group, handTemplate: T.Group) {
       const lead = (next?.time ?? Infinity) - now;
       feet[i].rotation.x = -0.19 * (1 - ease(Math.abs(lead - 0.103) / 0.103));
     }
-    left(score, now, brushes);
-    right(score, now, brushes);
+    left(score, now, brushes, playing);
+    right(score, now, brushes, playing);
   };
-}
-
-export class JuneStage {
-  static async create(room: HTMLElement) {
-    const canvas = document.createElement("canvas");
-    canvas.setAttribute("aria-label", "June playing drums");
-    const context = canvas.getContext("webgl2", { antialias: true, alpha: true });
-    if (!context) throw new Error("WebGL 2 unavailable");
-    const loader = new GLTFLoader();
-    const [june, hand] = await Promise.all([
-      loader.loadAsync(new URL("./art/june.glb", import.meta.url).href),
-      loader.loadAsync(new URL("./art/musician-hand.glb", import.meta.url).href),
-    ]);
-    const renderer = new T.WebGLRenderer({ canvas, context, alpha: true, antialias: true });
-    return new JuneStage(room, renderer, june.scene, hand.scene);
-  }
-
-  private scene = new T.Scene();
-  private camera = new T.OrthographicCamera(-4.8, 4.8, 2.7, -2.7, 0.01, 30);
-  private drummer: ReturnType<typeof rig>;
-  private kit = buildKit(this.scene);
-  private live = false;
-  private brushes = true;
-
-  private constructor(
-    room: HTMLElement,
-    private renderer: T.WebGLRenderer,
-    model: T.Group,
-    handTemplate: T.Group,
-  ) {
-    this.scene.add(model);
-    this.drummer = rig(model, handTemplate);
-    this.camera.position.set(0.52, 6.3, 13);
-    this.camera.lookAt(0, 2.27, 1.28);
-    const canvas = renderer.domElement;
-    const resize = () => {
-      const width = Math.min(1536, Math.round(room.clientWidth * devicePixelRatio));
-      if (width < 1) return;
-      renderer.setSize(width, Math.round((width * 9) / 16), false);
-      this.render();
-    };
-    canvas.addEventListener("webglcontextlost", () => (canvas.hidden = true));
-    canvas.addEventListener("webglcontextrestored", () => {
-      canvas.hidden = false;
-      resize();
-    });
-    this.rest();
-    room.append(canvas);
-    resize();
-    new ResizeObserver(resize).observe(room);
-  }
-
-  private render() {
-    this.renderer.render(this.scene, this.camera);
-  }
-
-  rest() {
-    this.live = false;
-    this.drummer(empty, 0, 0, undefined, this.brushes);
-    this.kit({}, 0);
-    this.render();
-  }
-
-  play(score: JuneScore, plan: BarPlan | undefined, beat: number, now: number, audible: boolean, brushes: boolean) {
-    this.brushes = brushes;
-    if (!audible || !score.strokes.length) {
-      if (this.live) this.rest();
-      return;
-    }
-    this.live = true;
-    this.drummer(score, now, beat, plan, brushes);
-    this.kit(score.last(now), now);
-    this.render();
-  }
 }

@@ -8,8 +8,8 @@ export function ease(t: number): number {
 }
 
 // A gesture has a pickup, a moment to read it, and a slower release.
-// All times are absolute transport beats, including across tempo changes.
-function gesture(age: number, rise: number, hold: number, fall: number) {
+// Keep the age and all three durations in the same clock units.
+export function gesture(age: number, rise: number, hold: number, fall: number) {
   return ease(age / rise) * ease((rise + hold + fall - age) / fall);
 }
 
