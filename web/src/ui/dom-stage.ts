@@ -204,7 +204,10 @@ export function rigDom(model: T.Group, template: T.Group) {
   const base = torso.position.clone();
   const fretHand = part("GripL");
   const pivot = new T.Group();
-  pivot.position.copy(head.position).y -= 0.42;
+  const neck = head.position.clone();
+  neck.y -= 0.42;
+  pivot.position.copy(neck);
+  const chinClearance = new V(0.06, 0.105, 0.34);
   upperBody.add(pivot);
   pivot.attach(head);
   const shadow = new T.Mesh(new T.CircleGeometry(1, 40), new T.MeshBasicMaterial({ color: 0x100f1e }));
@@ -247,9 +250,12 @@ export function rigDom(model: T.Group, template: T.Group) {
     torso.position.x += 0.10 * sway - 0.06 * partner;
     torso.position.y -= 0.072 * dip + 0.041 * punch + 0.035 * replyNod;
     torso.rotation.set(0.025 * dip, -0.07 * sway - 0.11 * partner, -0.044 * sway + 0.013 * energy * Math.sin(phase));
+    // Lead with the chin as he turns. A fixed neck pivot swings the beard
+    // behind the raised lapel at the bottom of the answering nod.
+    pivot.position.copy(neck).addScaledVector(chinClearance, partner);
     pivot.rotation.set(
-      (0.142 * dip + 0.07 * punch + 0.16 * glance) * fretboard + 0.32 * partner + 0.22 * replyNod - 0.13 * player,
-      (0.28 * glance - 0.1 * sway) * fretboard - 0.74 * partner + 0.13 * player,
+      (0.142 * dip + 0.07 * punch + 0.16 * glance) * fretboard + 0.245 * partner + 0.15 * replyNod - 0.13 * player,
+      (0.28 * glance - 0.1 * sway) * fretboard - 0.65 * partner + 0.13 * player,
       0.07 * Math.sin(phase - 0.5) * energy - 0.058 * sway + 0.31 * partner + 0.11 * player,
     );
     mouth.scale.set(1 + 0.16 * grin, 1 + 0.32 * grin, 1);
