@@ -1,5 +1,6 @@
 import * as T from "three";
 import type { BarPlan } from "../core/engine";
+import type { Reaction } from "./band-chemistry";
 import { DomScore, fretOffsets, type BassNote } from "./dom-score";
 import { ease } from "./june-expression";
 import { paint } from "./june-kit";
@@ -169,6 +170,8 @@ export function rigDom(model: T.Group, template: T.Group) {
     if (node instanceof T.Mesh) node.material = material;
   });
   const body = part("Body"), head = part("Head");
+  const mouth = part("Grin");
+  head.attach(mouth);
   const strings = ["G", "D", "A", "E"].map((name) => {
     const string = part("String" + name);
     const finish = paint();
@@ -210,9 +213,10 @@ export function rigDom(model: T.Group, template: T.Group) {
   shadow.position.set(0, -0.018, 0.12);
   model.add(shadow);
   const level = follow(14), focus = follow(10), bounce = follow(23);
+  const turn = follow(17), approval = follow(26), smile = follow(16), listen = follow(8);
   let previous: DomScore | undefined;
   let last = 0;
-  return (score: DomScore, now: number, beat: number, plan?: BarPlan) => {
+  return (score: DomScore, now: number, beat: number, plan?: BarPlan, reaction?: Reaction, reply = 0) => {
     const dt = previous === score ? now - last : Infinity;
     previous = score;
     last = now;
@@ -232,14 +236,26 @@ export function rigDom(model: T.Group, template: T.Group) {
     const sway = Math.sin(phase / 2 - 0.44) * energy;
     const dip = (0.5 + 0.5 * Math.cos(2 * phase - 0.74)) * energy;
     const glance = focus((1 - settle * (1 - frame.mix)) * Math.min(1, Math.abs(fretHand.position.x - 2.65) * 1.6), dt);
+    // Dom takes a moment longer than June to look up at the player. A cue
+    // from the kit wins over watching the fretboard or facing the audience.
+    const partner = turn(reaction?.look ?? 0, dt);
+    const replyNod = approval(reaction?.nod ?? 0, dt);
+    const player = listen(reply, dt) * (1 - partner);
+    const grin = smile(Math.max(reaction?.grin ?? 0, player), dt);
+    const fretboard = 1 - partner - player;
     torso.position.copy(base);
-    torso.position.x += 0.10 * sway;
-    torso.position.y -= 0.072 * dip + 0.041 * punch;
-    torso.rotation.set(0.025 * dip, -0.07 * sway, -0.044 * sway + 0.013 * energy * Math.sin(phase));
-    pivot.rotation.set(0.142 * dip + 0.07 * punch + 0.16 * glance, 0.28 * glance - 0.1 * sway,
-      0.07 * Math.sin(phase - 0.5) * energy - 0.058 * sway);
+    torso.position.x += 0.10 * sway - 0.06 * partner;
+    torso.position.y -= 0.072 * dip + 0.041 * punch + 0.035 * replyNod;
+    torso.rotation.set(0.025 * dip, -0.07 * sway - 0.11 * partner, -0.044 * sway + 0.013 * energy * Math.sin(phase));
+    pivot.rotation.set(
+      (0.142 * dip + 0.07 * punch + 0.16 * glance) * fretboard + 0.32 * partner + 0.22 * replyNod - 0.13 * player,
+      (0.28 * glance - 0.1 * sway) * fretboard - 0.74 * partner + 0.13 * player,
+      0.07 * Math.sin(phase - 0.5) * energy - 0.058 * sway + 0.31 * partner + 0.11 * player,
+    );
+    mouth.scale.set(1 + 0.16 * grin, 1 + 0.32 * grin, 1);
     const blink = plan ? 1 - ease(Math.abs((now % 4.17) - 2.13) / 0.12) : 0;
-    eyes[0](blink, 0.4 * dip + punch);
-    eyes[1](blink, punch - 0.32 * dip);
+    const squint = Math.max(blink, 0.44 * grin + 0.34 * replyNod);
+    eyes[0](squint, 0.4 * dip + punch + 1.1 * player + 0.4 * partner);
+    eyes[1](squint, punch - 0.32 * dip + 1.2 * partner);
   };
 }

@@ -1,9 +1,11 @@
 import type { BarPlan } from "../core/engine";
 import type { BandStage } from "./band-stage";
+import { BandChemistry } from "./band-chemistry";
 import { DomScore } from "./dom-score";
 import { JuneScore } from "./june-score";
 
 export class RhythmSection {
+  private chemistry = new BandChemistry();
   private bass = new DomScore();
   private score = new JuneScore();
   private view?: BandStage;
@@ -30,12 +32,14 @@ export class RhythmSection {
   }
 
   commit(plan: BarPlan, startBeat: number, beats: number, timeAt: (start: number) => number): void {
+    this.chemistry.commit(plan, timeAt, beats);
     this.bass.commit(plan.events, timeAt, 60 / plan.bpm);
     this.score.commit(plan.events, timeAt);
     this.score.expression.commit(plan, startBeat, beats);
   }
 
   rest(): void {
+    this.chemistry = new BandChemistry();
     this.bass = new DomScore();
     this.score = new JuneScore();
     this.view?.rest();
@@ -43,6 +47,13 @@ export class RhythmSection {
 
   play(plan: BarPlan | undefined, beat: number, now: number, drums: boolean, bass: boolean, instrument: string | null): void {
     if (!this.view || !this.visible || this.reduced.matches) return;
-    this.view.play(drums ? this.score : null, bass ? this.bass : null, plan, beat, now, (instrument ?? plan?.band.drums?.instrument) === "brushes");
+    this.view.play({
+      drums: drums ? this.score : null,
+      bass: bass ? this.bass : null,
+      brushes: (instrument ?? plan?.band.drums?.instrument) === "brushes",
+      face: this.score.expression.sample(beat),
+      exchange: drums && bass ? this.chemistry.sample(now) : undefined,
+      plan, beat, now,
+    });
   }
 }

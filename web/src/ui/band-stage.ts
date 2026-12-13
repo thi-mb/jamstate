@@ -6,6 +6,18 @@ import { JuneScore } from "./june-score";
 import { buildKit } from "./june-kit";
 import { rigDom } from "./dom-stage";
 import { DomScore } from "./dom-score";
+import type { BandChemistry } from "./band-chemistry";
+
+interface BandFrame {
+  drums: JuneScore | null;
+  bass: DomScore | null;
+  brushes: boolean;
+  face: ReturnType<JuneScore["expression"]["sample"]>;
+  exchange?: ReturnType<BandChemistry["sample"]>;
+  plan?: BarPlan;
+  beat: number;
+  now: number;
+}
 
 const silentDrums = new JuneScore();
 const silentBass = new DomScore();
@@ -84,21 +96,25 @@ export class BandStage {
     this.render();
   }
 
-  play(drums: JuneScore | null, bass: DomScore | null, plan: BarPlan | undefined, beat: number, now: number, brushes: boolean) {
+  play({ drums, bass, brushes, face, exchange, plan, beat, now }: BandFrame) {
     this.brushes = brushes;
-    if (!drums?.strokes.length && !bass?.notes.length) {
+    // An arranged break can outlast the note history. Keep the musicians
+    // in the room moving through it, ready to cue one another back in.
+    const playDrums = drums && (drums.strokes.length || plan?.lineup.includes("drums"));
+    const playBass = bass && (bass.notes.length || plan?.lineup.includes("bass"));
+    if (!playDrums && !playBass) {
       if (this.live) this.rest();
       return;
     }
     this.live = true;
-    if (drums?.strokes.length) {
-      this.drummer(drums, now, beat, plan, brushes);
+    if (playDrums) {
+      this.drummer(drums, now, beat, plan, brushes, exchange?.june, face);
       this.kit(drums.last(now), now);
     } else {
       this.drummer(silentDrums, 0, 0, undefined, brushes);
       this.kit({}, 0);
     }
-    if (bass?.notes.length) this.bassist(bass, now, beat, plan);
+    if (playBass) this.bassist(bass, now, beat, plan, exchange?.dom, face.reply);
     else this.bassist(silentBass, 0, 0);
     this.render();
   }
