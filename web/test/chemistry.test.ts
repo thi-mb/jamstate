@@ -1,0 +1,182 @@
+import { readFileSync } from "node:fs";
+import { Quaternion, Vector3 } from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { describe, expect, it } from "vitest";
+import { loadChart, type ChartJSON } from "../src/core/chart";
+import { Engine, type BarPlan } from "../src/core/engine";
+import { getGenre } from "../src/core/genres";
+import { DRUM } from "../src/core/groove";
+import { BandChemistry } from "../src/ui/band-chemistry";
+import { DomScore } from "../src/ui/dom-score";
+import { rigDom } from "../src/ui/dom-stage";
+import { JuneScore } from "../src/ui/june-score";
+import { rig } from "../src/ui/june-stage";
+import { contacts } from "../src/ui/june-kit";
+import nightShift from "../public/charts/night-shift.json";
+
+const chart = loadChart(nightShift as ChartJSON);
+const bar = new Engine(chart, { seed: 4, countIn: 0 }).nextBar()!;
+const clock = (start: number) => (beat: number) => start + beat * 0.5;
+const together = (beats: number[]): BarPlan => ({
+  ...bar,
+  events: beats.flatMap(start => [
+    { part: "bass", note: 34, vel: 90, start, dur: 0.25 },
+    { part: "drums", note: DRUM.kick, vel: 90, start: start + 0.02, dur: 0.1 },
+  ]),
+});
+const pocket = together([0, 0.75, 1.5, 3]);
+const fill = together([0, 2]);
+fill.events.push(
+  { part: "drums", note: DRUM.tomHi, vel: 90, start: 3, dur: 0.1 },
+  { part: "drums", note: DRUM.tomLo, vel: 90, start: 3.75, dur: 0.1 },
+);
+const idle = new BandChemistry().sample(0);
+
+describe("June and Dom", () => {
+  it("lets June notice a syncopated lock first and gives the exchange room to breathe", () => {
+    const pair = new BandChemistry();
+    pair.commit(pocket, clock(0), 4);
+    expect(pair.sample(0.75)).toEqual(idle);
+    expect(pair.sample(1).june.look).toBeGreaterThan(0.4);
+    expect(pair.sample(1).dom.look).toBe(0);
+    expect(pair.sample(1.29).june.nod).toBe(1);
+    const answer = pair.sample(1.56);
+    expect(answer.dom.nod).toBeGreaterThan(0.8);
+    expect(answer.june.look).toBe(1);
+    pair.commit(pocket, clock(2), 4);
+    expect(pair.sample(3.56)).toEqual(idle);
+    expect(pair.sample(1.56)).toEqual(answer);
+    pair.commit(pocket, clock(10), 4);
+    expect(pair.sample(11.56)).toEqual(answer);
+    expect(pair.sample(20)).toEqual(idle);
+  });
+
+  it("ignores count-ins, missing bandmates, ghost notes, straight walking and missed kicks", () => {
+    const cases: BarPlan[] = [
+      { ...pocket, kind: "count_in" },
+      { ...fill, lineup: ["drums"] },
+      { ...pocket, events: pocket.events.map(e => e.part === "bass" ? { ...e, vel: 30 } : e) },
+      together([0, 1, 2, 3]),
+      { ...pocket, events: pocket.events.map(e => e.part === "bass" ? { ...e, start: e.start + 0.2 } : e) },
+    ];
+    for (const plan of cases) {
+      const pair = new BandChemistry();
+      pair.commit(plan, clock(0), 4);
+      for (let frame = 0; frame < 40; frame++) expect(pair.sample(frame / 10)).toEqual(idle);
+    }
+  });
+
+  it("lets Dom catch a played tom fill before the last hit, even without a stinger tag", () => {
+    const pair = new BandChemistry();
+    pair.commit(fill, clock(0), 4);
+    pair.commit(together([0, 2]), clock(2), 4);
+    expect(pair.sample(1.5)).toEqual(idle);
+    expect(pair.sample(1.85).dom.look).toBeGreaterThan(0.6);
+    expect(pair.sample(1.85).june.look).toBe(0);
+    expect(pair.sample(2.4).dom.grin).toBe(1);
+    expect(pair.sample(2.4).june.look).toBeGreaterThan(0.8);
+  });
+
+  it.each(["drums_only", "drums_break"] as const)("cues the return from %s in the previous bar's tempo", cue => {
+    const engine = new Engine(chart, { countIn: 0, seed: 4 });
+    engine.cue(cue);
+    const pair = new BandChemistry();
+    for (let i = 0; i < 4; i++) pair.commit(engine.nextBar()!, clock(i * 2), 4);
+    const back = engine.nextBar()!;
+    expect(back.layers).toEqual(expect.arrayContaining(["drums", "bass"]));
+    pair.commit(back, t => 8 + t * (t < 0 ? 0.5 : 0.25), 4);
+    expect(pair.sample(7.5)).toEqual(idle);
+    expect(pair.sample(7.65).june.look).toBeGreaterThan(0.3);
+    expect(pair.sample(7.65).dom.look).toBe(0);
+    expect(pair.sample(8).dom.look).toBeGreaterThan(0.7);
+    expect(pair.sample(8).june.look).toBe(1);
+  });
+
+  it.each(["funk", "blues-rock"])("shares the last hit of a %s ending, including a roll", genre => {
+    const engine = new Engine(chart, { countIn: 0, genre: getGenre(genre) });
+    engine.cue("end_song");
+    let last = engine.nextBar()!;
+    while (last.kind !== "ending") last = engine.nextBar()!;
+    const pair = new BandChemistry();
+    pair.commit(last, clock(0), 4);
+    const crashes = last.events.filter(e => e.part === "drums" && e.note === DRUM.crash);
+    const hit = 0.5 * Math.max(...crashes.map(e => e.start));
+    expect(pair.sample(hit - 0.5)).toEqual(idle);
+    expect(pair.sample(hit + 0.4).dom.grin).toBe(1);
+    expect(pair.sample(hit + 0.4).june.look).toBe(1);
+    expect(pair.sample(hit + 2)).toEqual(idle);
+  });
+});
+
+async function model(name: string) {
+  const bytes = readFileSync(`src/ui/art/${name}.glb`);
+  return (await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "")).scene;
+}
+
+it("turns both exported heads smoothly across a fill without moving June's stick off the tom", async () => {
+  const [june, dom, hands] = await Promise.all(["june", "dom", "musician-hand"].map(model));
+  const drummer = rig(june, hands), bassist = rigDom(dom, hands);
+  const drums = new JuneScore(), bass = new DomScore(), pair = new BandChemistry();
+  const heads = [june.getObjectByName("LiveHead")!, dom.getObjectByName("DomHead")!];
+  const previous = heads.map(() => new Quaternion());
+  const mouth = dom.getObjectByName("DomGrin")!;
+  const hand = june.getObjectByName("LiveHandR")!;
+  const peak = [0, 0];
+  for (let frame = 0; frame < 240; frame++) {
+    const now = frame / 60;
+    if (frame === 0 || frame === 85) {
+      const plan = frame === 0 ? fill : together([0, 1, 2, 3]);
+      const start = frame === 0 ? 0 : 2;
+      pair.commit(plan, clock(start), 4);
+      drums.commit(plan.events, clock(start));
+      drums.expression.commit(plan, start * 2, 4);
+      bass.commit(plan.events, clock(start), 0.5);
+    }
+    const exchange = pair.sample(now);
+    drummer(drums, now, now * 2, bar, false, exchange.june);
+    bassist(bass, now, now * 2, bar, exchange.dom);
+    heads.forEach((head, i) => {
+      const q = head.getWorldQuaternion(new Quaternion());
+      if (frame) peak[i] = Math.max(peak[i], previous[i].angleTo(q));
+      previous[i].copy(q);
+    });
+    if (frame === 90) {
+      const tip = hand.localToWorld(new Vector3(0, 0.89, 0.042));
+      expect(tip.distanceTo(contacts.tomHi)).toBeLessThan(0.001);
+    }
+    if (frame === 150) {
+      expect(heads[0].getWorldDirection(new Vector3()).x).toBeGreaterThan(0.25);
+      expect(heads[1].getWorldDirection(new Vector3()).x).toBeLessThan(-0.5);
+      expect(mouth.scale.x).toBeGreaterThan(1.1);
+    }
+  }
+  for (const step of peak) expect(step).toBeLessThan(0.07);
+  expect(mouth.scale.x).toBeCloseTo(1, 3);
+});
+
+it("lets Dom look up a little after June hears the player release a phrase and resets on stop", async () => {
+  const [dom, hands] = await Promise.all(["dom", "musician-hand"].map(model));
+  const bassist = rigDom(dom, hands);
+  const face = new JuneScore().expression;
+  const bass = new DomScore();
+  const head = dom.getObjectByName("DomHead")!;
+  const mouth = dom.getObjectByName("DomGrin")!;
+  for (const beat of [0, 0.5, 1]) {
+    face.note(beat, 60, 90);
+    face.note(beat + 0.25, 60, 0);
+  }
+  for (let frame = 0; frame <= 90; frame++) {
+    const beat = frame / 30;
+    const { reply } = face.sample(beat);
+    bassist(bass, frame / 60, beat, bar, undefined, reply);
+    if (frame === 56) expect(mouth.scale.x).toBe(1);
+    if (frame === 70) {
+      expect(reply).toBe(1);
+      expect(mouth.scale.x).toBeLessThan(1.04);
+    }
+  }
+  expect(head.getWorldDirection(new Vector3()).y).toBeGreaterThan(0.18);
+  expect(mouth.scale.x).toBeGreaterThan(1.1);
+  bassist(new DomScore(), 0, 0);
+  expect(mouth.scale.x).toBe(1);
+});

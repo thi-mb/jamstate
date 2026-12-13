@@ -28,6 +28,9 @@ pivots = {
     "Signet": Matrix.Translation(to_stage @ objects["Signet"].matrix_world.translation),
 }
 parts = {root.name: "Body", "Head": "Head", bass.name: "Bass", "Signet": "Signet"}
+# Hold the top of the smile under the moustache as the jaw opens.
+pivots["Grin"] = pivots["Head"] @ Matrix.Translation((0, -.648, -.133))
+parts["Smile"] = parts["Teeth"] = "Grin"
 for obj in root.children:
     if obj.name.startswith(("Tennis shoe", "Selvedge")):
         parts[obj.name] = "Legs"
