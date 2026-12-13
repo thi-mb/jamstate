@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { Quaternion, Vector3 } from "three";
+import { Quaternion, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it } from "vitest";
 import { loadChart, type ChartJSON } from "../src/core/chart";
@@ -152,6 +152,33 @@ it("turns both exported heads smoothly across a fill without moving June's stick
   }
   for (const step of peak) expect(step).toBeLessThan(0.07);
   expect(mouth.scale.x).toBeCloseTo(1, 3);
+});
+
+it("keeps Dom's beard in front of the collar while he turns and nods to June", async () => {
+  const [dom, hands] = await Promise.all(["dom", "musician-hand"].map(model));
+  const pose = rigDom(dom, hands);
+  const head = dom.getObjectByName("DomHead")!;
+  const shirt = dom.getObjectByName("DomBody")!;
+  const pair = new BandChemistry();
+  pair.commit(fill, clock(0), 4);
+  // Sight lines from the slightly elevated stage camera to the lower
+  // scallops of the beard. The shirt must never cut across these points.
+  const view = new Vector3(0, -0.21, -1).normalize();
+  const ray = new Raycaster();
+  const chin = [new Vector3(-0.12, -0.52, 0.59), new Vector3(0, -0.6, 0.59), new Vector3(0.11, -0.55, 0.59)];
+  for (const phase of [0, 1, 2, 3]) {
+    const bass = new DomScore();
+    for (let frame = 0; frame <= 24; frame++) {
+      const now = 1.5 + frame / 15;
+      pose(bass, now, 2 * now + phase, bar, pair.sample(now).dom);
+      dom.updateMatrixWorld(true);
+      for (const point of chin) {
+        ray.set(head.localToWorld(point.clone()).addScaledVector(view, -3), view);
+        const first = ray.intersectObjects([head, shirt], false)[0];
+        expect(first?.object.name, `phase ${phase}, frame ${frame}`).toBe("DomHead");
+      }
+    }
+  }
 });
 
 it("lets Dom look up a little after June hears the player release a phrase and resets on stop", async () => {
