@@ -8,15 +8,34 @@
   background: #222f39;
   color: #fff0d5;
 }
-.june { margin: 0; position: relative; overflow: hidden; background: #191728; align-content: center; }
-.june-scene { width: 100%; aspect-ratio: 16/9; background: url("./art/cat-room.svg") center/cover; }
-.june-scene:empty, .june-scene:has(canvas[hidden]) { background-image: url("./art/june.webp"); }
-.june-scene canvas { display: block; width: 100%; height: 100%; }
-.june-scene canvas[hidden] { display: none; }
-.june figcaption { position: absolute; left: 4.5%; bottom: 8%; display: grid; color: #ffe6b5; font: italic bold clamp(30px, 4.2vw, 74px)/.95 Georgia, serif; letter-spacing: -.08em; text-shadow: 0 2px 1px #27303d; }
-.june figcaption span, .room-chart h2 { font: 700 10px/1.5 system-ui,sans-serif; text-transform: uppercase; letter-spacing: .2em; }
+.rhythm-section { container-type: inline-size; margin: 0; position: relative; overflow: hidden; background: #191728; align-content: center; }
+.band-scene { width: 100%; aspect-ratio: 16/9; background: url("./art/cat-room.svg") center/cover; }
+.band-scene:empty, .band-scene:has(canvas[hidden]) { background-image: url("./art/rhythm-section.webp"); }
+.band-scene canvas { display: block; width: 100%; height: 100%; }
+.band-scene canvas[hidden] { display: none; }
+.rhythm-section figcaption {
+  position: absolute;
+  left: 3.4%;
+  top: 5.2%;
+  display: flex;
+  align-items: baseline;
+  gap: .8cqw;
+  color: #ffe6b5;
+  font: bold italic 4.4cqw/.95 Georgia, serif;
+  letter-spacing: -.07em;
+  text-shadow: 0 2px 1px #191728;
+}
+.rhythm-section figcaption i { color: #fc995d; font-size: .62em; }
+.rhythm-section figcaption small {
+  display: block;
+  margin-top: .6cqw;
+  font: 700 max(7px, 1.02cqw)/1.2 system-ui, sans-serif;
+  letter-spacing: .19em;
+  text-transform: uppercase;
+  text-align: center;
+}
 .room-chart { padding: clamp(14px,2.2vw,36px); align-self: center; }
-.room-chart h2 { color: #efae83; margin: 0 0 20px; }
+.room-chart h2 { font: 700 10px/1.5 system-ui, sans-serif; text-transform: uppercase; letter-spacing: .2em; color: #efae83; margin: 0 0 20px; }
 .room-chart .hero-meta-row { flex-wrap: wrap; }
 .room-chart .label { color: #bdd1ce; }
 .room-chart .big { color: #fff0d7; font: bold clamp(22px,3vw,44px)/1.03 Georgia,serif; }

@@ -1,8 +1,8 @@
 import * as T from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { follow, solveElbow } from "./motion";
 import type { BarPlan } from "../core/engine";
 import { musicianHand } from "./musician-hand";
-import { buildKit, contacts, paint } from "./june-kit";
+import { contacts, paint } from "./june-kit";
 import { ease } from "./june-expression";
 import { JuneScore, type Hand, type Voice } from "./june-score";
 
@@ -10,7 +10,6 @@ const V = T.Vector3;
 const down = new V(0, -1, 0);
 const reach = 0.89;
 const thumbTilt = 0.43;
-const empty = new JuneScore();
 
 function implementsFor(hand: T.Object3D) {
   const stick = new T.Group(),
@@ -55,22 +54,6 @@ function limb(mesh: T.Object3D, end: T.Object3D) {
       mesh.quaternion.setFromUnitVectors(axis, to.clone().sub(from).normalize());
     },
   };
-}
-
-// Two-link inverse kinematics. Project the preferred bend direction
-// onto the plane perpendicular to the shoulder-to-target line.
-// Clamp the target to the reachable arc in place.
-function solveElbow(start: T.Vector3, target: T.Vector3, pole: T.Vector3, a: number, b: number) {
-  const ray = target.clone().sub(start);
-  const distance = T.MathUtils.clamp(ray.length(), Math.abs(a - b) + 0.002, a + b - 0.002);
-  ray.normalize();
-  target.copy(start).addScaledVector(ray, distance);
-  const bend = pole.clone().addScaledVector(ray, -ray.dot(pole)).normalize();
-  const along = (a * a - b * b + distance * distance) / (2 * distance);
-  return start
-    .clone()
-    .addScaledVector(ray, along)
-    .addScaledVector(bend, Math.sqrt(Math.max(0, a * a - along * along)));
 }
 
 function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, template: T.Group, material: T.Material) {
@@ -184,7 +167,7 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
     heel.applyQuaternion(hand.quaternion).add(palm);
 
     const outside = ease((sign * palm.x - 0.77) / 0.46);
-    const start = body.localToWorld(shoulder.clone());
+    const start = shoulder.clone().applyQuaternion(body.quaternion).add(body.position);
     // Lift the ride elbow out and back so the forearm runs into the
     // thumb-up grip. Blend into the crossover as the hand travels across the kit.
     const pole = new V(sign * (1 - 0.55 * outside), -0.43 - 0.15 * stroke - 0.34 * outside, 0.16 - 0.69 * outside - 0.2 * hats);
@@ -203,28 +186,6 @@ function arm(side: Hand, part: (key: string) => T.Object3D, body: T.Object3D, te
     upper.pose(start, elbow);
     forearm.pose(elbow, hinge);
     wrist.pose(hinge, heel);
-  };
-}
-
-// Exact step of a critically damped spring. Keep velocity when the target
-// changes mid-gesture, including notes recognized after their onset.
-function follow(rate = 20) {
-  let value = 0;
-  let velocity = 0;
-  return (target: number, dt: number) => {
-    if (dt === 0) return value;
-    // Reset on a new take, a seek or resuming after a suspended tab.
-    if (dt < 0 || dt > 0.35 || (Math.abs(value - target) < 1e-5 && Math.abs(velocity) < 1e-4)) {
-      velocity = 0;
-      value = target;
-      return value;
-    }
-    const offset = value - target;
-    const impulse = (velocity + rate * offset) * dt;
-    const decay = Math.exp(-rate * dt);
-    velocity = (velocity - rate * impulse) * decay;
-    value = target + (offset + impulse) * decay;
-    return value;
   };
 }
 
@@ -362,78 +323,4 @@ export function rig(model: T.Group, handTemplate: T.Group) {
     left(score, now, brushes);
     right(score, now, brushes);
   };
-}
-
-export class JuneStage {
-  static async create(room: HTMLElement) {
-    const canvas = document.createElement("canvas");
-    canvas.setAttribute("aria-label", "June playing drums");
-    const context = canvas.getContext("webgl2", { antialias: true, alpha: true });
-    if (!context) throw new Error("WebGL 2 unavailable");
-    const loader = new GLTFLoader();
-    const [june, hand] = await Promise.all([
-      loader.loadAsync(new URL("./art/june.glb", import.meta.url).href),
-      loader.loadAsync(new URL("./art/musician-hand.glb", import.meta.url).href),
-    ]);
-    const renderer = new T.WebGLRenderer({ canvas, context, alpha: true, antialias: true });
-    return new JuneStage(room, renderer, june.scene, hand.scene);
-  }
-
-  private scene = new T.Scene();
-  private camera = new T.OrthographicCamera(-4.8, 4.8, 2.7, -2.7, 0.01, 30);
-  private drummer: ReturnType<typeof rig>;
-  private kit = buildKit(this.scene);
-  private live = false;
-  private brushes = true;
-
-  private constructor(
-    room: HTMLElement,
-    private renderer: T.WebGLRenderer,
-    model: T.Group,
-    handTemplate: T.Group,
-  ) {
-    this.scene.add(model);
-    this.drummer = rig(model, handTemplate);
-    this.camera.position.set(0.52, 6.3, 13);
-    this.camera.lookAt(0, 2.27, 1.28);
-    const canvas = renderer.domElement;
-    const resize = () => {
-      const width = Math.min(1536, Math.round(room.clientWidth * devicePixelRatio));
-      if (width < 1) return;
-      renderer.setSize(width, Math.round((width * 9) / 16), false);
-      this.render();
-    };
-    canvas.addEventListener("webglcontextlost", () => (canvas.hidden = true));
-    canvas.addEventListener("webglcontextrestored", () => {
-      canvas.hidden = false;
-      resize();
-    });
-    this.rest();
-    room.append(canvas);
-    resize();
-    new ResizeObserver(resize).observe(room);
-  }
-
-  private render() {
-    this.renderer.render(this.scene, this.camera);
-  }
-
-  rest() {
-    this.live = false;
-    this.drummer(empty, 0, 0, undefined, this.brushes);
-    this.kit({}, 0);
-    this.render();
-  }
-
-  play(score: JuneScore, plan: BarPlan | undefined, beat: number, now: number, audible: boolean, brushes: boolean) {
-    this.brushes = brushes;
-    if (!audible || !score.strokes.length) {
-      if (this.live) this.rest();
-      return;
-    }
-    this.live = true;
-    this.drummer(score, now, beat, plan, brushes);
-    this.kit(score.last(now), now);
-    this.render();
-  }
 }
