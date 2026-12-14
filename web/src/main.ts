@@ -1617,7 +1617,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     const plan = committedPlans[k];
     const nextPlan = committedPlans[k + 1];
     const beatInBar = Math.max(0, beat - k * c.beatsPerBar);
-    rhythm.play(plan, beat, now, audible("drums"), audible("bass"), cur.synth.sounding("drums"));
+    rhythm.play(plan, beat, now, audible, cur.synth.sounding("drums"));
     const { next, anticipate } = upcomingChord(c, plan, beatInBar, nextPlan);
     const hitLevels: Partial<Record<Part, number>> = {};
     for (const p of plan?.lineup ?? PARTS) hitLevels[p] = cur.hits.level(p, now);

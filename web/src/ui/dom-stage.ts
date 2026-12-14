@@ -216,7 +216,7 @@ export function rigDom(model: T.Group, template: T.Group) {
   shadow.position.set(0, -0.018, 0.12);
   model.add(shadow);
   const level = follow(14), focus = follow(10), bounce = follow(23);
-  const turn = follow(17), approval = follow(26), smile = follow(16), listen = follow(8);
+  const turn = follow(17), toKeys = follow(17), approval = follow(26), smile = follow(16), listen = follow(8);
   let previous: DomScore | undefined;
   let last = 0;
   return (score: DomScore, now: number, beat: number, plan?: BarPlan, reaction?: Reaction, reply = 0) => {
@@ -239,24 +239,26 @@ export function rigDom(model: T.Group, template: T.Group) {
     const sway = Math.sin(phase / 2 - 0.44) * energy;
     const dip = (0.5 + 0.5 * Math.cos(2 * phase - 0.74)) * energy;
     const glance = focus((1 - settle * (1 - frame.mix)) * Math.min(1, Math.abs(fretHand.position.x - 2.65) * 1.6), dt);
-    // Dom takes a moment longer than June to look up at the player. A cue
-    // from the kit wins over watching the fretboard or facing the audience.
+    // The kit and keys are on opposite sides of Dom. Smooth the direction
+    // too, so changing partners mid-gesture never flips his head.
     const partner = turn(reaction?.look ?? 0, dt);
+    const towardKeys = toKeys(reaction?.target === "chords" ? reaction.look : 0, dt);
+    const direction = 2 * towardKeys - partner;
     const replyNod = approval(reaction?.nod ?? 0, dt);
     const player = listen(reply, dt) * (1 - partner);
     const grin = smile(Math.max(reaction?.grin ?? 0, player), dt);
     const fretboard = 1 - partner - player;
     torso.position.copy(base);
-    torso.position.x += 0.10 * sway - 0.06 * partner;
+    torso.position.x += 0.10 * sway + 0.06 * direction;
     torso.position.y -= 0.072 * dip + 0.041 * punch + 0.035 * replyNod;
-    torso.rotation.set(0.025 * dip, -0.07 * sway - 0.11 * partner, -0.044 * sway + 0.013 * energy * Math.sin(phase));
+    torso.rotation.set(0.025 * dip, -0.07 * sway + 0.11 * direction, -0.044 * sway + 0.013 * energy * Math.sin(phase));
     // Lead with the chin as he turns. A fixed neck pivot swings the beard
     // behind the raised lapel at the bottom of the answering nod.
     pivot.position.copy(neck).addScaledVector(chinClearance, partner);
     pivot.rotation.set(
-      (0.142 * dip + 0.07 * punch + 0.16 * glance) * fretboard + 0.245 * partner + 0.15 * replyNod - 0.13 * player,
-      (0.28 * glance - 0.1 * sway) * fretboard - 0.65 * partner + 0.13 * player,
-      0.07 * Math.sin(phase - 0.5) * energy - 0.058 * sway + 0.31 * partner + 0.11 * player,
+      (0.142 * dip + 0.07 * punch + 0.16 * glance) * fretboard + 0.245 * partner - 0.09 * towardKeys + 0.15 * replyNod - 0.13 * player,
+      (0.28 * glance - 0.1 * sway) * fretboard + 0.65 * direction + 0.13 * player,
+      0.07 * Math.sin(phase - 0.5) * energy - 0.058 * sway - 0.31 * direction + 0.11 * player,
     );
     mouth.scale.set(1 + 0.16 * grin, 1 + 0.32 * grin, 1);
     const blink = plan ? 1 - ease(Math.abs((now % 4.17) - 2.13) / 0.12) : 0;
