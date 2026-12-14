@@ -255,6 +255,7 @@ export function rig(model: T.Group, handTemplate: T.Group) {
   const accent = follow(32),
     smileAtPlayer = follow();
   const turn = follow(19),
+    toKeys = follow(19),
     approval = follow(27);
   let previousScore: JuneScore | undefined;
   let previousTime = 0;
@@ -264,6 +265,7 @@ export function rig(model: T.Group, handTemplate: T.Group) {
     previousTime = now;
     const playing = !!plan;
     const partner = turn(reaction?.look ?? 0, dt);
+    const across = toKeys(reaction?.target === "chords" ? reaction.look : 0, dt);
     const replyNod = approval(reaction?.nod ?? 0, dt);
     const attention = gaze(Math.max(plan?.kind === "count_in" ? 1 : 0, face.cue, face.listen, face.reply), dt);
     face.groove = groove(face.groove, dt);
@@ -293,16 +295,16 @@ export function rig(model: T.Group, handTemplate: T.Group) {
       -0.061 * sway + 0.08 * partner,
       0.037 * sway + 0.023 * pulse + 0.022 * face.groove,
     );
-    // Turn up and to the right towards Dom. Crossfade out of the ordinary
-    // groove so her answering nod doesn't stack on top of a downbeat.
+    // Look up at Dom or farther across the room at seated Miko. Let
+    // the cue replace the usual nod on the downbeat.
     const nod = 0.154 * down + 0.094 * lean - 0.135 * face.groove;
     const tilt = 0.081 + (0.09 * sway + 0.054 * Math.sin(phase / 2) * energy) * (1 - attention)
       + 0.13 * attention - 0.15 * face.groove + 0.07 * grin;
-    const towardDom = (base: number, looking: number) => T.MathUtils.lerp(base, looking, partner);
+    const towardPartner = (base: number, looking: number) => T.MathUtils.lerp(base, looking, partner);
     neck.rotation.set(
-      towardDom(0.065 + nod * (1 - 0.73 * attention) - 0.245 * attention - 0.08 * face.release, -0.46) + 0.22 * replyNod,
-      towardDom(-0.19 + 0.24 * sway * (1 - attention) - 0.16 * face.fill + 0.11 * face.groove, 0.55),
-      towardDom(tilt, 0.32),
+      towardPartner(0.065 + nod * (1 - 0.73 * attention) - 0.245 * attention - 0.08 * face.release, -0.46) + 0.32 * across + 0.22 * replyNod,
+      towardPartner(-0.19 + 0.24 * sway * (1 - attention) - 0.16 * face.fill + 0.11 * face.groove, 0.55) + 0.32 * across,
+      towardPartner(tilt, 0.32) - 0.17 * across,
     );
     hair.rotation.x = -0.042 * pulse + 0.055 * face.accent;
     const blink = playing ? 1 - ease(Math.abs((now % 3.71) - 1.8) / 0.112) : 0;

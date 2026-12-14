@@ -69,10 +69,12 @@ export function paint() {
     uniforms: { hit: { value: 0 } },
     vertexShader: `
       #include <skinning_pars_vertex>
+      #include <morphtarget_pars_vertex>
       varying vec3 tint, n;
       void main(){
         vec3 objectNormal = normal;
         vec3 transformed = position;
+        #include <morphtarget_vertex>
         #include <skinbase_vertex>
         #include <skinnormal_vertex>
         #include <skinning_vertex>

@@ -33,9 +33,9 @@
     <path fill="#302037" d="M365 321h870v4H365zM365 362h870v7H365zM365 403h870v11H365zM365 444h870v15H365zM365 485h870v23H365zM365 526h870v31H365zM365 567h870v38H365z"/>
   </g>
   <use href="#lamp" transform="translate(103 311)"/><use href="#lamp" transform="translate(258 222) scale(.59)"/>
-  <use href="#lamp" transform="translate(1340 75) scale(.89)"/><use href="#lamp" transform="translate(1490 365) scale(.65)"/>
+  <use href="#lamp" transform="translate(1340 75) scale(.89)"/><use href="#lamp" transform="translate(1511 200) scale(.62)"/>
   <use href="#star" transform="translate(633 140)"/><use href="#star" transform="translate(587 196) scale(.52)"/>
   <use href="#star" transform="translate(977 167) scale(.85)"/><use href="#star" transform="translate(1021 208) scale(.43)"/>
-  <use href="#star" transform="translate(184 419) scale(.5)"/><use href="#star" transform="translate(1443 486) scale(.56)"/>
+  <use href="#star" transform="translate(184 419) scale(.5)"/><use href="#star" transform="translate(1533 444) scale(.56)"/>
   <path fill="#191728" stroke="#814141" stroke-width="8" d="M-10 587h1620v355H-10z"/>
 </svg>

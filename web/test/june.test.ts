@@ -147,6 +147,16 @@ describe("June listening to the player", () => {
     expect(face.sample(0.6)).toEqual(phrase().expression.sample(0.6));
   });
 
+  it("saves Miko's answer for a released phrase that found the pocket", () => {
+    const face = phrase().expression;
+    face.note(2.5, 70, 90);
+    expect(face.sample(4).pocketReply).toBe(0);
+    face.note(4, 70, 0);
+    expect(face.sample(5.2).pocketReply).toBe(1);
+    expect(phrase(0.15).expression.sample(3.5)).toMatchObject({ reply: 1, pocketReply: 0 });
+    expect(face.sample(7).pocketReply).toBe(0);
+  });
+
   it("waits for release and eases the nod away as the player comes back", () => {
     const face = phrase().expression;
     face.note(2.5, 70, 90);
