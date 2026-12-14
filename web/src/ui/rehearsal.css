@@ -19,9 +19,9 @@
   top: 5.2%;
   display: flex;
   align-items: baseline;
-  gap: .8cqw;
+  gap: .98cqw;
   color: #ffe6b5;
-  font: bold italic 4.4cqw/.95 Georgia, serif;
+  font: bold italic 4cqw/.95 Georgia, serif;
   letter-spacing: -.07em;
   text-shadow: 0 2px 1px #191728;
 }
