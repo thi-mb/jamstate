@@ -74,11 +74,13 @@ export class JuneExpression {
       pocket = 0,
       groove = 0,
       reply = 0,
+      pocketReply = 0,
       quiet = 0;
     let previous = -Infinity,
       end = -Infinity,
       attacks = 0,
       matched = 0,
+      locked = false,
       lastMatch = -Infinity;
     // A player returning mid-gesture should catch the tail of the nod.
     const acknowledge = (until: number) => {
@@ -87,6 +89,7 @@ export class JuneExpression {
       if (attacks < 3) return;
       const nod = gesture(until - end - 0.65, 0.42, 0.36, 0.8);
       reply = Math.max(reply, nod * fade);
+      if (locked) pocketReply = Math.max(pocketReply, nod * fade);
     };
     for (const n of this.notes) {
       if (n.start > beat) break;
@@ -97,6 +100,7 @@ export class JuneExpression {
       if (gap > 1.3) {
         attacks = 0;
         matched = 0;
+        locked = false;
       }
       if (n.start - previous > CHORD_SPREAD) {
         const age = beat - n.start;
@@ -107,7 +111,10 @@ export class JuneExpression {
         if (together) {
           matched = n.start - lastMatch > 1.55 ? 1 : matched + 1;
           lastMatch = n.start;
-          if (matched >= 3) pocket = Math.max(pocket, gesture(age, 0.36, 0.6, 1.15));
+          if (matched >= 3) {
+            locked = true;
+            pocket = Math.max(pocket, gesture(age, 0.36, 0.6, 1.15));
+          }
           if (matched === 5 && n.vel >= 78) {
             groove = Math.max(groove, gesture(age, 0.34, 0.39, 0.8));
           }
@@ -117,6 +124,6 @@ export class JuneExpression {
       end = Math.max(end, n.end);
     }
     acknowledge(beat);
-    return { accent, cue, tension, release, fill, listen, pocket, groove, reply, quiet };
+    return { accent, cue, tension, release, fill, listen, pocket, groove, reply, pocketReply, quiet };
   }
 }

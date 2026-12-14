@@ -108,6 +108,77 @@ describe("June and Dom", () => {
   });
 });
 
+function comping(starts: number[]): BarPlan {
+  const plan = together(starts);
+  for (const start of starts) {
+    for (const [i, note] of [53, 57, 60, 64].entries()) {
+      plan.events.push({ part: "chords", note, start: start + 0.01 * i, dur: 0.5, vel: 80 });
+    }
+  }
+  return { ...plan, lineup: ["drums", "bass", "chords"], layers: ["drums", "bass", "chords"] };
+}
+
+describe("Miko's exchanges", () => {
+  it("lets Miko lead and Dom answer a shared accent, even without a drummer", () => {
+    const band = new BandChemistry();
+    const part = comping([0, 1.5]);
+    band.commit({ ...part, lineup: ["chords", "bass"] }, clock(0), 4);
+    expect(band.sample(0.95).miko.target).toBe("bass");
+    expect(band.sample(0.95).dom).toEqual(idle.dom);
+    const exchange = band.sample(1.49);
+    expect(exchange.miko.grin).toBe(1);
+    expect(exchange.dom).toMatchObject({ target: "chords", grin: 1 });
+    expect(exchange.june).toEqual(idle.june);
+    expect(band.sample(1.49, p => p !== "bass")).toEqual(idle);
+    expect(band.sample(1.49, p => p !== "chords")).toEqual(idle);
+    band.commit(part, clock(2), 4);
+    expect(band.sample(3.49)).toEqual(idle);
+    expect(band.sample(1.49)).toEqual(exchange);
+  });
+
+  it("ignores a single rolled chord, straight pulses, missing notes and count-ins", () => {
+    const roll = comping([0.75, 2.5]);
+    const cases: BarPlan[] = [
+      comping([0.75]), comping([0, 1]), { ...roll, kind: "count_in" },
+      { ...roll, lineup: ["drums", "bass"] },
+      { ...roll, events: roll.events.filter(e => e.part !== "bass" || e.start === 0.75) },
+      { ...roll, events: roll.events.map(e => e.part === "chords" ? { ...e, vel: 25 } : e) },
+    ];
+    for (const plan of cases) {
+      const band = new BandChemistry();
+      band.commit(plan, clock(0), 4);
+      for (let i = 0; i <= 30; i++) expect(band.sample(i / 10)).toEqual(idle);
+    }
+  });
+
+  it("lets June catch Miko's eye before a section boundary and leaves the next one free", () => {
+    const band = new BandChemistry();
+    const change = { ...comping([0, 2]), barInSection: 3, sectionBars: 4 };
+    band.commit(change, clock(0), 4);
+    expect(band.sample(1.3).june.target).toBe("chords");
+    expect(band.sample(1.3).miko).toEqual(idle.miko);
+    expect(band.sample(1.9).miko.target).toBe("drums");
+    expect(band.sample(1.9).dom).toEqual(idle.dom);
+    expect(band.sample(2.04).miko.nod).toBe(1);
+    band.commit(change, clock(8), 4);
+    expect(band.sample(9.9)).toEqual(idle);
+  });
+
+  it("brings all three in on the final crash after a held tonic", () => {
+    const ending = comping([0, 4]);
+    ending.events.push({ part: "drums", note: DRUM.crash, vel: 116, start: 7, dur: 1 });
+    const band = new BandChemistry();
+    band.commit({ ...ending, kind: "ending" }, clock(0), 4);
+    expect(band.sample(2)).toEqual(idle);
+    const last = band.sample(3.48);
+    for (const member of Object.values(last)) expect(member.look).toBeGreaterThan(0.85);
+    expect(band.sample(3.54).dom.nod).toBe(1);
+    expect(band.sample(3.64).miko.nod).toBe(1);
+    expect(band.sample(3.76).june.nod).toBe(1);
+    expect(band.sample(5)).toEqual(idle);
+  });
+});
+
 async function model(name: string) {
   const bytes = readFileSync(`src/ui/art/${name}.glb`);
   return (await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "")).scene;
@@ -154,30 +225,34 @@ it("turns both exported heads smoothly across a fill without moving June's stick
   expect(mouth.scale.x).toBeCloseTo(1, 3);
 });
 
-it("keeps Dom's beard in front of the collar while he turns and nods to June", async () => {
+it.each(["June", "Miko"])("keeps Dom's beard in front of the collar as he turns to %s", async who => {
   const [dom, hands] = await Promise.all(["dom", "musician-hand"].map(model));
   const pose = rigDom(dom, hands);
   const head = dom.getObjectByName("DomHead")!;
   const shirt = dom.getObjectByName("DomBody")!;
   const pair = new BandChemistry();
-  pair.commit(fill, clock(0), 4);
+  pair.commit(who === "June" ? fill : comping([0, 2.5]), clock(0), 4);
   // Sight lines from the slightly elevated stage camera to the lower
   // scallops of the beard. The shirt must never cut across these points.
-  const view = new Vector3(0, -0.21, -1).normalize();
+  const view = new Vector3(0, -0.37, -1).normalize();
   const ray = new Raycaster();
   const chin = [new Vector3(-0.12, -0.52, 0.59), new Vector3(0, -0.6, 0.59), new Vector3(0.11, -0.55, 0.59)];
   for (const phase of [0, 1, 2, 3]) {
     const bass = new DomScore();
+    let turned = false;
     for (let frame = 0; frame <= 24; frame++) {
       const now = 1.5 + frame / 15;
       pose(bass, now, 2 * now + phase, bar, pair.sample(now).dom);
       dom.updateMatrixWorld(true);
+      const yaw = head.getWorldDirection(new Vector3()).x;
+      if (who === "June" ? yaw < -0.5 : yaw > 0.5) turned = true;
       for (const point of chin) {
         ray.set(head.localToWorld(point.clone()).addScaledVector(view, -3), view);
         const first = ray.intersectObjects([head, shirt], false)[0];
         expect(first?.object.name, `phase ${phase}, frame ${frame}`).toBe("DomHead");
       }
     }
+    expect(turned).toBe(true);
   }
 });
 
