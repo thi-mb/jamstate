@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="June, a drummer with turquoise-tipped locs and a red racing jersey, at her turquoise kit">
+<defs>
+  <linearGradient id="wall" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#172c40"/><stop offset=".65" stop-color="#314957"/><stop offset="1" stop-color="#744756"/></linearGradient>
+  <linearGradient id="shell"><stop stop-color="#173d44"/><stop offset=".22" stop-color="#438f86"/><stop offset=".45" stop-color="#78bd9e"/><stop offset=".62" stop-color="#388c84"/><stop offset="1" stop-color="#184b56"/></linearGradient>
+  <linearGradient id="brass"><stop stop-color="#ad7051"/><stop offset=".32" stop-color="#fff1a3"/><stop offset=".58" stop-color="#edb863"/><stop offset="1" stop-color="#ac6952"/></linearGradient>
+  <pattern id="grooves" width="14" height="14" patternUnits="userSpaceOnUse"><path d="M1 0v14" stroke="#131d31" stroke-width="4"/></pattern>
+  <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".9" fill="#332437" opacity=".4"/></pattern>
+  <g id="tom">
+    <path d="M-69 0v44q69 19 138 0V0" fill="url(#shell)" stroke="#252938" stroke-width="4"/>
+    <path d="M-68 34q68 18 136 0" fill="none" stroke="#b8cead" stroke-width="2"/>
+    <ellipse rx="70" ry="14" fill="#dfd8bf" stroke="#29303b" stroke-width="4"/><ellipse rx="59" ry="9" fill="none" stroke="#a59f92"/>
+    <path d="M-59 9v28m30-23v28m59-28v28m29-33v28" stroke="#2b3840" stroke-width="7"/><path d="M-60 10v21m30-17v21m60-21v21m29-25v21" stroke="#d6d5bb" stroke-width="3"/>
+  </g>
+</defs>
+<!-- Acoustic panels and a sunburst mural behind the bandstand. -->
+<rect width="800" height="450" fill="url(#wall)"/><path d="M0 0h195v320L0 350zM646 0h154v349l-154-40z" fill="url(#grooves)"/>
+<path d="M186 0v317m13-317v314M637 0v312m12-312v316" fill="none" stroke="#cb9c70" opacity=".5" stroke-width="3"/>
+<circle cx="410" cy="151" r="142" fill="#d7775f"/><circle cx="410" cy="151" r="134" fill="#ef9b70"/><circle cx="410" cy="151" r="125" fill="none" stroke="#ffcb88" stroke-width="2"/>
+<path d="M277 204q135-54 260 2l-9 19q-128-44-241-1zm17 33q104-35 218 0l-18 18q-97-24-180 0z" fill="#d87a64"/>
+<circle cx="410" cy="151" r="139" fill="url(#dots)" opacity=".33"/>
+<path d="M0 320q430-88 800 0v130H0" fill="#262d37"/><path d="m0 426 800-78m-696 102 696-68m-380 68 380-35" stroke="#635053" stroke-width="2"/>
+<!-- Cropped racing jersey over a tank, with rolled sleeves and a stitched lightning patch. -->
+<g stroke="#302536" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+<path d="M362 201q-29 3-48 47l-22 61q3 15 18 13 17-2 30-30l31-49m83-39q30 5 40 33l21 69q-4 20-21 14l-38-73" fill="#a7614d"/>
+<path d="m382 191 49-6 25 13 13 128-129 3 10-125z" fill="#263043"/>
+<path d="M385 186q-26 4-43 14l-25 30 26 18 8-9-13 75 43-5 14-107zm46-3 33 7q19 9 36 40l-26 14-9-8 14 68-39 2-18-106z" fill="#db5051"/>
+<path d="m345 203-19 26 8 5 21-29m105-7 23 34 8-5-22-32" fill="#ffe4b7" stroke="none"/>
+<path d="m381 189-12 23 15 1-7 13 5 10 11-37zm53-3 15 24-13 2 8 12-6 9-13-36z" fill="#ff876b" stroke-width="2"/>
+<path d="m448 240 14-5-6 10 7-2-12 18 2-12-7 2z" fill="#ffdc73" stroke-width="1.5"/>
+<path d="m384 162 1 27q2 11 18 17 21-6 27-19l-9-27" fill="#b57156"/>
+<path d="M386 191q15 30 41 1" stroke="#efc16f" stroke-width="3" fill="none"/>
+<!-- Swept locs bound in a high knot, asymmetric fringe and shaved temple. -->
+<g class="june-head">
+<path d="M368 90q-17-34 5-52 25-18 48-7 30-1 45 26 12 25-7 68l-15 26-73-11z" fill="#292334"/>
+<path d="M399 43q-13-20-1-31 7-7 16-5 10-9 22 0 17-4 22 11 13 10 5 24-6 14-26 13z" fill="#292334"/>
+<path d="M404 30q-4-12 6-18m4 26q-2-16 9-24m4 25q5-15 13-19m0 21 10-10" stroke="#595060" fill="none"/>
+<path d="m403 40 39 8-3 9-40-8z" fill="#6cdcc8" stroke-width="2"/>
+<path d="M368 94q13-35 49-31 32 3 38 28l4 31q2 23-13 38l-20 17q-12 8-25 1l-22-16q-9-8-14-23-13 1-16-13-2-12 11-14z" fill="#bf795c"/>
+<path d="M444 76q17 33 5 66-5 16-24 34 15-4 28-23 10-17 7-33l-3-27z" fill="#a55b4e" stroke="none"/>
+<path d="M356 112q-12-26 2-49 16-21 50-25 22-1 39 9 15 7 22 24-17-6-28-3-18 5-37 27l-16 16 3-20q-14 18-23 23l5-20-13 21z" fill="#282436"/>
+<g fill="none"><path d="M362 96q12-40 58-49m-44 46q19-32 54-42m-37 40q20-26 48-34" stroke="#4d465a" stroke-width="6"/>
+<path d="M383 85q-6 16-19 28m35-33q-6 14-19 29m35-33-16 19" stroke="#65cbbd" stroke-width="7"/>
+<path d="m444 79 12-4m-10 10 11-4" stroke="#e8aa7b" stroke-width="2"/></g>
+<path d="M377 111q12-8 23-6m23-6q11-7 21-2" fill="none" stroke-width="4"/>
+<path d="M375 117q12-7 25-2-8 8-19 5zm45-7q10-8 23-7-5 10-16 11z" fill="#fff1cf" stroke-width="2.5"/>
+<g fill="#342739" stroke="none"><circle cx="389" cy="116" r="3.6"/><circle cx="432" cy="109" r="3.6"/></g>
+<path d="m375 116-5-3m72-9 5-6" fill="none" stroke-width="2.5"/>
+<path d="m411 114-2 15 7 1" fill="none" stroke="#8b4a3e" stroke-width="2.5"/>
+<circle cx="416" cy="127" r="2" fill="#ffe4a4" stroke="none"/>
+<path d="M394 148q16 1 34-11-4 14-17 17-9 2-17-6z" fill="#6c383f" stroke-width="2"/>
+<path d="M399 148q13-1 24-7-6 8-19 10z" fill="#ffe2b6" stroke="none"/>
+<path d="m354 138-3 14 10 4 5-17" fill="none" stroke="#fbd282" stroke-width="3"/>
+</g>
+<!-- Elbows are local pivots. Hands and sticks travel together. -->
+<g class="arm-hat">
+<path d="M303 299q7-6 15 0l37 26q7 5 3 14-5 9-18 1l-39-22q-10-8 2-19z" fill="#be785a"/>
+<path d="m358 334-127-56" stroke="#422d37" stroke-width="7"/><path d="m358 332-127-55" stroke="#f8cf91" stroke-width="4"/>
+<path d="M341 325q6-8 12-4l11 7q5 7-2 12-7 4-15-2z" fill="#c17a5b"/>
+</g>
+<g class="arm-snare">
+<path d="M494 304q7-11 15-5 10 8 0 19l-47 22q-10 4-14-5-2-8 8-13z" fill="#bf7658"/>
+<path d="m465 324-83 31" stroke="#422d37" stroke-width="7"/><path d="m465 324-83 31" stroke="#ffda98" stroke-width="4"/>
+<path d="M460 317q-5-2-13 4l-7 8q0 8 8 10 7 0 12-7l6-8z" fill="#c98160"/>
+</g></g>
+<!-- Tripod stands, brass, and lacquered shells. -->
+<g stroke="#a4aba6" stroke-width="4" fill="none"><path d="m208 278-6 140m1-23-33 33m33-33 29 28m361-178 10 166m-1-24-32 39m32-39 31 31"/><path d="m188 338 31-1m368-38 18-2" stroke="#4e5960" stroke-width="7"/></g>
+<g class="june-hats"><ellipse cx="208" cy="278" rx="68" ry="10" fill="#916951" stroke="#302938" stroke-width="3"/><path d="M139 272q31-4 57-11l8-7 8 6q35 5 65 10-52 13-138 2z" fill="url(#brass)" stroke="#493740" stroke-width="3"/></g>
+<g transform="rotate(-9 590 234)"><path d="M500 238q53-5 82-18l9-8 10 8q36 7 80 15-87 20-181 3z" fill="url(#brass)" stroke="#42363b" stroke-width="3"/><path d="M518 237q77 3 145-4m-126 0q66 0 100-5" fill="none" stroke="#9f7956"/><path d="m590 203 1 16" stroke="#c6c6af" stroke-width="4"/></g>
+<use href="#tom" transform="translate(490 357) rotate(6) scale(.99 1.3)"/>
+<use href="#tom" transform="translate(347 353) rotate(-6) scale(.96 .85)"/>
+<ellipse cx="414" cy="436" rx="71" ry="67" fill="url(#shell)" stroke="#26343c" stroke-width="6"/><ellipse cx="407" cy="437" rx="64" ry="64" fill="#e6d5af" stroke="#b9b29e" stroke-width="5"/>
+<path d="M359 427q9-43 48-44" fill="none" stroke="#faf1cb" stroke-width="3"/><text x="407" y="423" text-anchor="middle" fill="#594547" font-family="Georgia,serif" font-weight="bold" font-size="18" font-style="italic">June</text>
+</svg>

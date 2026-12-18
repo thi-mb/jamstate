@@ -1,0 +1,51 @@
+.rehearsal {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 2.7fr) minmax(220px, 1fr);
+  overflow: hidden;
+  border: 1px solid #49505a;
+  border-radius: 15px;
+  background: #222f39;
+  color: #fff0d5;
+}
+.rhythm-section { container-type: inline-size; margin: 0; position: relative; overflow: hidden; background: #191728; align-content: center; }
+.band-scene { width: 100%; aspect-ratio: 16/9; background: url("./art/cat-room.svg") center/cover; }
+.band-scene:empty, .band-scene:has(canvas[hidden]) { background-image: url("./art/rhythm-section.webp"); }
+.band-scene canvas { display: block; width: 100%; height: 100%; }
+.band-scene canvas[hidden] { display: none; }
+.rhythm-section figcaption {
+  position: absolute;
+  left: 3.4%;
+  top: 5.2%;
+  display: flex;
+  align-items: baseline;
+  gap: .98cqw;
+  color: #ffe6b5;
+  font: bold italic 4cqw/.95 Georgia, serif;
+  letter-spacing: -.07em;
+  text-shadow: 0 2px 1px #191728;
+}
+.rhythm-section figcaption i { color: #fc995d; font-size: .62em; }
+.rhythm-section figcaption small {
+  display: block;
+  margin-top: .6cqw;
+  font: 700 max(7px, 1.02cqw)/1.2 system-ui, sans-serif;
+  letter-spacing: .19em;
+  text-transform: uppercase;
+  text-align: center;
+}
+.room-chart { padding: clamp(14px,2.2vw,36px); align-self: center; }
+.room-chart h2 { font: 700 10px/1.5 system-ui, sans-serif; text-transform: uppercase; letter-spacing: .2em; color: #efae83; margin: 0 0 20px; }
+.room-chart .hero-meta-row { flex-wrap: wrap; }
+.room-chart .label { color: #bdd1ce; }
+.room-chart .big { color: #fff0d7; font: bold clamp(22px,3vw,44px)/1.03 Georgia,serif; }
+.room-chart .hero-sub, .room-chart .hero-feel { color: #c3d2cd; }
+.room-chart .hero-chords { border: 0; border-top: 1px solid #53636a; margin-top: 18px; padding: 16px 0 0; }
+.room-chart .chord-now { color: #ffdb9c; font-size: clamp(26px,3.8vw,60px); }
+.room-chart .chord-next { color: #d3d9c9; }
+@media (max-width: 720px) {
+  .rehearsal { grid-template-columns: minmax(0,1fr); }
+  .room-chart h2 { margin-bottom: 8px; }
+  .room-music { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .room-chart .hero-chords { margin: 0; padding: 0; border: 0; }
+}

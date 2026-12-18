@@ -33,6 +33,7 @@ import type { SessionMeta, SessionStore } from "./core/platform";
 import { ServerSessionStore, webPlatform } from "./platform/web";
 import { renderSession } from "./render";
 import { attachKeyboard } from "./ui/keyboard";
+import { RhythmSection } from "./ui/rhythm-section";
 import { Overlay } from "./ui/overlay";
 import { FretboardView } from "./ui/fretboard";
 import { AudioInputPanel } from "./ui/audio-input";
@@ -48,6 +49,7 @@ import { chordView, FRETBOARD_KINDS, FRETBOARD_MODES, TUNING_IDS, type Fretboard
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const overlay = new Overlay();
+const rhythm = new RhythmSection($("rhythm-section"));
 
 let audio: AudioContext | null = null;
 const getAudio = () => (audio ??= new AudioContext({ latencyHint: "interactive" }));
@@ -59,13 +61,16 @@ const drawer = new StudioDrawer(platform.settings);
 const mutedParts = new Set<Part>();
 const soloParts = new Set<Part>();
 
+function audible(part: Part): boolean {
+  return !mutedParts.has(part) && (!soloParts.size || soloParts.has(part));
+}
+
 function syncMuteSolo(): void {
-  const hasSolo = soloParts.size > 0;
   // The band is told what the player silenced (and a recording keeps it): a live jam's own Stage, not a replay's, which
   // plays the Stage the recording had.
   syncEngineSettings();
   for (const p of PARTS) {
-    const silenced = mutedParts.has(p) || (hasSolo && !soloParts.has(p));
+    const silenced = !audible(p);
     if (session) {
       if (silenced) session.synth.muted.add(p);
       else session.synth.muted.delete(p);
@@ -1132,6 +1137,7 @@ function playerNote(on: boolean, note: number, vel: number, audioTime?: number, 
   // a little later, and what the musicians may hear at the commit deadline is decided by that beat, in a replay as live.
   const heard = Math.max(beat, session.transport.beatAt(now));
   session.recorder?.note(beat, note, on ? vel : 0, heard);
+  rhythm.note(beat, note, on ? vel : 0);
   fretboard.note(on, note, place);
   if (on) {
     held.get(note)?.();
@@ -1509,6 +1515,12 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   conductor.listening = replay ? (replay.listening?.length ? parseListening(replay.listening[0].groups) : { ...NO_LISTENING }) : { ...listening };
   const ctx = audio;
   const replayNotes = replay ? pairNotes(replay) : [];
+  const scheduledNote = (start: number, n: PlayedNote) => {
+    tracker.noteOn(start, n.note, n.vel);
+    tracker.noteOff(start + n.dur, n.note);
+    rhythm.note(start, n.note, n.vel);
+    rhythm.note(start + n.dur, n.note, 0);
+  };
   let mismatches = 0;
   let heardBand = startBand;
   let heardGenre = replay?.genre;
@@ -1530,6 +1542,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     {
       onCommit: (plan, startBeat) => {
         committedPlans[Math.round(startBeat / c.beatsPerBar)] = plan;
+        rhythm.commit(plan, startBeat, c.beatsPerBar, (start) => transport.timeAt(startBeat + start));
         recorder?.bar(plan);
         updateSessionStatus();
         if (replay) {
@@ -1545,6 +1558,9 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
             if (n.start < startBeat || n.start >= startBeat + c.beatsPerBar) continue;
             // Notes heard from an instrument (audio input) were never sounded by the page; a replay doesn't either.
             if (replay.input?.kind !== "audio") transport.inject({ start: 0, dur: n.dur, note: n.note, vel: n.vel, part: "player" }, n.start);
+            // The band hears these through player.feed below; the rhythm section only shows them.
+            rhythm.note(n.start, n.note, n.vel);
+            rhythm.note(n.start + n.dur, n.note, 0);
           }
           // What the band hears of the player is the recording's own events, with when each reached it (the musicians read
           // only what had arrived by each bar's deadline, so giving them the bar early changes nothing).
@@ -1556,8 +1572,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
         if (!mode) return;
         for (const n of sim.play(plan, mode, c.beatsPerBar)) {
           transport.inject({ ...n, part: "player" }, startBeat + n.start);
-          tracker.noteOn(startBeat + n.start, n.note, n.vel);
-          tracker.noteOff(startBeat + n.start + n.dur, n.note);
+          scheduledNote(startBeat + n.start, n);
           recorder?.note(startBeat + n.start, n.note, n.vel);
           recorder?.note(startBeat + n.start + n.dur, n.note, 0);
         }
@@ -1636,6 +1651,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     const plan = committedPlans[k];
     const nextPlan = committedPlans[k + 1];
     const beatInBar = Math.max(0, beat - k * c.beatsPerBar);
+    rhythm.play(plan, beat, now, audible, cur.synth.sounding("drums"));
     const shown = stageChords(c, plan, beatInBar, nextPlan, cur.follow?.status.nextChord);
     const hitLevels: Partial<Record<Part, number>> = {};
     for (const p of plan?.lineup ?? PARTS) hitLevels[p] = cur.hits.level(p, now);
@@ -1654,6 +1670,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
 }
 
 function stop(): void {
+  rhythm.rest();
   if (coldListen) {
     cancelColdListen();
     setRunning(false);
