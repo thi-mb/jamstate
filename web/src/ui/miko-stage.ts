@@ -120,13 +120,8 @@ export function rigMiko(model: T.Group) {
   const heelRest = heel.quaternion.clone(), footRest = foot.quaternion.clone();
   // Remove the sculpted three-quarter head turn before aiming her gaze.
   const neutral = new T.Quaternion().setFromEuler(new T.Euler(rad(-17.26), rad(-21.53), rad(60.96), "ZYX")).invert();
-  const shadow = new T.Mesh(new T.CircleGeometry(1, 48), new T.MeshBasicMaterial({ color: 0x100f1e }));
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.scale.set(0.84, 0.64, 1);
-  shadow.position.set(0, -0.006, 0.36);
-  model.add(shadow);
   const level = follow(12), listen = follow(9), punch = follow(24);
-  const partner = follow(15), toJune = follow(15), nod = follow(22);
+  const partner = follow(15), toBack = follow(15), nod = follow(22);
   const smile = follow(13), thanks = follow(10);
   let previous: MikoScore | undefined, last = 0;
   return (score: MikoScore, now: number, beat: number, plan?: BarPlan, reply = 0, cue?: Reaction) => {
@@ -148,7 +143,7 @@ export function rigMiko(model: T.Group) {
     // for June, or closer to the audience for Dom. Only turn to the
     // player once they release a phrase that locked in with the band.
     const glance = partner(cue?.look ?? 0, dt);
-    const across = toJune(cue?.target === "drums" ? cue.look : 0, dt);
+    const across = toBack(cue?.target === "drums" ? cue.look : cue?.target === "guitar" ? 0.53 * cue.look : 0, dt);
     const answer = nod(cue?.nod ?? 0, dt);
     const player = thanks(reply, dt);
     const attention = listen(plan ? (plan.kind === "count_in" ? 1 : 0.65 * frame.pause) : 0.75, dt);
