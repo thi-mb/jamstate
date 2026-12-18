@@ -541,13 +541,13 @@ catch a cue from across the room and still follow the song at a glance.
 strumming and fretting. He trades looks with the band, responds to your
 phrases and sits out when the lineup drops guitar.
 
-1. **Direct the camera.** Compose and audition individual shots first.
-   Then let phrasing guide the cuts. Catch June just before a fill, follow
-   a bass break, look over Miko's shoulder at the keys and return to the
-   whole band for the ending. Offer **Fixed** for a steady view, **Flow**
-   for gentle movement and occasional cuts (proposed default), and
-   **Cinematic** for more expressive close-ups. During your solo, let the
-   camera settle so you can concentrate on playing.
+1. **Direct the camera** (first pass in rehearsal). **Fixed** holds the
+   whole band in view. **Flow** (default) gently moves between wide shots
+   and pairs of players. **Cinematic** adds close-ups of hands and
+   instruments. Cuts land on downbeats and follow phrases, fills, solos
+   and glances between players. The camera holds still during your turn
+   trading fours, in Follow Me and for the ending. Next, play through
+   whole songs to tune how often the camera moves at different tempos.
 2. **Polish Side B.** Use the chosen shots to prioritize materials, textures,
    lighting and subtle depth of field. Refine the rain on the glass, dust in
    the sunlight and the sleeping cat's reactions. Check both daylight and
