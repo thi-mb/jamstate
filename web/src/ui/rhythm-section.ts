@@ -1,6 +1,7 @@
 import type { BarPlan } from "../core/engine";
 import type { Part } from "../core/types";
 import type { BandStage } from "./band-stage";
+import { CameraScore, fixed, type CameraMode } from "./stage-camera";
 import { BandChemistry } from "./band-chemistry";
 import { DomScore } from "./dom-score";
 import { JuneScore } from "./june-score";
@@ -8,6 +9,8 @@ import { ToshiScore } from "./toshi-score";
 import { MikoScore } from "./miko-score";
 
 export class RhythmSection {
+  cameraMode: CameraMode = "flow";
+  private camera = new CameraScore();
   private chemistry = new BandChemistry();
   private bass = new DomScore();
   private guitar = new ToshiScore();
@@ -36,8 +39,9 @@ export class RhythmSection {
     this.score.expression.note(beat, pitch, vel);
   }
 
-  commit(plan: BarPlan, startBeat: number, beats: number, timeAt: (start: number) => number): void {
+  commit(plan: BarPlan, startBeat: number, beats: number, timeAt: (start: number) => number, phraseBars: number): void {
     this.chemistry.commit(plan, timeAt, beats);
+    this.camera.commit(plan, timeAt(0), beats, phraseBars, this.chemistry);
     this.bass.commit(plan.events, timeAt, 60 / plan.bpm);
     this.guitar.commit(plan.events, timeAt, 60 / plan.bpm);
     this.keys.commit(plan.events, timeAt, 60 / plan.bpm);
@@ -46,6 +50,7 @@ export class RhythmSection {
   }
 
   rest(): void {
+    this.camera = new CameraScore();
     this.chemistry = new BandChemistry();
     this.bass = new DomScore();
     this.score = new JuneScore();
@@ -58,6 +63,7 @@ export class RhythmSection {
     if (!this.view || !this.visible || this.reduced.matches) return;
     const drums = audible("drums"), bass = audible("bass");
     this.view.play({
+      camera: plan ? this.camera.sample(this.cameraMode, now, audible) : fixed,
       drums: drums ? this.score : null,
       bass: bass ? this.bass : null,
       guitar: audible("guitar") ? this.guitar : null,

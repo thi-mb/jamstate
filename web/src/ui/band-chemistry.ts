@@ -154,6 +154,12 @@ export class BandChemistry {
     }
   }
 
+  // The reply can land a bar later than the look that started it.
+  exchanging(a: Seat, b: Seat, start: number, end: number) {
+    return this.turns.some(t => t.at < end && t.nodAt >= start &&
+      ((t.who === a && t.target === b) || (t.who === b && t.target === a)));
+  }
+
   sample(now: number, audible: (part: Part) => boolean = () => true) {
     const june: Reaction = { look: 0, nod: 0, grin: 0 };
     const dom: Reaction = { look: 0, nod: 0, grin: 0 };

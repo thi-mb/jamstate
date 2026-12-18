@@ -1,6 +1,7 @@
 import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { fixed, placeCamera, type CameraFrame } from "./stage-camera";
 import { rigToshi } from "./toshi-stage";
 import { ToshiScore } from "./toshi-score";
 import { MikoScore } from "./miko-score";
@@ -15,6 +16,7 @@ import { DomScore } from "./dom-score";
 import type { BandChemistry } from "./band-chemistry";
 
 interface BandFrame {
+  camera: CameraFrame;
   drums: JuneScore | null;
   guitar: ToshiScore | null;
   bass: DomScore | null;
@@ -82,8 +84,6 @@ export class BandStage {
     arrangeSideB(drums, dom, miko, toshi);
     this.studio = rigStudio(studio);
     this.scene.add(drums, dom, miko, toshi, studio);
-    this.camera.position.set(0, 10.9, 34.5);
-    this.camera.lookAt(0, 3, 1);
     const canvas = renderer.domElement;
     const resize = () => {
       const width = Math.min(1536, Math.round(room.clientWidth * devicePixelRatio));
@@ -104,12 +104,19 @@ export class BandStage {
     new ResizeObserver(resize).observe(room);
   }
 
+  private frame(view: CameraFrame) {
+    placeCamera(this.camera, view);
+    const { dataset } = this.renderer.domElement;
+    if (dataset.angle !== view.angle) dataset.angle = view.angle;
+  }
+
   private render() {
     this.renderer.render(this.scene, this.camera);
   }
 
   rest() {
     this.live = false;
+    this.frame(fixed);
     this.studio.update(0, false, [], [], []);
     this.drummer(silentDrums, 0, 0, undefined, this.brushes);
     this.kit({}, 0);
@@ -119,7 +126,7 @@ export class BandStage {
     this.render();
   }
 
-  play({ drums, bass, keys, guitar, brushes, face, exchange, plan, beat, now }: BandFrame) {
+  play({ camera, drums, bass, keys, guitar, brushes, face, exchange, plan, beat, now }: BandFrame) {
     this.brushes = brushes;
     // An arranged break can outlast the note history. Keep the musicians
     // in the room moving through it, ready to cue one another back in.
@@ -132,6 +139,7 @@ export class BandStage {
       return;
     }
     this.live = true;
+    this.frame(camera);
     this.studio.update(now, true, drums?.strokes ?? [], bass?.notes ?? [], keys?.chords ?? [], playGuitar ? guitar.strokes : []);
     if (playDrums) {
       this.drummer(drums, now, beat, plan, brushes, exchange?.june, face);
