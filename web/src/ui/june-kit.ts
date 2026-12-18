@@ -91,6 +91,10 @@ export function paint() {
         vec3 shade = mix(vec3(.53,.35,.54), vec3(1.), smoothstep(.06,.21,d));
         vec3 c = tint * (shade + vec3(.33,.24,.18)*smoothstep(.74,.84,d));
         c *= .78 + .22*smoothstep(.03,.32,normal.z);
+        // Amber edge from the studio pendant, with a cooler window rim.
+        float rim = smoothstep(.55,.95,1.-abs(normal.z));
+        c += rim * (vec3(.52,.18,.042)*max(0.,normal.y-.44*normal.x)
+             + vec3(.024,.061,.131)*max(0.,normal.x));
         c += vec3(1.,.54,.17)*hit*(.23+.54*tint);
         gl_FragColor=vec4(c,1.);
         #include <colorspace_fragment>
@@ -256,11 +260,6 @@ export function buildKit(scene: T.Object3D) {
     foot(at(pads.kick, sign * 0.63, -0.18, -0.23), sign * 0.85, pads.kick.z - 0.12);
   }
   scene.add(stands.mesh());
-  const rug = new T.Mesh(new T.CircleGeometry(1, 64), new T.MeshBasicMaterial({ color: 0x100f1e }));
-  rug.rotation.x = -Math.PI / 2;
-  rug.scale.set(3.34, 1.58, 1);
-  rug.position.set(0, -0.016, 1.41);
-  scene.add(rug);
   parts.kick.rotation.x = Math.PI / 2;
   const bottom = cymbal(0.5);
   bottom.position.copy(pads.hat).y -= 0.053;

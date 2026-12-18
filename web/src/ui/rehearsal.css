@@ -9,19 +9,23 @@
   color: #fff0d5;
 }
 .rhythm-section { container-type: inline-size; margin: 0; position: relative; overflow: hidden; background: #191728; align-content: center; }
-.band-scene { width: 100%; aspect-ratio: 16/9; background: url("./art/cat-room.svg") center/cover; }
-.band-scene:empty, .band-scene:has(canvas[hidden]) { background-image: url("./art/rhythm-section.webp"); }
+.band-scene { width: 100%; aspect-ratio: 16/9; background: #191728; }
+.band-scene:empty, .band-scene:has(canvas[hidden]) { background: url("./art/rhythm-section.webp") center/cover; }
 .band-scene canvas { display: block; width: 100%; height: 100%; }
 .band-scene canvas[hidden] { display: none; }
 .rhythm-section figcaption {
   position: absolute;
-  left: 3.4%;
-  top: 5.2%;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  padding: .87cqw 1.85cqw .68cqw;
+  background: #211522df;
+  border-radius: 1.2cqw 1.2cqw 0 0;
   display: flex;
   align-items: baseline;
   gap: .98cqw;
   color: #ffe6b5;
-  font: bold italic 4cqw/.95 Georgia, serif;
+  font: bold italic max(12px, 2.2cqw)/.95 Georgia, serif;
   letter-spacing: -.07em;
   text-shadow: 0 2px 1px #191728;
 }
@@ -29,7 +33,7 @@
 .rhythm-section figcaption small {
   display: block;
   margin-top: .6cqw;
-  font: 700 max(7px, 1.02cqw)/1.2 system-ui, sans-serif;
+  font: 700 max(7px, .88cqw)/1.2 system-ui, sans-serif;
   letter-spacing: .19em;
   text-transform: uppercase;
   text-align: center;

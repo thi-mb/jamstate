@@ -210,13 +210,8 @@ export function rigDom(model: T.Group, template: T.Group) {
   const chinClearance = new V(0.06, 0.105, 0.34);
   upperBody.add(pivot);
   pivot.attach(head);
-  const shadow = new T.Mesh(new T.CircleGeometry(1, 40), new T.MeshBasicMaterial({ color: 0x100f1e }));
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.scale.set(2.04, 0.98, 1);
-  shadow.position.set(0, -0.018, 0.12);
-  model.add(shadow);
   const level = follow(14), focus = follow(10), bounce = follow(23);
-  const turn = follow(17), toKeys = follow(17), approval = follow(26), smile = follow(16), listen = follow(8);
+  const turn = follow(17), toKeys = follow(17), toToshi = follow(17), approval = follow(26), smile = follow(16), listen = follow(8);
   let previous: DomScore | undefined;
   let last = 0;
   return (score: DomScore, now: number, beat: number, plan?: BarPlan, reaction?: Reaction, reply = 0) => {
@@ -243,6 +238,7 @@ export function rigDom(model: T.Group, template: T.Group) {
     // too, so changing partners mid-gesture never flips his head.
     const partner = turn(reaction?.look ?? 0, dt);
     const towardKeys = toKeys(reaction?.target === "chords" ? reaction.look : 0, dt);
+    const towardToshi = toToshi(reaction?.target === "guitar" ? reaction.look : 0, dt);
     const direction = 2 * towardKeys - partner;
     const replyNod = approval(reaction?.nod ?? 0, dt);
     const player = listen(reply, dt) * (1 - partner);
@@ -256,7 +252,7 @@ export function rigDom(model: T.Group, template: T.Group) {
     // behind the raised lapel at the bottom of the answering nod.
     pivot.position.copy(neck).addScaledVector(chinClearance, partner);
     pivot.rotation.set(
-      (0.142 * dip + 0.07 * punch + 0.16 * glance) * fretboard + 0.245 * partner - 0.09 * towardKeys + 0.15 * replyNod - 0.13 * player,
+      (0.142 * dip + 0.07 * punch + 0.16 * glance) * fretboard + 0.245 * partner - 0.09 * towardKeys - 0.16 * towardToshi + 0.15 * replyNod - 0.13 * player,
       (0.28 * glance - 0.1 * sway) * fretboard + 0.65 * direction + 0.13 * player,
       0.07 * Math.sin(phase - 0.5) * energy - 0.058 * sway - 0.31 * direction + 0.11 * player,
     );
