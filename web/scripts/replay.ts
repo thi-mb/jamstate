@@ -1,7 +1,12 @@
 // npm run replay -- <session.json> [--leader rules|openai|claude|jev] [--url http://127.0.0.1:8080/v1] [--model leader] [--bars N]
+//                                  [--compare [--musicians N|off] [--substitutions on|off]]
 //
 // Without --leader: replays the recorded session exactly and checks that every
-// bar plays the same notes (exit code 1 if not). With --leader: keeps the
+// bar plays the same notes (exit code 1 if not). With --compare: runs the
+// recording again with the musicians asked afresh (their records stand aside),
+// under other settings if given (a policy version, or off for the v0.7
+// generators; chord substitutions), and lists the bars that came out
+// differently. With --leader: keeps the
 // player's notes and buttons, lets that brain decide again (through the same
 // fallback wrapper as the page), and prints its moves next to the recorded
 // ones. Keys come from the environment (see scripts/brains.ts).
@@ -21,9 +26,13 @@ const leaderKind = opt("leader");
 const url = opt("url");
 const model = opt("model");
 const bars = opt("bars");
+const musicians = opt("musicians");
+const substitutions = opt("substitutions");
+const compare = args.includes("--compare");
+if (compare) args.splice(args.indexOf("--compare"), 1);
 const [path] = args;
 if (!path) {
-  console.error("usage: npm run replay -- <session.json> [--leader rules|openai|claude|jev] [--url URL] [--model M] [--bars N]");
+  console.error("usage: npm run replay -- <session.json> [--leader rules|openai|claude|jev] [--url URL] [--model M] [--bars N] [--compare [--musicians N|off] [--substitutions on|off]]");
   process.exit(2);
 }
 
@@ -50,8 +59,19 @@ else if (leaderKind) {
   });
 }
 
-const r = await replaySession(file, { leader, everyBars: every, bars: bars ? Number(bars) : undefined });
-if (!leader) {
+const settings = {
+  ...(musicians !== undefined ? { musicians: musicians === "off" ? (false as const) : Number(musicians) } : {}),
+  ...(substitutions !== undefined ? { substitutions: substitutions === "on" } : {}),
+};
+const r = await replaySession(file, { leader, everyBars: every, bars: bars ? Number(bars) : undefined, ...(compare ? { compare: settings } : {}) });
+if (compare) {
+  const d = r.differences;
+  console.log(`${d.length} of ${r.bars.length} bars came out differently${musicians !== undefined || substitutions !== undefined ? ` (musicians ${musicians ?? "as recorded"}, substitutions ${substitutions ?? "as recorded"})` : ""}:`);
+  for (const x of d.slice(0, 40)) {
+    console.log(`  bar ${String(x.bar).padStart(3)} ${x.notes ? "notes" : "plan "}  was ${x.was.played ?? "?"}${x.was.reason ? ` (${x.was.reason})` : ""}`);
+    console.log(`              now ${x.now.played ?? "?"}${x.now.reason ? ` (${x.now.reason})` : ""}`);
+  }
+} else if (!leader) {
   if (r.mismatches.length) {
     console.log(`${r.mismatches.length} of ${r.bars.length} bars differ from the recording:`);
     for (const m of r.mismatches.slice(0, 20)) console.log(`  bar ${m.bar}: recorded ${m.expected}, replayed ${m.got}`);

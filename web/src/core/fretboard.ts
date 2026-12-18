@@ -12,7 +12,8 @@ import type { BarPlan } from "./engine";
 import type { Chart } from "./chart";
 import type { GenreListening, KeyScale } from "./genre";
 import { noteFit, type NoteFit } from "./listening";
-import { noteName, parseChord, parseKey, type Chord } from "./theory";
+import { shownSlots } from "./shown";
+import { noteName, parseKey, type Chord } from "./theory";
 
 export type FretboardKind = "guitar" | "piano" | "off";
 export const FRETBOARD_KINDS: FretboardKind[] = ["guitar", "piano", "off"];
@@ -194,21 +195,12 @@ export interface ChordView {
  * this bar's last beat, so it is known in time).
  */
 export function chordView(chart: Chart, plan: BarPlan, beat: number, nextPlan?: BarPlan | null): ChordView {
-  const slots = slotsOf(chart, plan);
+  const slots = shownSlots(chart, plan);
   if (!slots.length) return { chord: null, next: null };
   const i = Math.max(0, slots.findIndex((s) => beat >= s.start && beat < s.start + s.dur));
   const cur = slots[i];
   const changeAt = cur.start + cur.dur;
   if (beat < changeAt - 1) return { chord: cur.chord, next: null };
-  const after = i + 1 < slots.length ? slots[i + 1].chord : nextPlan ? (slotsOf(chart, nextPlan)[0]?.chord ?? null) : null;
+  const after = i + 1 < slots.length ? slots[i + 1].chord : nextPlan ? (shownSlots(chart, nextPlan)[0]?.chord ?? null) : null;
   return { chord: cur.chord, next: after && after.symbol !== cur.chord.symbol ? after : null };
-}
-
-function slotsOf(chart: Chart, plan: BarPlan) {
-  if (plan.kind === "count_in") return [];
-  if (plan.liveHarmony && plan.chords.length) {
-    const dur = chart.beatsPerBar / plan.chords.length;
-    return plan.chords.map((sym, k) => ({ start: k * dur, dur, chord: parseChord(sym) }));
-  }
-  return chart.sections.get(plan.section)?.barChords(plan.barInSection) ?? [];
 }

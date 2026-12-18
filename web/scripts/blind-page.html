@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blind listening test</title>
+<!-- Written by scripts/blind.mjs (npm run blind). The pairs and their sealed key are filled in when it runs. -->
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1d1c1a; --muted: #6b6860; --line: #e2dfd7;
+    --accent: #2d5bd7; --accent-ink: #ffffff; --on: #e9efff; --good: #1f7a4d; --bad: #b3372b;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #151514; --panel: #1f1f1d; --ink: #ecebe6; --muted: #a09d95; --line: #34332f;
+      --accent: #7c9cff; --accent-ink: #10131c; --on: #232b44; --good: #5cc28f; --bad: #ef7a6c;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 24px; font-size: 0.9rem; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+  .q { font-size: 1.15rem; font-weight: 600; margin: 0 0 4px; }
+  .hint { color: var(--muted); font-size: 0.9rem; margin: 0; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; }
+  .players { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 18px 0 10px; }
+  button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  button:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .play { padding: 22px 12px; font-size: 1.1rem; font-weight: 600; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .play small { font-weight: 400; color: var(--muted); font-size: 0.8rem; }
+  .play.on { background: var(--on); border-color: var(--accent); }
+  .bar { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin-bottom: 18px; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); }
+  .choices { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .choice.picked { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  textarea { width: 100%; min-height: 56px; margin-top: 12px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; resize: vertical; }
+  .nav { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; gap: 8px; }
+  .primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .tag { display: inline-block; font-size: 0.75rem; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; margin-left: 6px; vertical-align: middle; }
+  .dots { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 16px; }
+  .dots span { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+  .dots span.done { background: var(--muted); }
+  .dots span.here { background: var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+  th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  .win { color: var(--good); font-weight: 600; }
+  .lose { color: var(--bad); font-weight: 600; }
+  .verdict { font-size: 1.1rem; font-weight: 600; margin: 0 0 8px; }
+  kbd { font: 0.8rem ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; }
+  @media (max-width: 480px) { .choices { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Blind listening test</h1>
+  <p class="sub">The musicians' listening (v0.7.1) against the band that doesn't listen. Made __RUN__.</p>
+  <div id="app"></div>
+</main>
+<script>
+const TRIALS = /*TRIALS*/[];
+const SEALED = "__SEALED__";
+const RUN = "__RUN__";
+const STORE = "blind-test:" + RUN;
+const $app = document.getElementById("app");
+
+let state = { at: -1, answers: {} };
+try { state = JSON.parse(localStorage.getItem(STORE)) || state; } catch {}
+const save = () => { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch {} };
+
+let audios = [];
+let playing = -1;
+let raf = 0;
+function stopAll() {
+  audios.forEach((a) => a.pause());
+  playing = -1;
+  cancelAnimationFrame(raf);
+  document.querySelectorAll(".play").forEach((b) => b.classList.remove("on"));
+}
+function play(i, trial) {
+  const a = audios[i];
+  if (!a) return;
+  if (playing === i) return stopAll();
+  // Switching between the two keeps the place, so the same moment can be heard both ways.
+  const from = playing >= 0 && !trial.whole ? audios[playing].currentTime : 0;
+  stopAll();
+  a.currentTime = from < a.duration - 0.2 ? from : 0;
+  a.play();
+  playing = i;
+  document.getElementById("p" + i).classList.add("on");
+  const tick = () => {
+    const fill = document.querySelector(".bar > div");
+    if (fill && a.duration) fill.style.width = (100 * a.currentTime / a.duration) + "%";
+    if (!a.paused) raf = requestAnimationFrame(tick);
+    else if (playing === i) stopAll();
+  };
+  tick();
+}
+
+function intro() {
+  const n = TRIALS.length;
+  const whole = TRIALS.filter((t) => t.whole).length;
+  $app.innerHTML = `
+    <div class="card">
+      <p class="q">${n} pairs. Use headphones, and set the volume once.</p>
+      <p class="hint" style="margin-top:8px">Each pair is one of your jams played two ways. They differ only in what the band plays, and only in some places. ${n - whole} are short clips around one moment. ${whole} ${whole === 1 ? "is a whole take" : "are whole takes"}. Both clips of a pair are equally loud, and which one comes first is random.</p>
+      <p class="hint" style="margin-top:8px">For each pair, answer: <b>which take gave you a better opening for your next phrase?</b> "No preference" is a fine answer. The key stays sealed until you have answered every pair.</p>
+      <p class="hint" style="margin-top:8px">Keys: <kbd>1</kbd> <kbd>2</kbd> play (pressing the other number switches at the same moment), <kbd>Space</kbd> stops, <kbd>←</kbd> <kbd>→</kbd> go back and forth.</p>
+      <div class="nav"><span></span><button class="primary" id="go">${Object.keys(state.answers).length ? "Carry on" : "Start"}</button></div>
+    </div>`;
+  document.getElementById("go").onclick = () => { state.at = Math.max(0, firstOpen()); save(); render(); };
+}
+const firstOpen = () => { const i = TRIALS.findIndex((t) => !state.answers[t.n]?.pick); return i < 0 ? TRIALS.length : i; };
+
+function trial(i) {
+  const t = TRIALS[i];
+  const ans = state.answers[t.n] || {};
+  audios = t.files.map((f) => { const a = new Audio(f); a.preload = "auto"; return a; });
+  const dots = TRIALS.map((x, j) => `<span class="${j === i ? "here" : state.answers[x.n]?.pick ? "done" : ""}"></span>`).join("");
+  $app.innerHTML = `
+    <div class="dots" aria-hidden="true">${dots}</div>
+    <div class="card">
+      <p class="q">Pair ${i + 1} of ${TRIALS.length}<span class="tag">${t.whole ? "whole take" : "short clip"}</span></p>
+      <p class="hint">Which take gave you a better opening for your next phrase?</p>
+      <div class="players">
+        <button class="play" id="p0">Take 1<small>press 1</small></button>
+        <button class="play" id="p1">Take 2<small>press 2</small></button>
+      </div>
+      <div class="bar"><div></div></div>
+      <div class="choices" role="group" aria-label="Your answer">
+        <button class="choice" data-pick="1">Take 1</button>
+        <button class="choice" data-pick="none">No preference</button>
+        <button class="choice" data-pick="2">Take 2</button>
+      </div>
+      <textarea id="note" placeholder="What did you hear? (optional)">${ans.note ?? ""}</textarea>
+      <div class="nav">
+        <button id="back" ${i === 0 ? "disabled" : ""}>Back</button>
+        <button class="primary" id="next" ${ans.pick ? "" : "disabled"}>${i === TRIALS.length - 1 ? "Finish" : "Next"}</button>
+      </div>
+    </div>`;
+  document.getElementById("p0").onclick = () => play(0, t);
+  document.getElementById("p1").onclick = () => play(1, t);
+  document.querySelectorAll(".choice").forEach((b) => {
+    if (b.dataset.pick === ans.pick) b.classList.add("picked");
+    b.onclick = () => {
+      state.answers[t.n] = { ...(state.answers[t.n] || {}), pick: b.dataset.pick };
+      save();
+      document.querySelectorAll(".choice").forEach((c) => c.classList.toggle("picked", c === b));
+      document.getElementById("next").disabled = false;
+    };
+  });
+  document.getElementById("note").oninput = (e) => { state.answers[t.n] = { ...(state.answers[t.n] || {}), note: e.target.value }; save(); };
+  document.getElementById("back").onclick = () => go(i - 1);
+  document.getElementById("next").onclick = () => go(i + 1);
+}
+function go(i) {
+  stopAll();
+  state.at = Math.max(0, Math.min(TRIALS.length, i));
+  save();
+  render();
+}
+
+function unseal() {
+  return JSON.parse(atob(SEALED.split("").reverse().join(""))).map(([first, second, take, bar, reason]) => ({ first, second, take, bar, reason }));
+}
+
+function done() {
+  const open = TRIALS.filter((t) => !state.answers[t.n]?.pick).length;
+  if (open) {
+    $app.innerHTML = `<div class="card"><p class="q">${open} pair${open === 1 ? "" : "s"} still to answer.</p><div class="nav"><button id="back">Back</button><button class="primary" id="to">Go to the first one</button></div></div>`;
+    document.getElementById("back").onclick = () => go(TRIALS.length - 1);
+    document.getElementById("to").onclick = () => go(firstOpen());
+    return;
+  }
+  if (!state.revealed) {
+    $app.innerHTML = `<div class="card"><p class="q">All ${TRIALS.length} pairs answered.</p><p class="hint">After the reveal you can still go back and read your answers, but change them only if you misclicked.</p><div class="nav"><button id="back">Back</button><button class="primary" id="rev">Reveal the key</button></div></div>`;
+    document.getElementById("back").onclick = () => go(TRIALS.length - 1);
+    document.getElementById("rev").onclick = () => { state.revealed = true; save(); render(); };
+    return;
+  }
+  const key = unseal();
+  const rows = TRIALS.map((t, i) => {
+    const k = key[i];
+    const a = state.answers[t.n];
+    const chose = a.pick === "none" ? "none" : a.pick === "1" ? k.first : k.second;
+    return { n: t.n, test: t.test, take: k.take, bar: k.bar, reason: k.reason, chose, other: chose === "none" ? null : (chose === k.first ? k.second : k.first), note: a.note || "" };
+  });
+  const tally = (test) => {
+    const r = rows.filter((x) => x.test === test);
+    return { n: r.length, B: r.filter((x) => x.chose === "B").length, other: r.filter((x) => x.chose !== "B" && x.chose !== "none").length, none: r.filter((x) => x.chose === "none").length };
+  };
+  const t1 = tally("T1"), t2 = tally("T2"), t3 = tally("T3");
+  const ab = { n: t1.n + t2.n, B: t1.B + t2.B, other: t1.other + t2.other, none: t1.none + t2.none };
+  const pass = ab.n > 0 && ab.B * 2 > ab.n && t3.other === 0;
+  const verdict = !ab.n ? "No A/B pairs in this run." : pass ? "Pass: B was chosen in most pairs and never lost to the v0.7 band." : "Not a pass: B was not chosen in most pairs, or it lost to the v0.7 band at least once.";
+  const name = (v) => v === "B" ? "B (listening)" : v === "A" ? "A (keys/guitar don't listen)" : v === "O" ? "O (v0.7 band)" : "no preference";
+  const line = (label, s, vs) => s.n ? `<tr><td>${label}</td><td>${s.n}</td><td class="win">${s.B}</td><td>${s.other}</td><td>${s.none}</td></tr>` : "";
+  $app.innerHTML = `
+    <div class="card">
+      <p class="verdict ${pass ? "win" : "lose"}">${verdict}</p>
+      <table>
+        <tr><th>Test</th><th>Pairs</th><th>Chose B</th><th>Chose the other</th><th>No preference</th></tr>
+        ${line("T1 trio: B vs A", t1)}${line("T2 with guitar: B vs A", t2)}${line("T3 whole take: B vs O", t3)}
+      </table>
+    </div>
+    <div class="card">
+      <table>
+        <tr><th>#</th><th>Test</th><th>You chose</th><th>Where</th><th>Note</th></tr>
+        ${rows.map((r) => `<tr><td>${r.n}</td><td>${r.test}</td><td class="${r.chose === "B" ? "win" : r.chose === "none" ? "" : "lose"}">${name(r.chose)}</td><td>${esc(r.take)}${r.bar !== null ? `, bar ${r.bar}` : ", whole take"}${r.reason ? `<br><span class="hint">${esc(r.reason)}</span>` : ""}</td><td>${esc(r.note)}</td></tr>`).join("")}
+      </table>
+      <div class="nav"><button id="back">Back to the pairs</button><button class="primary" id="copy">Copy results</button></div>
+    </div>`;
+  document.getElementById("back").onclick = () => go(0);
+  document.getElementById("copy").onclick = async (e) => {
+    const md = [
+      `Blind test (${RUN}): ${verdict}`,
+      `T1 ${t1.B}/${t1.n} chose B (A ${t1.other}, none ${t1.none}); T2 ${t2.B}/${t2.n} (A ${t2.other}, none ${t2.none}); T3 ${t3.B}/${t3.n} (O ${t3.other}, none ${t3.none})`,
+      "",
+      "| # | Test | Chose | Where | Note |", "|---|---|---|---|---|",
+      ...rows.map((r) => `| ${r.n} | ${r.test} | ${name(r.chose)} | ${r.take}${r.bar !== null ? `, bar ${r.bar}` : ", whole take"} | ${r.note.replace(/\|/g, "/").replace(/\n/g, " ")} |`),
+    ].join("\n");
+    try { await navigator.clipboard.writeText(md); e.target.textContent = "Copied"; }
+    catch { const ta = document.createElement("textarea"); ta.value = md; e.target.after(ta); ta.select(); }
+  };
+}
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+function render() {
+  if (!TRIALS.length) { $app.innerHTML = `<div class="card"><p class="q">No pairs in this run.</p></div>`; return; }
+  if (state.at < 0) intro();
+  else if (state.at >= TRIALS.length) done();
+  else trial(state.at);
+}
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "TEXTAREA") return;
+  const t = TRIALS[state.at];
+  if (t && (e.key === "1" || e.key === "2")) play(Number(e.key) - 1, t);
+  else if (e.key === " ") { e.preventDefault(); stopAll(); }
+  else if (e.key === "ArrowRight" && t && state.answers[t.n]?.pick) go(state.at + 1);
+  else if (e.key === "ArrowLeft" && state.at > 0) go(state.at - 1);
+});
+render();
+</script>
+</body>
+</html>

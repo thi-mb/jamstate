@@ -38,11 +38,22 @@ export interface ChartJSON {
   form: string[];
 }
 
+/**
+ * How the comping parts voice a slot when the band has agreed on more than the
+ * chord (v0.7.1): the guide tones alone (3rd and 7th), the guide tones with
+ * the b9 on top, or the resolution of a b9 the bar before.
+ */
+export type SlotVoicing = "guide" | "colour" | "resolve";
+
 /** One chord inside a bar, in beats from the bar start. */
 export interface ChordSlot {
   start: number;
   dur: number;
   chord: Chord;
+  /** The comping parts' voicing for this slot, when the band agreed on one. A written chart never sets it. */
+  voicing?: SlotVoicing;
+  /** "resolve": the pitch class of the b9 in the bar before, which the top voice leads down from to the 5th of this chord. */
+  from?: number;
 }
 
 export interface Section {

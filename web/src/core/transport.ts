@@ -3,7 +3,7 @@
 // computes music: it asks the engine for bar N+1 at the commit deadline in
 // bar N and plays what it gets.
 
-import type { BarPlan, Engine } from "./engine";
+import { DEFAULT_LOOKAHEAD, type BarPlan, type Engine } from "./engine";
 import type { NoteEvent } from "./types";
 
 export interface Clock {
@@ -65,7 +65,7 @@ export class Transport {
     private events: TransportEvents = {},
     opts: TransportOptions = {},
   ) {
-    this.lookahead = opts.lookahead ?? 0.1;
+    this.lookahead = opts.lookahead ?? DEFAULT_LOOKAHEAD;
     this.startDelay = opts.startDelay ?? 0.15;
     this.startBar = Math.max(0, Math.floor(opts.startBar ?? 0));
   }

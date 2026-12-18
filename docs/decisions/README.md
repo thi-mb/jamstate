@@ -22,7 +22,7 @@ Status values: **Proposed** (recommended, not yet decided), **Accepted**,
 | [0011](0011-bandleader-model.md) | Bandleader model: small-active MoE on llama.cpp | Accepted |
 | [0012](0012-genre-pack-format.md) | Genre pack format (composition layer) | Proposed |
 | [0013](0013-chart-format-v0.1.md) | Chart format v0.1: genre, swing, count-in | Accepted |
-| [0014](0014-session-recording.md) | Session recording and replay | Proposed |
+| [0014](0014-session-recording.md) | Session recording and replay (extended in v0.7.1 by 0027) | Proposed |
 | [0015](0015-no-server-required.md) | jamstate runs without a server; the Spark is optional | Accepted |
 | [0016](0016-brain-providers.md) | The bandleader is a pluggable brain the player picks | Accepted |
 | [0017](0017-one-core-thin-shells.md) | One core, thin shells: web now, desktop app when tests say so | Accepted |
@@ -35,5 +35,6 @@ Status values: **Proposed** (recommended, not yet decided), **Accepted**,
 | [0024](0024-chord-detection.md) | Chord detection: chroma templates first, Basic Pitch measured beside it | Proposed |
 | [0025](0025-bleed-gating.md) | Bleed gating: the band's own output as the reference | Proposed |
 | [0026](0026-voice-cues.md) | Voice cues: a small grammar recogniser in the page | Proposed |
+| [0027](0027-musician-policies.md) | Musician policies: each role decides its own bar, an ensemble settles what they share | Proposed |
 
 New record: copy [template.md](template.md).

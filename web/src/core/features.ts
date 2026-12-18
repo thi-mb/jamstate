@@ -1,5 +1,7 @@
 // Player features, per bar, and the rolled-up summary the bandleader reads.
 
+import type { Hearing, Observation } from "./musicians";
+import { r4 } from "./rand";
 import { clamp } from "./types";
 
 /** Pitch of a hit with no pitch to hear (audio input: a muted strum, a slap; ADR-0023). */
@@ -155,21 +157,60 @@ export function summarize(window: BarFeatures[], sensitivity = 1): PlayerSummary
   };
 }
 
+/**
+ * How far back (in beats) the tracker keeps what it heard for the musicians; older notes can no longer matter.
+ * Covers the harmony window (64 bars) in any meter up to 16 beats a bar.
+ */
+const KEEP_BEATS = 1024;
+
+interface Heard {
+  onset: number;
+  /** Null while the note is held. */
+  end: number | null;
+  note: number;
+  vel: number;
+  available: number;
+  /** The beat the note-off became known; the note's end is not evidence before it. Left out when it was known as it happened. */
+  endAvailable?: number;
+}
+
 /** Collects live note on/off in absolute beats and cuts them into bars. */
-export class NoteTracker {
+export class NoteTracker implements Hearing {
   private open = new Map<number, { beat: number; vel: number }>();
   private closed: { start: number; end: number; note: number; vel: number }[] = [];
+  /**
+   * What the musicians (v0.7.1) hear, kept apart from `closed` so reading a
+   * bar for the conductor, which drops what it has read, never takes notes
+   * away from the policies, and reading for the policies never takes any away
+   * from the conductor.
+   */
+  private log: Heard[] = [];
+  private logOpen = new Map<number, Heard>();
 
-  noteOn(beat: number, note: number, vel: number): void {
+  /** `available`: the beat the note became known to the band, when later than its onset (a late pitch estimate). */
+  noteOn(beat: number, note: number, vel: number, available: number = beat): void {
     if (this.open.has(note)) this.noteOff(beat, note);
     this.open.set(note, { beat, vel });
+    const h: Heard = { onset: beat, end: null, note, vel, available: Math.max(available, beat) };
+    this.log.push(h);
+    this.logOpen.set(note, h);
+    // Prune on the oldest onset, so a note whose note-off never came (a stuck key) can't stop the pruning; a note
+    // held longer than the window is dropped too, as it can no longer matter.
+    if (this.log.length > 64 && this.log[0].onset < beat - KEEP_BEATS) this.log = this.log.filter((x) => (x.end ?? x.onset) >= beat - KEEP_BEATS);
   }
 
-  noteOff(beat: number, note: number): void {
+  /** `available`: the beat the release became known to the band, when later than the release itself (a late detection). */
+  noteOff(beat: number, note: number, available: number = beat): void {
     const o = this.open.get(note);
     if (!o) return;
     this.open.delete(note);
     this.closed.push({ start: o.beat, end: Math.max(beat, o.beat), note, vel: o.vel });
+    const h = this.logOpen.get(note);
+    if (h) {
+      h.end = Math.max(beat, o.beat);
+      if (available > h.end) h.endAvailable = available;
+    }
+    this.logOpen.delete(note);
   }
 
   /** Notes overlapping [barStart, barStart + beatsPerBar), relative to barStart. Held notes run to the bar end. */
@@ -181,5 +222,30 @@ export class NoteTracker {
     // Drop what can no longer matter.
     this.closed = this.closed.filter((n) => n.end > barStart);
     return out;
+  }
+
+  /**
+   * What the player played that the band could know by beat `cutoff`: notes
+   * that began at or after `since` and were available by the cutoff, in onset
+   * order. A note still held at the cutoff is clipped there, whether or not its
+   * note-off is already known (a simulator hands over a whole bar at once) or
+   * only became known after it; a note that begins or becomes available after
+   * the cutoff is not evidence yet.
+   * Reads only; the conductor's bars are not touched.
+   */
+  observe(cutoff: number, since: number = -Infinity): Observation[] {
+    // Everything is compared on the grid a session file keeps its beats on (a ten-thousandth), so a note that reaches the band a hair
+    // after the cutoff, but rounds to it, is heard live exactly as it is from the file the replay reads.
+    const at = r4(cutoff);
+    const from = r4(since);
+    const out: Observation[] = [];
+    for (const h of this.log) {
+      const onset = r4(h.onset);
+      const available = r4(h.available);
+      if (onset > at || available > at || onset < from) continue;
+      const end = h.end !== null && r4(h.endAvailable ?? -Infinity) <= at ? r4(h.end) : Infinity;
+      out.push({ id: `${onset}:${h.note}`, onset, available, note: h.note, vel: h.vel, dur: r4(Math.max(0, Math.min(end, at) - onset)) });
+    }
+    return out.sort((a, b) => a.onset - b.onset || a.note - b.note);
   }
 }

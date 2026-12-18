@@ -379,6 +379,31 @@
         },
         "taste": { "type": "string", "maxLength": 300, "description": "One sentence for LLM leaders." }
       }
+    },
+    "musicians": {
+      "description": "What the musicians prefer in this genre (v0.7.1, docs/v0.7.1-musician-policies.md). Without it: no role is preferred.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "answers": {
+          "description": "Who gets the foreground first when more than one role has a recurring invitation, most wanted first. A role not listed ranks after those that are, all alike.",
+          "type": "array", "uniqueItems": true, "items": { "enum": ["drums", "bass", "chords", "guitar", "pad", "percussion"] }
+        },
+        "substitutions": {
+          "description": "Root changes the musicians may make at a cadence once the player has allowed chord substitutions: \"tritone\" plays a dominant's tritone substitute where it resolves to the tonic. Missing or empty: the band keeps the written roots.",
+          "type": "array", "uniqueItems": true, "items": { "enum": ["tritone"] }
+        },
+        "comping": {
+          "description": "The comping order (policy version 4): who owns each kind of slot when keys and guitar both attack it with the same weight. \"beat\" is a beat, \"eighth\" the 'and' of one, \"sixteenth\" a sixteenth between. The other role keeps its rhythm but plays the slot as a ghost. A slot left out is nobody's: both play it as written.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "beat": { "enum": ["chords", "guitar"] },
+            "eighth": { "enum": ["chords", "guitar"] },
+            "sixteenth": { "enum": ["chords", "guitar"] }
+          }
+        }
+      }
     }
   }
 }
