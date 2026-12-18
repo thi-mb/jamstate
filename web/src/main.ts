@@ -32,6 +32,7 @@ import type { SessionMeta, SessionStore } from "./core/platform";
 import { ServerSessionStore, webPlatform } from "./platform/web";
 import { renderSession } from "./render";
 import { attachKeyboard } from "./ui/keyboard";
+import type { CameraMode } from "./ui/stage-camera";
 import { RhythmSection } from "./ui/rhythm-section";
 import { Overlay } from "./ui/overlay";
 import { FretboardView } from "./ui/fretboard";
@@ -53,6 +54,21 @@ let audio: AudioContext | null = null;
 const getAudio = () => (audio ??= new AudioContext({ latencyHint: "interactive" }));
 const platform = webPlatform(getAudio);
 const drawer = new StudioDrawer(platform.settings);
+
+const cameraButtons = $("camera-modes").querySelectorAll("button");
+const cameraKey = "jamstate.camera";
+function setCamera(mode: CameraMode) {
+  rhythm.cameraMode = mode;
+  for (const button of cameraButtons) button.setAttribute("aria-pressed", String(button.value === mode));
+}
+const savedCamera = platform.settings.get<CameraMode>(cameraKey);
+setCamera(savedCamera === "fixed" || savedCamera === "cinematic" ? savedCamera : "flow");
+for (const button of cameraButtons) {
+  button.addEventListener("click", () => {
+    setCamera(button.value as CameraMode);
+    platform.settings.set(cameraKey, rhythm.cameraMode);
+  });
+}
 
 // ---------- stage mute / solo / volume (v0.6) ----------
 
@@ -1514,7 +1530,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     {
       onCommit: (plan, startBeat) => {
         committedPlans[Math.round(startBeat / c.beatsPerBar)] = plan;
-        rhythm.commit(plan, startBeat, c.beatsPerBar, (start) => transport.timeAt(startBeat + start));
+        rhythm.commit(plan, startBeat, c.beatsPerBar, (start) => transport.timeAt(startBeat + start), c.phraseBars);
         recorder?.bar(plan);
         updateSessionStatus();
         if (replay) {

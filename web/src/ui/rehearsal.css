@@ -53,3 +53,36 @@
   .room-music { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .room-chart .hero-chords { margin: 0; padding: 0; border: 0; }
 }
+
+/* The lineup is a legend for the wide shot only. */
+.rhythm-section:has(canvas:not([hidden]):not([data-angle="wide"])) figcaption { display: none; }
+#camera-modes { margin-top: 20px; }
+#camera-modes .label { display: block; margin-bottom: 7px; }
+#camera-modes div {
+  display: flex;
+  background: #18222a;
+  border: 1px solid #495860;
+  border-radius: 10px;
+  padding: 3px;
+}
+#camera-modes button {
+  flex: 1 0 auto;
+  font: 600 clamp(11px, 1vw, 13px)/1.25 system-ui, sans-serif;
+  padding: 7px 3px;
+  color: #d4e1dc;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+}
+#camera-modes button:hover { background: #3f4c52; }
+#camera-modes button[aria-pressed="true"] { color: #2c201f; background: #ffcd89; }
+#camera-modes button:focus-visible { outline: 2px solid white; outline-offset: 1px; }
+.rehearsal:not(:has(.band-scene canvas:not([hidden]))) #camera-modes { display: none; }
+@media (max-width: 720px) {
+  #camera-modes { display: flex; align-items: center; gap: 14px; margin-top: 12px; }
+  #camera-modes .label { margin: 0; }
+  #camera-modes div { flex: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rehearsal #camera-modes { display: none; }
+}
