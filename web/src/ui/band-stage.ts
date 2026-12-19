@@ -2,6 +2,7 @@ import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { fixed, placeCamera, type CameraFrame } from "./stage-camera";
+import { stageLens } from "./stage-lens";
 import { rigToshi } from "./toshi-stage";
 import { ToshiScore } from "./toshi-score";
 import { MikoScore } from "./miko-score";
@@ -38,7 +39,7 @@ export class BandStage {
   static async create(room: HTMLElement) {
     const canvas = document.createElement("canvas");
     canvas.setAttribute("aria-label", "Toshi on guitar, June on drums, Dom on bass and Miko on keys");
-    const context = canvas.getContext("webgl2", { antialias: true, alpha: true });
+    const context = canvas.getContext("webgl2", { antialias: false, alpha: true });
     if (!context) throw new Error("WebGL 2 unavailable");
     const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
     const [june, hand, dom, miko, toshi, studio] = await Promise.all([
@@ -49,10 +50,11 @@ export class BandStage {
       loader.loadAsync(new URL("./art/toshi.glb", import.meta.url).href),
       loader.loadAsync(new URL("./art/side-b.glb", import.meta.url).href),
     ]);
-    const renderer = new T.WebGLRenderer({ canvas, context, alpha: true, antialias: true });
+    const renderer = new T.WebGLRenderer({ canvas, context, alpha: true, antialias: false });
     return new BandStage(room, renderer, june.scene, hand.scene, dom.scene, miko.scene, toshi.scene, studio.scene);
   }
 
+  private lens = stageLens();
   private scene = new T.Scene();
   private camera = new T.PerspectiveCamera(20, 16 / 9, 0.2, 70);
   private studio: ReturnType<typeof rigStudio>;
@@ -83,7 +85,13 @@ export class BandStage {
     drums.add(june);
     arrangeSideB(drums, dom, miko, toshi);
     this.studio = rigStudio(studio);
-    this.scene.add(drums, dom, miko, toshi, studio);
+    this.scene.add(drums, dom, miko, toshi);
+    this.scene.traverse(node => {
+      if (node instanceof T.Mesh && node.material instanceof T.ShaderMaterial && node.material.uniforms.day) {
+        node.material.uniforms.day = this.studio.day;
+      }
+    });
+    this.scene.add(studio);
     const canvas = renderer.domElement;
     const resize = () => {
       const width = Math.min(1536, Math.round(room.clientWidth * devicePixelRatio));
@@ -105,13 +113,13 @@ export class BandStage {
   }
 
   private frame(view: CameraFrame) {
-    placeCamera(this.camera, view);
+    this.lens.focus(view.angle, placeCamera(this.camera, view));
     const { dataset } = this.renderer.domElement;
     if (dataset.angle !== view.angle) dataset.angle = view.angle;
   }
 
   private render() {
-    this.renderer.render(this.scene, this.camera);
+    this.lens.render(this.renderer, this.scene, this.camera);
   }
 
   rest() {

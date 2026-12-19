@@ -55,7 +55,7 @@ describe("Side B", () => {
 
   it("moves the right meters on the attack, ignoring future and muted notes", async () => {
     const { studio, needle } = await loadRoom();
-    const hit = [{ time: 1, force: 0.82 }];
+    const hit = [{ time: 1, force: 0.82, voice: "kick" as const }];
     studio.update(0.9, true, [], [], hit);
     const rest = needle(2);
     studio.update(1.04, true, [], [], hit);
@@ -75,6 +75,26 @@ describe("Side B", () => {
     expect(needle(5)).toBe(needle(3));
     studio.update(2, true, hit, [], []);
     expect(needle(4)).toBe(rest);
+  });
+
+  it("flicks the cat's ears after a loud crash, then settles without a lingering pose", async () => {
+    const { studio, part } = await loadRoom();
+    const head = part("Sleep") as Mesh;
+    const twitch = () => (head.material as ShaderMaterial).uniforms.twitch.value;
+    const crash = { time: 1, force: 0.92, voice: "crash" as const };
+    studio.update(0.9, true, [crash], [], []);
+    expect(twitch()).toBe(0);
+    studio.update(1.18, true, [{ ...crash, voice: "ride" }, { ...crash, force: 0.4 }], [], []);
+    expect(twitch()).toBe(0);
+    studio.update(1.18, true, [crash], [], []);
+    expect(twitch()).toBeCloseTo(1);
+    studio.update(1.8, true, [crash], [], []);
+    expect(twitch()).toBe(0);
+    expect(head.rotation.z).toBeGreaterThan(0);
+    studio.update(3.2, true, [crash], [], []);
+    expect(head.rotation.z).toBe(0);
+    studio.update(1.18, false, [crash], [], []);
+    expect(twitch()).toBe(0);
   });
 
   it("can seek and return to the same room and resting pose", async () => {

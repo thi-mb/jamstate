@@ -7,6 +7,7 @@ import { DRUM } from "../src/core/groove";
 import type { Part } from "../src/core/types";
 import { BandChemistry } from "../src/ui/band-chemistry";
 import { CameraScore, fixed, placeCamera } from "../src/ui/stage-camera";
+import { focusBand } from "../src/ui/stage-lens";
 
 const chart = loadChart(nightShift as ChartJSON);
 const first = new Engine(chart, { countIn: 0, seed: 4 }).nextBar()!;
@@ -22,6 +23,25 @@ function bar(i: number, overrides: Partial<BarPlan> = {}): BarPlan {
 }
 
 describe("Side B camera", () => {
+  it("holds the musicians in focus through the full travel of the wide and paired shots", () => {
+    const camera = new PerspectiveCamera(20, 16 / 9);
+    // Face centers in the seated/standing playing poses, in stage units.
+    const left = [new Vector3(-5.5, 5.4, 3.6), new Vector3(-2.3, 4.6, -1.1)];
+    const right = [new Vector3(1.45, 6, 2.85), new Vector3(7.1, 4.85, 1)];
+    for (const angle of ["wide", "left", "right"] as const) {
+      for (const travel of [0, 0.5, 1]) {
+        const distance = placeCamera(camera, { angle, travel });
+        camera.updateMatrixWorld();
+        const [focus, tolerance] = focusBand(angle, distance);
+        const players = angle === "wide" ? [...left, ...right] : angle === "left" ? left : right;
+        for (const face of players) {
+          const z = -face.clone().applyMatrix4(camera.matrixWorldInverse).z;
+          expect(Math.abs(z - focus)).toBeLessThan(tolerance);
+        }
+      }
+    }
+  });
+
   it("restores the original fixed lens, position and aim after a close-up", () => {
     const camera = new PerspectiveCamera(20, 16 / 9);
     const projection = camera.projectionMatrix.clone();

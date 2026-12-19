@@ -8,6 +8,14 @@ The Blender camera marks the wide view. Props have vertex colors and two custom 
 
 Miko's output cable and the brass plug are part of the room. If the piano moves, adjust the PianoLead objects in Blender and check the sustain pedal, amplifier input and jack alignment. The layout test uses a ray through the current jack.
 
+## Lighting and focus
+
+The [musicians' shader](../../web/src/ui/musician-material.ts) lights the skinned vertex colors in room coordinates. The lamp, window and shelf lights stay in place as the lens moves. Both the players and the room share the daylight value from the device clock.
+
+The [lens](../../web/src/ui/stage-lens.ts) uses the depth buffer for contact shadows, highlights and selective focus. Each shot focuses at its look target with extra room for hands and paired players. Film grain stays fixed in screen space. When adjusting shots, check both ends of the camera move, especially the hair silhouettes, the hands on the keys and the player sitting farther back in each pair.
+
+Keep the sleeping cat's head in the `Sleep` assembly. The ear flick uses the upper corners of the centered mesh and the tilt pivots around the head. A crash from June triggers both gestures on the audio clock.
+
 ## Rebuilding
 
 From the project root with Blender 4.0.2 and Node 22, run
