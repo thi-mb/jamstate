@@ -3,7 +3,7 @@ import { GUITAR_STRINGS } from "../core/fretboard";
 import type { BarPlan } from "../core/engine";
 import type { Reaction } from "./band-chemistry";
 import { ease } from "./june-expression";
-import { paint } from "./june-kit";
+import { paint } from "./musician-material";
 import { follow, solveElbow } from "./motion";
 import { stringZ, type Stroke, type ToshiScore } from "./toshi-score";
 
