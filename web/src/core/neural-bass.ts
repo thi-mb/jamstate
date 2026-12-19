@@ -103,13 +103,11 @@ export class NeuralBassGenerator implements PartGenerator {
       ctx.bpb === 4 &&
       ctx.parts.includes("bass");
 
-    let usedNeural = false;
     if (canUseNeural) {
       const targetRoot = ctx.slots[0]?.chord.root;
       const p = this.prefetched;
       if (p && p.bar === ctx.bar && targetRoot !== undefined && p.chordRoot === targetRoot) {
         out.bass = p.events;
-        usedNeural = true;
         this.stats.active = true;
         this.stats.hits++;
         this.stats.lastLatencyMs = p.latencyMs;
@@ -141,12 +139,13 @@ export class NeuralBassGenerator implements PartGenerator {
       if (this.history.length > 4) this.history.shift();
     }
 
-    // Asynchronously prefetch bar + 1 (we have ~4 full beats before it's needed!)
-    if (cfg.enabled && !this.stopped && ctx.bpb === 4 && ctx.kind !== "ending") {
-      const nextChord = ctx.kind === "count_in" ? ctx.firstChord : ctx.next;
-      if (nextChord && (ctx.kind === "play" || ctx.lastBarOfSection)) {
+    // Asynchronously prefetch bar + 1 once we have at least 1 real played bar in history
+    // (skip count-in cold start so Bar 1 establishes the band's pocket & key cleanly!)
+    if (cfg.enabled && !this.stopped && ctx.bpb === 4 && ctx.kind === "play" && this.history.length > 0) {
+      const nextChord = ctx.next;
+      if (nextChord) {
         const nextBar = ctx.bar + 1;
-        this.prefetchNext(nextBar, nextChord.symbol, nextChord.root, ctx, cfg, !usedNeural && ctx.kind === "count_in");
+        this.prefetchNext(nextBar, nextChord.symbol, nextChord.root, ctx, cfg, false);
       }
     }
 
@@ -176,11 +175,11 @@ export class NeuralBassGenerator implements PartGenerator {
       target_chord: chordSymbol,
       genre: ctx.genre.id,
       style: cfg.style === "AUTO" ? null : cfg.style,
-      energy: ctx.level,
+      level: ctx.level,
       movement: cfg.movement === "AUTO" ? "AUTO" : Number(cfg.movement),
-      cfg_scale: cfg.cfgScale ?? (cfg.style !== "AUTO" ? 1.8 : 1.4),
-      temp_pos: cfg.tempPos ?? 0.65,
-      temp_pitch: cfg.tempPitch ?? 0.95,
+      cfg_scale: cfg.cfgScale ?? (cfg.style !== "AUTO" ? 1.65 : 1.35),
+      temp_pos: cfg.tempPos ?? 0.62,
+      temp_pitch: cfg.tempPitch ?? 0.78,
       cold_start: coldStart || styleChanged,
     };
 
