@@ -1,0 +1,115 @@
+{
+  "arch": "encdec_phase2_genres",
+  "n_params": 5363456,
+  "total_train_sec": 765.3,
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.798248862028122,
+      "val_styled_ppl": 2.1222230321852855,
+      "val_general_ppl": 2.122784346851006,
+      "val_ctrl_ppl": 2.0195238907022777,
+      "style_gain_nats": 0.000264458748299945,
+      "by_genre_ppl": {
+        "BLUES": 2.025,
+        "FUNK": 2.483,
+        "JAZZ": 2.635,
+        "METAL": 1.846,
+        "POP": 1.964,
+        "ROCK": 2.056
+      },
+      "lr": 0.0004834611651233304,
+      "epoch_sec": 127.9
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.7447096237912774,
+      "val_styled_ppl": 2.0642017088120963,
+      "val_general_ppl": 2.0650830241037674,
+      "val_ctrl_ppl": 1.9691705654775058,
+      "style_gain_nats": 0.0004268609999342754,
+      "by_genre_ppl": {
+        "BLUES": 1.967,
+        "FUNK": 2.441,
+        "JAZZ": 2.558,
+        "METAL": 1.772,
+        "POP": 1.907,
+        "ROCK": 2.006
+      },
+      "lr": 0.00040825293184962053,
+      "epoch_sec": 127.3
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.7093700370192528,
+      "val_styled_ppl": 2.042697825055242,
+      "val_general_ppl": 2.04305419710696,
+      "val_ctrl_ppl": 1.9474748744240142,
+      "style_gain_nats": 0.0001744462467072605,
+      "by_genre_ppl": {
+        "BLUES": 1.965,
+        "FUNK": 2.414,
+        "JAZZ": 2.547,
+        "METAL": 1.748,
+        "POP": 1.883,
+        "ROCK": 1.985
+      },
+      "lr": 0.0002935803527312748,
+      "epoch_sec": 127.1
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.675115676317364,
+      "val_styled_ppl": 1.9987281983019647,
+      "val_general_ppl": 2.0004777283822923,
+      "val_ctrl_ppl": 1.9054394952215827,
+      "style_gain_nats": 0.0008749387873538961,
+      "by_genre_ppl": {
+        "BLUES": 1.926,
+        "FUNK": 2.35,
+        "JAZZ": 2.507,
+        "METAL": 1.708,
+        "POP": 1.847,
+        "ROCK": 1.942
+      },
+      "lr": 0.00017340499438004995,
+      "epoch_sec": 127.4
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.6550852935761213,
+      "val_styled_ppl": 1.9836957738360408,
+      "val_general_ppl": 1.98461254267586,
+      "val_ctrl_ppl": 1.8916641605325537,
+      "style_gain_nats": 0.0004620451754286936,
+      "by_genre_ppl": {
+        "BLUES": 1.919,
+        "FUNK": 2.339,
+        "JAZZ": 2.489,
+        "METAL": 1.691,
+        "POP": 1.828,
+        "ROCK": 1.929
+      },
+      "lr": 8.331813301137644e-05,
+      "epoch_sec": 127.7
+    },
+    {
+      "epoch": 6,
+      "train_loss": 0.6416118895448745,
+      "val_styled_ppl": 1.9869162196118137,
+      "val_general_ppl": 1.9876591618080688,
+      "val_ctrl_ppl": 1.8936233756011822,
+      "style_gain_nats": 0.0003738473339219839,
+      "by_genre_ppl": {
+        "BLUES": 1.903,
+        "FUNK": 2.351,
+        "JAZZ": 2.507,
+        "METAL": 1.691,
+        "POP": 1.83,
+        "ROCK": 1.933
+      },
+      "lr": 5e-05,
+      "epoch_sec": 127.6
+    }
+  ]
+}

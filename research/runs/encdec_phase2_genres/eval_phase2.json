@@ -1,0 +1,374 @@
+{
+  "n_params": 5363456,
+  "best_epoch": 5,
+  "test_ppl": {
+    "val_styled_auto": {
+      "loss": 0.6706961443556028,
+      "ppl": 1.9555982255543873,
+      "tokens": 827987,
+      "by_genre": {
+        "BLUES": {
+          "loss": 0.9374499718941497,
+          "ppl": 2.553461710014744,
+          "tokens": 46212
+        },
+        "FUNK": {
+          "loss": 0.7805419842037227,
+          "ppl": 2.182654909465185,
+          "tokens": 164646
+        },
+        "JAZZ": {
+          "loss": 0.8436887538210034,
+          "ppl": 2.324927263005217,
+          "tokens": 64992
+        },
+        "METAL": {
+          "loss": 0.431961774947027,
+          "ppl": 1.5402762368950733,
+          "tokens": 160618
+        },
+        "POP": {
+          "loss": 0.6394541847753029,
+          "ppl": 1.8954460336106387,
+          "tokens": 155365
+        },
+        "ROCK": {
+          "loss": 0.6772296020044055,
+          "ppl": 1.968416873186724,
+          "tokens": 236154
+        }
+      }
+    },
+    "val_general_auto": {
+      "loss": 0.6710565573413692,
+      "ppl": 1.9563031755787594,
+      "tokens": 827987,
+      "by_genre": {
+        "BLUES": {
+          "loss": 0.9367542442956198,
+          "ppl": 2.55168581407284,
+          "tokens": 46212
+        },
+        "FUNK": {
+          "loss": 0.7810372692742547,
+          "ppl": 2.183736213610762,
+          "tokens": 164646
+        },
+        "JAZZ": {
+          "loss": 0.8470240153816168,
+          "ppl": 2.332694449135247,
+          "tokens": 64992
+        },
+        "METAL": {
+          "loss": 0.432314086884268,
+          "ppl": 1.540818990203601,
+          "tokens": 160618
+        },
+        "POP": {
+          "loss": 0.639355869147889,
+          "ppl": 1.8952596908049701,
+          "tokens": 155365
+        },
+        "ROCK": {
+          "loss": 0.6771912450250356,
+          "ppl": 1.9683413721093337,
+          "tokens": 236154
+        }
+      }
+    },
+    "val_styled_nobass": {
+      "loss": 0.9729119823635634,
+      "ppl": 2.6456373023714024,
+      "tokens": 827987,
+      "by_genre": {
+        "BLUES": {
+          "loss": 1.250866504042817,
+          "ppl": 3.493368664449653,
+          "tokens": 46212
+        },
+        "FUNK": {
+          "loss": 1.1422137403077488,
+          "ppl": 3.1336978855985604,
+          "tokens": 164646
+        },
+        "JAZZ": {
+          "loss": 1.1063435028803754,
+          "ppl": 3.0232835316476687,
+          "tokens": 64992
+        },
+        "METAL": {
+          "loss": 0.7228678254700938,
+          "ppl": 2.060333422877621,
+          "tokens": 160618
+        },
+        "POP": {
+          "loss": 1.008477065211248,
+          "ppl": 2.7414228260773097,
+          "tokens": 155365
+        },
+        "ROCK": {
+          "loss": 0.9104288159996796,
+          "ppl": 2.48538807908069,
+          "tokens": 236154
+        }
+      }
+    },
+    "val_general_nobass": {
+      "loss": 0.9731010122423255,
+      "ppl": 2.646137454140243,
+      "tokens": 827987,
+      "by_genre": {
+        "BLUES": {
+          "loss": 1.249374341213537,
+          "ppl": 3.4881598767257715,
+          "tokens": 46212
+        },
+        "FUNK": {
+          "loss": 1.1434119695645357,
+          "ppl": 3.137455024594422,
+          "tokens": 164646
+        },
+        "JAZZ": {
+          "loss": 1.111093158046346,
+          "ppl": 3.037677241411688,
+          "tokens": 64992
+        },
+        "METAL": {
+          "loss": 0.7238007109044867,
+          "ppl": 2.062256374725243,
+          "tokens": 160618
+        },
+        "POP": {
+          "loss": 1.0060651279672037,
+          "ppl": 2.734818653887471,
+          "tokens": 155365
+        },
+        "ROCK": {
+          "loss": 0.9101933364050316,
+          "ppl": 2.4848028898060557,
+          "tokens": 236154
+        }
+      }
+    },
+    "val_styled_ctrl": {
+      "loss": 0.6122255747900793,
+      "ppl": 1.8445319778857994,
+      "tokens": 827987,
+      "by_genre": {
+        "BLUES": {
+          "loss": 0.8621874900516531,
+          "ppl": 2.36833574233383,
+          "tokens": 46212
+        },
+        "FUNK": {
+          "loss": 0.7283790305886934,
+          "ppl": 2.071719690191217,
+          "tokens": 164646
+        },
+        "JAZZ": {
+          "loss": 0.7794339741460505,
+          "ppl": 2.1802378451861184,
+          "tokens": 64992
+        },
+        "METAL": {
+          "loss": 0.381572412138856,
+          "ppl": 1.4645857121556398,
+          "tokens": 160618
+        },
+        "POP": {
+          "loss": 0.5824103925546773,
+          "ppl": 1.790348677091892,
+          "tokens": 155365
+        },
+        "ROCK": {
+          "loss": 0.612804154734205,
+          "ppl": 1.8455994958869755,
+          "tokens": 236154
+        }
+      }
+    }
+  },
+  "real_genre_fingerprints": {
+    "BLUES": {
+      "notes_per_bar": 4.14,
+      "unique_pitches": 2.43,
+      "non_root_pct": 59.2,
+      "offbeat_pct": 52.0,
+      "sixteenth_sync_pct": 23.9,
+      "staccato_pct": 52.4,
+      "pitch_mean": 37.2,
+      "vel_mean": 102.8
+    },
+    "FUNK": {
+      "notes_per_bar": 5.52,
+      "unique_pitches": 2.68,
+      "non_root_pct": 57.0,
+      "offbeat_pct": 54.5,
+      "sixteenth_sync_pct": 15.9,
+      "staccato_pct": 81.2,
+      "pitch_mean": 39.26,
+      "vel_mean": 93.5
+    },
+    "JAZZ": {
+      "notes_per_bar": 4.49,
+      "unique_pitches": 2.65,
+      "non_root_pct": 66.6,
+      "offbeat_pct": 42.3,
+      "sixteenth_sync_pct": 25.7,
+      "staccato_pct": 46.7,
+      "pitch_mean": 38.08,
+      "vel_mean": 91.5
+    },
+    "METAL": {
+      "notes_per_bar": 5.95,
+      "unique_pitches": 2.22,
+      "non_root_pct": 43.9,
+      "offbeat_pct": 50.0,
+      "sixteenth_sync_pct": 14.0,
+      "staccato_pct": 77.9,
+      "pitch_mean": 38.31,
+      "vel_mean": 110.6
+    },
+    "ROCK": {
+      "notes_per_bar": 6.08,
+      "unique_pitches": 2.49,
+      "non_root_pct": 49.6,
+      "offbeat_pct": 55.6,
+      "sixteenth_sync_pct": 20.4,
+      "staccato_pct": 80.8,
+      "pitch_mean": 38.96,
+      "vel_mean": 98.9
+    }
+  },
+  "ai_style_flip_fingerprints": {
+    "BLUES": {
+      "notes_per_bar": 5.93,
+      "unique_pitches": 1.93,
+      "non_root_pct": 43.8,
+      "offbeat_pct": 58.4,
+      "sixteenth_sync_pct": 27.0,
+      "staccato_pct": 79.8,
+      "pitch_mean": 39.16,
+      "vel_mean": 93.8
+    },
+    "FUNK": {
+      "notes_per_bar": 4.9,
+      "unique_pitches": 2.03,
+      "non_root_pct": 43.7,
+      "offbeat_pct": 50.3,
+      "sixteenth_sync_pct": 15.3,
+      "staccato_pct": 67.9,
+      "pitch_mean": 36.36,
+      "vel_mean": 100.0
+    },
+    "JAZZ": {
+      "notes_per_bar": 4.13,
+      "unique_pitches": 1.98,
+      "non_root_pct": 46.0,
+      "offbeat_pct": 48.2,
+      "sixteenth_sync_pct": 14.1,
+      "staccato_pct": 55.6,
+      "pitch_mean": 37.21,
+      "vel_mean": 98.9
+    },
+    "METAL": {
+      "notes_per_bar": 4.92,
+      "unique_pitches": 1.62,
+      "non_root_pct": 33.1,
+      "offbeat_pct": 49.0,
+      "sixteenth_sync_pct": 12.4,
+      "staccato_pct": 70.3,
+      "pitch_mean": 38.47,
+      "vel_mean": 99.7
+    },
+    "ROCK": {
+      "notes_per_bar": 5.33,
+      "unique_pitches": 1.95,
+      "non_root_pct": 32.9,
+      "offbeat_pct": 57.7,
+      "sixteenth_sync_pct": 21.9,
+      "staccato_pct": 72.6,
+      "pitch_mean": 38.15,
+      "vel_mean": 93.3
+    }
+  },
+  "ai_style_flip_musicality": {
+    "BLUES": {
+      "chord_tone_pct": 81.17092000857816,
+      "root_beat1_pct": 76.92307692307692,
+      "band_pc_match_pct": 89.04494382022472,
+      "kick_lock_recall_pct": 92.7927927927928,
+      "kick_lock_f1_pct": 59.138755980861234,
+      "notes_per_bar": 5.933333333333334,
+      "pitch_mean": 39.162921348314605,
+      "pitch_std": 5.435151549368281,
+      "vel_mean": 93.82865168539325
+    },
+    "FUNK": {
+      "chord_tone_pct": 81.05791344344554,
+      "root_beat1_pct": 73.21428571428571,
+      "band_pc_match_pct": 90.3061224489796,
+      "kick_lock_recall_pct": 86.18618618618619,
+      "kick_lock_f1_pct": 62.323561346362645,
+      "notes_per_bar": 4.9,
+      "pitch_mean": 36.36224489795919,
+      "pitch_std": 5.169218456423473,
+      "vel_mean": 100.04761904761905
+    },
+    "JAZZ": {
+      "chord_tone_pct": 81.27589063794532,
+      "root_beat1_pct": 69.16666666666667,
+      "band_pc_match_pct": 93.54838709677419,
+      "kick_lock_recall_pct": 88.58858858858859,
+      "kick_lock_f1_pct": 71.17008443908323,
+      "notes_per_bar": 4.133333333333334,
+      "pitch_mean": 37.207661290322584,
+      "pitch_std": 4.967152362768146,
+      "vel_mean": 98.91532258064517
+    },
+    "METAL": {
+      "chord_tone_pct": 82.2178904050249,
+      "root_beat1_pct": 74.78991596638656,
+      "band_pc_match_pct": 90.84745762711864,
+      "kick_lock_recall_pct": 90.990990990991,
+      "kick_lock_f1_pct": 65.6554712892741,
+      "notes_per_bar": 4.916666666666667,
+      "pitch_mean": 38.47457627118644,
+      "pitch_std": 6.529089879222246,
+      "vel_mean": 99.70847457627119
+    },
+    "ROCK": {
+      "chord_tone_pct": 86.37204522096609,
+      "root_beat1_pct": 82.3529411764706,
+      "band_pc_match_pct": 95.61815336463224,
+      "kick_lock_recall_pct": 92.14501510574019,
+      "kick_lock_f1_pct": 62.88659793814433,
+      "notes_per_bar": 5.325,
+      "pitch_mean": 38.153364632237874,
+      "pitch_std": 5.530817102249,
+      "vel_mean": 93.30516431924883
+    }
+  },
+  "v2_retention": {
+    "energy_sweep": {
+      "0": {
+        "avg_notes_per_bar": 0.82,
+        "acc_pct": 100.0
+      },
+      "1": {
+        "avg_notes_per_bar": 3.16,
+        "acc_pct": 100.0
+      },
+      "2": {
+        "avg_notes_per_bar": 5.14,
+        "acc_pct": 98.0
+      },
+      "3": {
+        "avg_notes_per_bar": 8.4,
+        "acc_pct": 98.0
+      }
+    },
+    "silence_drop_pct": 100.0,
+    "chord_shift_follow_pct": 70.0
+  }
+}
