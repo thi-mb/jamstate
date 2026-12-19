@@ -12,6 +12,7 @@ import { DEFAULT_PERSONALITY, PERSONALITIES, PERSONALITY_LABELS, type Personalit
 import { Trader } from "./core/trade";
 import { DEFAULT_LISTENING, LISTENING_LABELS, LISTENING_READY, listeningKey, NO_LISTENING, parseListening, type Listening } from "./core/listening";
 import { CUE_LABELS, CUES, cueForKey, Engine, type BarPlan, type Cue } from "./core/engine";
+import { NeuralBassGenerator, type NeuralBassConfig, type NeuralBassMovement, type NeuralBassStatus, type NeuralBassStyle } from "./core/neural-bass";
 import { NoteTracker, type PlayedNote } from "./core/features";
 import { ColdTempo, FollowMeController, freeJamChart, inferBarChord, type FollowStatus } from "./core/follow";
 import { allGenres, getGenre } from "./core/genres";
@@ -178,7 +179,8 @@ const getLibrary = () => (library ??= new SampleLibrary(getAudio()));
 let band: Band = {};
 const midi = platform.midi;
 /** The companion server, if this page was served by one. */
-let server: { sessions: boolean; relay: { llm: boolean; jev: boolean; anthropic: boolean } } | null = null;
+let server: { sessions: boolean; relay: { llm: boolean; jev: boolean; anthropic: boolean; bass: boolean } } | null = null;
+let domNeuralTouched = false;
 const serverSessions = new ServerSessionStore();
 const savedCharts = new SavedChartStore(platform.settings);
 let bundledCharts: { file: string; title: string }[] = [];
@@ -235,6 +237,8 @@ interface Session {
   replay: boolean;
   /** Follow Me controller when running in chartless mode. */
   follow: FollowMeController | null;
+  /** Neural bass generator for Dom when playing live. */
+  neuralBass: NeuralBassGenerator | null;
 }
 
 // ---------- chart ----------
@@ -826,19 +830,71 @@ async function checkServer(): Promise<void> {
     const r = await fetch("api/health", { signal: AbortSignal.timeout(2000) });
     const h = await r.json();
     if (!h.ok) throw new Error("not a jamstate server");
-    server = { sessions: !!h.sessions, relay: { llm: !!h.relay?.llm, jev: !!h.relay?.jev, anthropic: !!h.relay?.anthropic } };
-    const relays = [server.relay.llm && `LLM ${h.model ?? ""}`.trim(), server.relay.jev && "Jev", server.relay.anthropic && "Claude"].filter(Boolean).join(", ");
+    server = { sessions: !!h.sessions, relay: { llm: !!h.relay?.llm, jev: !!h.relay?.jev, anthropic: !!h.relay?.anthropic, bass: !!h.relay?.bass } };
+    const relays = [server.relay.llm && `LLM ${h.model ?? ""}`.trim(), server.relay.jev && "Jev", server.relay.anthropic && "Claude", server.relay.bass && "Dom bass"].filter(Boolean).join(", ");
     el.textContent = `jamstate server here${relays ? ` · relays ${relays}` : ""}${server.sessions ? " · session sync" : ""}`;
   } catch {
     server = null;
     el.textContent = "Standalone: no jamstate server. Rules, Claude and direct LLM endpoints work; Jev (the default) needs the server's relay, so the band plays with rules here.";
   }
+  syncDomNeuralUi();
   $("session-save").hidden = !server?.sessions;
   serverChecked = true;
   blindReady = null;
   showBrainSettings();
   void listSessions();
 }
+
+function domNeuralConfig(): NeuralBassConfig {
+  const cb = $<HTMLInputElement>("dom-neural");
+  const styleEl = $<HTMLSelectElement>("dom-style");
+  const movEl = $<HTMLSelectElement>("dom-movement");
+  return {
+    enabled: !!server?.relay.bass && cb.checked,
+    style: (styleEl.value || "AUTO") as NeuralBassStyle,
+    movement: (movEl.value || "AUTO") as NeuralBassMovement,
+  };
+}
+
+function renderDomNeuralStatus(st?: NeuralBassStatus): void {
+  const el = $("dom-neural-status");
+  if (!server?.relay.bass) {
+    el.textContent = "Rule-based Dom (start jamstate_server with --bass-url to enable AI bass).";
+    return;
+  }
+  if (!$<HTMLInputElement>("dom-neural").checked) {
+    el.textContent = "Off · Dom plays rule-based bass.";
+    return;
+  }
+  if (!st || (st.hits === 0 && st.fallbacks === 0)) {
+    el.textContent = "Ready · Dom will play from the neural bass model (auto-fallback if busy).";
+    return;
+  }
+  const total = st.hits + st.fallbacks;
+  const lat = st.lastLatencyMs !== null ? `${st.lastLatencyMs.toFixed(0)} ms` : "–";
+  const err = st.lastError ? ` · fallback (${st.lastError})` : "";
+  el.textContent = `Dom AI · ${st.lastStyle ?? "AUTO"} · ${lat} · ${st.lastNotes} notes · ${st.hits}/${total} bars${err}`;
+}
+
+function syncDomNeuralUi(): void {
+  const cb = $<HTMLInputElement>("dom-neural");
+  const styleEl = $<HTMLSelectElement>("dom-style");
+  const movEl = $<HTMLSelectElement>("dom-movement");
+  const avail = !!server?.relay.bass;
+  cb.disabled = !avail;
+  if (avail && !domNeuralTouched) cb.checked = true;
+  if (!avail) cb.checked = false;
+  styleEl.disabled = !avail || !cb.checked;
+  movEl.disabled = !avail || !cb.checked;
+  renderDomNeuralStatus(session?.neuralBass?.stats);
+}
+
+$<HTMLInputElement>("dom-neural").onchange = () => {
+  domNeuralTouched = true;
+  syncDomNeuralUi();
+};
+$<HTMLSelectElement>("dom-style").onchange = () => renderDomNeuralStatus(session?.neuralBass?.stats);
+$<HTMLSelectElement>("dom-movement").onchange = () => renderDomNeuralStatus(session?.neuralBass?.stats);
 
 /** Jev goes through the server's relay; a page without one plays with rules instead of failing every phrase. */
 function jevReachable(): boolean {
@@ -1416,9 +1472,10 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   const seed = (Math.random() * 0x7fffffff) | 0;
   const config = { loop: followInit ? true : $<HTMLInputElement>("loop").checked };
   const swing = pickedSwing();
+  const neuralBass = replay ? null : new NeuralBassGenerator(domNeuralConfig, renderDomNeuralStatus);
   const engine = replay
     ? sessionEngine(replay, replay.controls)
-    : new Engine(c, { config, seed, genre, swing, countIn: c.countIn, band: startBand, personality, sensitivity });
+    : new Engine(c, { config, seed, genre, swing, countIn: c.countIn, band: startBand, personality, sensitivity, generator: neuralBass ?? undefined });
   const followCtrl = followInit ? new FollowMeController(genre.id, followInit.bpm) : null;
   if (followCtrl) {
     activeFollow = followCtrl;
@@ -1534,6 +1591,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
       },
       onBarEnd: (plan, startBeat) => {
         const barNotes = tracker.bar(startBeat, c.beatsPerBar);
+        neuralBass?.observePlayerNotes(plan.bar, barNotes);
         conductor.barFinished(plan, barNotes);
         if (followCtrl && plan.kind !== "count_in") {
           // Chords set now first sound in the bar the engine prepares next.
@@ -1575,7 +1633,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     transport.tick();
     drawFretboard();
   });
-  session = { paused: false, restart: () => void start(replay), engine, transport, conductor, ticker, tracker, synth, midiSink, hits, rafId: 0, remote, recorder, replay: !!replay, follow: followCtrl };
+  session = { paused: false, restart: () => void start(replay), engine, transport, conductor, ticker, tracker, synth, midiSink, hits, rafId: 0, remote, recorder, replay: !!replay, follow: followCtrl, neuralBass };
   syncMuteSolo();
   overlay.chartBpm = c.bpm;
   overlay.reset();
@@ -1631,6 +1689,7 @@ function stop(): void {
     return;
   }
   if (!session) return;
+  session.neuralBass?.stop();
   const wasLive = !session.replay;
   const wasFollow = !!session.follow;
   cancelAnimationFrame(session.rafId);

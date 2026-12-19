@@ -193,6 +193,10 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return self._json(403, {"error": "origin not allowed"})
             if name == "jev":
                 target = relay.url
+            elif name == "bass":
+                if sub != "generate":
+                    return self._json(404, {"error": "not found"})
+                target = relay.url.rstrip("/") + "/" + sub
             elif name == "anthropic":
                 if sub != "v1/messages":
                     return self._json(404, {"error": "not found"})

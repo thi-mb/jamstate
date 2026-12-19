@@ -436,6 +436,32 @@
             <label>Lineup <select id="lineup-select"></select></label>
             <div id="band-parts" class="band-parts"></div>
             <label>Your sound <select id="player-sound"></select></label>
+            <div id="dom-neural-box" class="dom-neural-box">
+              <label class="inline" title="Let Dom play bass from the trained Phase 2 neural accompaniment model (falls back to rules if offline)"><input type="checkbox" id="dom-neural" /> Dom neural bass (AI)</label>
+              <div class="row wrap">
+                <label>Dom style
+                  <select id="dom-style">
+                    <option value="AUTO">follow song genre</option>
+                    <option value="FUNK">funk</option>
+                    <option value="BLUES">blues</option>
+                    <option value="JAZZ">jazz</option>
+                    <option value="ROCK">rock</option>
+                    <option value="METAL">metal</option>
+                    <option value="POP">pop</option>
+                    <option value="GENERAL">general</option>
+                  </select>
+                </label>
+                <label>Dom movement
+                  <select id="dom-movement">
+                    <option value="AUTO">auto</option>
+                    <option value="0">anchor (root)</option>
+                    <option value="1">groove (5th/oct)</option>
+                    <option value="2">walking / fills</option>
+                  </select>
+                </label>
+              </div>
+              <div id="dom-neural-status" class="dim small"></div>
+            </div>
             <p class="dim small">Changes land from the next bar, also while playing. A new sound loads first; the old one plays until it's ready.</p>
             <div id="sample-status" class="dim small"></div>
           </fieldset>
