@@ -95,8 +95,14 @@ export class BandStage {
     const canvas = renderer.domElement;
     const resize = () => {
       const width = Math.min(1536, Math.round(room.clientWidth * devicePixelRatio));
-      if (width < 1) return;
-      renderer.setSize(width, Math.round((width * 9) / 16), false);
+      if (width < 1 || room.clientHeight < 1) return;
+      // Keep the stage in proportion as the console trades height for
+      // width. Use the extra space at the sides to show more of Side B.
+      const aspect = room.clientWidth / room.clientHeight;
+      this.camera.aspect = aspect;
+      this.camera.zoom = Math.min(1.08, aspect / (16 / 9));
+      this.camera.updateProjectionMatrix();
+      renderer.setSize(width, Math.round(width / aspect), false);
       this.render();
     };
     canvas.addEventListener("webglcontextlost", () => (canvas.hidden = true));
