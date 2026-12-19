@@ -1,3 +1,4 @@
+import { paint } from "./musician-material";
 import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Stroke, Voice } from "./june-score";
@@ -60,47 +61,6 @@ export const contacts: Record<Voice, T.Vector3> = {
   ride: cymbalPoint(pads.ride, rideTilt, rideRadius, 0.275, -0.355),
   bell: cymbalPoint(pads.ride, rideTilt, rideRadius, 0.05, -0.066),
 };
-
-// Two bands of warm illustrated shading from June's Blender palette.
-export function paint() {
-  return new T.ShaderMaterial({
-    vertexColors: true,
-    side: T.DoubleSide,
-    uniforms: { hit: { value: 0 } },
-    vertexShader: `
-      #include <skinning_pars_vertex>
-      #include <morphtarget_pars_vertex>
-      varying vec3 tint, n;
-      void main(){
-        vec3 objectNormal = normal;
-        vec3 transformed = position;
-        #include <morphtarget_vertex>
-        #include <skinbase_vertex>
-        #include <skinnormal_vertex>
-        #include <skinning_vertex>
-        tint = color.rgb;
-        n = normalMatrix * objectNormal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed,1.);
-      }`,
-    fragmentShader: `
-      uniform float hit;
-      varying vec3 tint, n;
-      void main(){
-        vec3 normal = normalize(n) * (gl_FrontFacing ? 1. : -1.);
-        float d = dot(normal, normalize(vec3(-.52,.69,.67)));
-        vec3 shade = mix(vec3(.53,.35,.54), vec3(1.), smoothstep(.06,.21,d));
-        vec3 c = tint * (shade + vec3(.33,.24,.18)*smoothstep(.74,.84,d));
-        c *= .78 + .22*smoothstep(.03,.32,normal.z);
-        // Amber edge from the studio pendant, with a cooler window rim.
-        float rim = smoothstep(.55,.95,1.-abs(normal.z));
-        c += rim * (vec3(.52,.18,.042)*max(0.,normal.y-.44*normal.x)
-             + vec3(.024,.061,.131)*max(0.,normal.x));
-        c += vec3(1.,.54,.17)*hit*(.23+.54*tint);
-        gl_FragColor=vec4(c,1.);
-        #include <colorspace_fragment>
-      }`,
-  });
-}
 
 const chrome = 0xd3b99c,
   gold = 0xe8a044,

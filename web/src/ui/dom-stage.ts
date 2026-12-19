@@ -3,7 +3,7 @@ import type { BarPlan } from "../core/engine";
 import type { Reaction } from "./band-chemistry";
 import { DomScore, fretOffsets, type BassNote } from "./dom-score";
 import { ease } from "./june-expression";
-import { paint } from "./june-kit";
+import { paint } from "./musician-material";
 import { follow, solveElbow } from "./motion";
 import { musicianHand } from "./musician-hand";
 
