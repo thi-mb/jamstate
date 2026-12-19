@@ -86,10 +86,23 @@ try {
   await page.waitForFunction(() => (document.querySelector("#next-chord")?.textContent ?? "–") !== "–", null, { timeout: 5000 });
   check((await page.textContent("#next-chord")) !== "–", `next chord preview shows: ${await page.textContent("#next-chord")}`);
   check((await page.$$eval("#beats .beat-dot", (b) => b.length)) === 4, "4 beat dots on Stage");
+  await page.click("#pause");
+  await page.waitForSelector('#start[aria-label="Resume"]');
+  const progress = () => page.locator("#playhead").evaluate(el => el.style.width);
+  const frozen = await progress();
+  await page.waitForTimeout(650);
+  check(frozen === await progress(), "pause freezes the stage clock");
+  await page.click("#start");
+  await page.waitForFunction(width => document.querySelector("#playhead").style.width !== width, frozen);
+  await page.click("#focus-mode");
+  check(await page.isHidden("#pill-song") && await page.isVisible("#chord"), "focus keeps the chords visible");
+  await page.keyboard.press("Escape");
+  await page.click("#mix");
   const muteBtn = page.locator('#layers .musician-card[data-part="guitar"] .mc-mute');
   await muteBtn.click();
   check((await muteBtn.getAttribute("aria-pressed")) === "true", "musician card mute toggles on Stage");
   await muteBtn.click();
+  await page.click("#mix-close");
   await page.keyboard.press("4"); // Build cue
   await page.waitForFunction(() => !document.querySelector("#cue-toast")?.hidden, null, { timeout: 3000 });
   check(/Build/i.test((await page.textContent("#cue-toast")) ?? ""), `cue toast shown: ${await page.textContent("#cue-toast")}`);
