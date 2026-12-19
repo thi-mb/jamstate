@@ -22,10 +22,10 @@ const shots = {
   wide: { eye: [0, 10.9, 34.5], target: [0, 3, 1], fov: 20, travel: [0.85, -0.9, -2.85], subjects: [] },
   left: { eye: [-4.35, 6.4, 11], target: [-4.14, 3.71, 1.64], fov: 33, travel: [0.74, -0.32, -0.34], subjects: ["guitar", "drums"] },
   right: { eye: [4.18, 5.5, 12.77], target: [3.74, 3.83, 2.51], fov: 35, travel: [0.72, 0.35, -0.35], subjects: ["bass", "chords"] },
-  toshi: { eye: [-3.2, 6.1, 10.5], target: [-5.38, 4.28, 3.43], fov: 35, travel: [-0.56, -0.35, -0.28], subjects: ["guitar"] },
+  toshi: { eye: [-2.55, 4.7, 10.5], target: [-5.03, 4.28, 3.43], fov: 33, travel: [-0.56, -0.35, -0.28], subjects: ["guitar"] },
   june: { eye: [-2.62, 6.75, 5.2], target: [-2.3, 3.08, -0.87], fov: 39, travel: [0.72, -0.36, -0.18], subjects: ["drums"] },
-  dom: { eye: [3.56, 5.76, 10.46], target: [1.61, 4.44, 3.22], fov: 36, travel: [-0.95, 0.32, -0.25], subjects: ["bass"] },
-  miko: { eye: [4.43, 5.25, 7.7], target: [6.29, 3.52, 1.4], fov: 34, travel: [0.64, 0.43, -0.27], subjects: ["chords"] },
+  dom: { eye: [3.56, 5.76, 10.46], target: [1.61, 4.54, 3.22], fov: 37, travel: [-0.95, 0.32, -0.25], subjects: ["bass"] },
+  miko: { eye: [4.58, 5.25, 7.7], target: [6.29, 3.85, 1.4], fov: 35, travel: [0.64, 0.43, -0.27], subjects: ["chords"] },
   frets: { eye: [-3.55, 5.89, 7.65], target: [-5.46, 3.17, 3.94], fov: 30, travel: [-0.56, 0.32, 0], subjects: ["guitar"] },
   kit: { eye: [-3.3, 7, 4.8], target: [-2.35, 3.05, -0.74], fov: 39, travel: [0.64, 0.85, -0.56], subjects: ["drums"] },
   strings: { eye: [0.8, 6.55, 8.45], target: [1.71, 3.83, 3.56], fov: 32, travel: [0.83, -0.38, 0.28], subjects: ["bass"] },
@@ -47,6 +47,8 @@ export function placeCamera(camera: PerspectiveCamera, frame: CameraFrame) {
     camera.fov = fov;
     camera.updateProjectionMatrix();
   }
+  const { x, y, z } = camera.position;
+  return Math.hypot(x - target[0], y - target[1], z - target[2]);
 }
 
 const portraits = { guitar: "toshi", drums: "june", chords: "miko", bass: "dom" } as const;

@@ -3,7 +3,8 @@ import { follow, solveElbow } from "./motion";
 import type { Reaction } from "./band-chemistry";
 import type { BarPlan } from "../core/engine";
 import { musicianHand } from "./musician-hand";
-import { contacts, paint } from "./june-kit";
+import { contacts } from "./june-kit";
+import { paint } from "./musician-material";
 import { ease } from "./june-expression";
 import { JuneScore, type Hand, type Voice } from "./june-score";
 

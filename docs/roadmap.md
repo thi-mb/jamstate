@@ -548,10 +548,11 @@ phrases and sits out when the lineup drops guitar.
    and glances between players. The camera holds still during your turn
    trading fours, in Follow Me and for the ending. Next, play through
    whole songs to tune how often the camera moves at different tempos.
-2. **Polish Side B.** Use the chosen shots to prioritize materials, textures,
-   lighting and subtle depth of field. Refine the rain on the glass, dust in
-   the sunlight and the sleeping cat's reactions. Check both daylight and
-   nighttime views for clear faces, hands and instruments during playback.
+2. **Polish Side B** (first pass in rehearsal). The musicians share the
+   room's light. Fine grain, contact shading and selective focus bring out
+   faces and hands. Rain trails down the glass at night, dust drifts in
+   daylight and the cat stirs at a loud crash. Next, check the grain and
+   playback smoothness on a phone and from a music stand.
 3. **Redesign the interface around the band.** Bring song selection,
    transport, chord changes, musical feedback and session controls into the
    same visual world. Test from a music stand. You should be able to pick a
