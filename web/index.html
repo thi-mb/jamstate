@@ -3,43 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="stylesheet" href="./src/ui/rehearsal.css" />
     <title>jamstate — AI backing band</title>
     <meta name="description" content="An open-source AI backing band in the browser that follows a song's structure and reacts to what you play." />
     <link rel="stylesheet" href="./src/ui/style.css" />
+    <link rel="stylesheet" href="./src/ui/rehearsal.css" />
   </head>
   <body>
-    <header id="topbar">
-      <div class="top-brand">
-        <h1>jamstate <small>v0.7</small></h1>
-        <div class="top-pills">
-          <button type="button" id="pill-song" class="pill" data-open-tab="song" title="Open Song & Band settings">Loading…</button>
-          <button type="button" id="pill-leader" class="pill" data-open-tab="leader" title="Open Bandleader settings">rules</button>
-          <button type="button" id="pill-input" class="pill pill-input" data-open-tab="setup" title="Open Input & Audio setup">Keys / MIDI</button>
-        </div>
-      </div>
-
-      <div class="top-actions">
-        <div class="transport-group">
-          <button type="button" id="start" class="primary">Start</button>
-          <button type="button" id="end-song" disabled title="The band finishes the phrase and ends the song (key 7)">End song</button>
-          <button type="button" id="stop" disabled>Stop</button>
-        </div>
-        <label class="band-volume" title="The band's volume. Your own sound keeps its level.">
-          <span class="band-volume-label">Band</span>
-          <input type="range" id="band-volume" min="0" max="100" step="1" value="100" aria-label="Band volume" />
-          <span id="band-volume-num" class="band-volume-num tabular">100%</span>
-        </label>
-        <button type="button" id="follow-me-btn" class="ghost-btn" aria-pressed="false" title="Chartless mode: just start playing and the band latches onto your tempo, key and chords">Follow Me</button>
-        <button type="button" id="trade" class="ghost-btn" aria-pressed="false" title="Key 8: play a phrase, lay out, and a band instrument answers in the next four bars"><kbd>8</kbd> Trade 4s</button>
-        <button type="button" id="studio-toggle" class="studio-btn" aria-expanded="false" aria-controls="studio-drawer">Studio</button>
-      </div>
-    </header>
-
-    <main id="stage" aria-live="polite">
+    <main id="stage">
       <div id="cue-toast" class="cue-toast" role="status" aria-live="assertive" hidden></div>
 
-      <div id="recap-banner" class="recap-banner" hidden>
+      <div id="recap-banner" class="recap-banner" role="status" hidden>
         <div class="recap-banner-main">
           <span class="recap-banner-dot"></span>
           <span id="recap-banner-text">Session saved.</span>
@@ -51,46 +24,89 @@
         </div>
       </div>
 
-      <section class="rehearsal" aria-label="Rehearsal room and live chart">
+      <section class="rehearsal" aria-label="Listening Room">
+        <header class="room-nav">
+          <button class="round-frame" data-open-tab="song" aria-label="Choose a song" title="Song &amp; Band">
+            <svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8"/></svg>
+          </button>
+          <h1>jamstate<svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 0Q13 11 24 12Q13 13 12 24Q11 13 0 12Q11 11 12 0"/></svg></h1>
+          <div id="camera-modes">
+            <svg viewBox="0 0 28 24"><rect x="1" y="4" width="17" height="16" rx="3"/><path d="m18 9 8-4v14l-8-4"/></svg>
+            <select id="camera-mode" aria-label="Stage camera">
+              <option value="fixed">Fixed</option>
+              <option value="flow">Flow</option>
+              <option value="cinematic">Cinematic</option>
+            </select>
+            <svg viewBox="0 0 24 24"><path d="m4 8 8 8 8-8"/></svg>
+          </div>
+          <button id="focus-mode" class="round-frame" aria-label="Focus mode" aria-pressed="false" title="Focus mode">
+            <svg viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+          <button id="fullscreen" class="round-frame" aria-label="Fullscreen" aria-pressed="false" title="Fullscreen">
+            <svg viewBox="0 0 24 24"><path d="M3 9V3h6M3 3l6 6m12 0V3h-6m6 0-6 6M3 15v6h6m-6 0 6-6m12 0v6h-6m6 0-6-6"/></svg>
+          </button>
+        </header>
         <figure class="rhythm-section" id="rhythm-section">
           <div class="band-scene"></div>
-          <figcaption>
-            <span>June<small>Drums</small></span>
-            <i aria-hidden="true">·</i>
-            <span>Dom<small>Bass</small></span>
-            <i aria-hidden="true">·</i>
-            <span>Miko<small>Keys</small></span>
-          </figcaption>
         </figure>
-        <div class="room-chart">
-          <h2>Rehearsal room</h2>
-          <div class="room-music">
-        <div class="hero-left">
-          <div class="hero-meta-row">
-            <span class="label">section</span>
-            <div id="beats" class="beats" aria-label="Beat counter"></div>
+        <div class="deck">
+          <div class="sleeve">
+            <button class="record" data-open-tab="song" title="Choose a song" aria-label="Open song selection">
+              <span class="vinyl"></span>
+              <span id="cover" data-art="night"></span>
+            </button>
+            <div class="song-info">
+              <button id="pill-song" data-open-tab="song" title="Song &amp; Band">Loading…</button>
+              <div class="liner"><span id="room-tempo"></span><span id="room-key"></span></div>
+              <div class="section-line"><span id="section">ready</span><span id="bar"></span><span id="bar-lights"></span></div>
+            </div>
           </div>
-          <div id="section" class="big">ready</div>
-          <div id="bar" class="hero-sub">press Start, then play</div>
-          <div id="feel" class="hero-feel dim">normal feel</div>
+          <div class="changes" aria-live="polite" aria-atomic="true">
+            <div class="current-slot">
+              <span>Now</span>
+              <strong id="chord">–</strong>
+              <div id="beats" aria-hidden="true"></div>
+            </div>
+            <svg class="next-arrow" viewBox="0 0 42 24"><path d="M2 13Q18 11 39 12M28 2l12 10-12 10"/></svg>
+            <div><span>Next</span><strong id="next-chord">–</strong></div>
+          </div>
+          <div class="transport-group">
+            <button type="button" id="restart" aria-label="Restart" title="Restart">
+              <svg viewBox="0 0 32 32"><path d="M8 9a12 12 0 1 0 9-4"/><path d="M7 2v9h9"/></svg>
+            </button>
+            <button type="button" id="start" class="play-key" aria-label="Start" title="Start">
+              <svg viewBox="0 0 32 32"><path d="M9 5v22l18-11z"/></svg>
+            </button>
+            <button type="button" id="pause" class="play-key" aria-label="Pause" title="Pause" hidden>
+              <svg viewBox="0 0 32 32"><rect x="7" y="5" width="6" height="22" rx="2"/><rect x="19" y="5" width="6" height="22" rx="2"/></svg>
+            </button>
+            <button type="button" id="stop" disabled aria-label="Stop" title="Stop">
+              <svg viewBox="0 0 32 32"><rect x="5" y="5" width="22" height="22" rx="2" fill="currentColor" stroke="none"/></svg>
+            </button>
+            <button type="button" id="mix" aria-haspopup="dialog" aria-controls="mixer">
+              <svg viewBox="0 0 32 30"><path d="M5 2v26M16 2v26M27 2v26M2 11h6m5 10h6m5-14h6"/></svg>Mix
+            </button>
+            <button type="button" id="studio-toggle" aria-expanded="false" aria-controls="studio-drawer" title="Studio settings" aria-label="Studio settings">
+              <svg viewBox="0 0 56 44"><path d="M9 20 11 3l10 9q7-2 14 0l11-9 1 17c8 13-5 21-19 21S2 32 9 20ZM15 23q4 5 8 0m10 0q4 5 8 0M26 29l2 1 2-1M11 28 1 26m10 6-9 2m43-6 10-2m-10 6 9 2"/></svg>
+            </button>
+          </div>
         </div>
-
-        <div class="hero-chords">
-          <div class="chord-block">
-            <div class="label">chord</div>
-            <div id="chord" class="chord-now">–</div>
-          </div>
-          <div class="chord-next-block">
-            <div class="label">next</div>
-            <div id="next-chord" class="chord-next">–</div>
-          </div>
-        </div>
-
-          </div>
-        </div>
-        <div class="playhead-track" aria-hidden="true"><div id="playhead" class="playhead-fill"></div></div>
       </section>
-
+      <header id="topbar">
+        <div class="top-brand">
+          <div class="top-pills">
+            <button class="pill" data-open-tab="song">Song &amp; Band</button>
+            <button type="button" id="pill-leader" class="pill" data-open-tab="leader" title="Open Bandleader settings">rules</button>
+            <button type="button" id="pill-input" class="pill pill-input" data-open-tab="setup" title="Open Input & Audio setup">Keys / MIDI</button>
+          </div>
+        </div>
+        <div class="top-actions">
+          <button type="button" id="end-song" disabled title="The band finishes the phrase and ends the song (key 7)">End song</button>
+          <button type="button" id="follow-me-btn" class="ghost-btn" aria-pressed="false" title="Chartless mode: just start playing and the band latches onto your tempo, key and chords">Follow Me</button>
+          <button type="button" id="trade" class="ghost-btn" aria-pressed="false" title="Key 8: play a phrase, lay out, and a band instrument answers in the next four bars"><kbd>8</kbd> Trade 4s</button>
+        </div>
+        <button class="pill" data-open-tab="sessions">Sessions</button>
+      </header>
       <section id="follow-strip" class="follow-strip" aria-label="Follow Me live detection" hidden>
         <div class="follow-main">
           <span id="follow-phase" class="follow-phase listening">LISTENING</span>
@@ -109,7 +125,17 @@
 
       <ol id="form" class="form" aria-label="Song form timeline"></ol>
 
-      <section class="stage-band" aria-label="Band on stage">
+      <div class="performance-meta"><span id="feel"></span><div class="playhead-track"><div id="playhead" class="playhead-fill"></div></div></div>
+      <dialog id="mixer" aria-labelledby="mix-title">
+        <div class="mix-header">
+          <h2 id="mix-title">Band mix</h2>
+          <button id="mix-close" aria-label="Close mixer" autofocus>×</button>
+        </div>
+        <label class="band-volume" title="The band's volume. Your own sound keeps its level.">
+          <span class="band-volume-label">Band</span>
+          <input type="range" id="band-volume" min="0" max="100" step="1" value="100" aria-label="Band volume" />
+          <span id="band-volume-num" class="band-volume-num tabular">100%</span>
+        </label>
         <div id="layers" class="musician-grid"></div>
 
         <div class="meters">
@@ -128,7 +154,7 @@
             <div class="meter"><div id="energy" class="fill player"></div></div>
           </div>
         </div>
-      </section>
+      </dialog>
 
       <section id="player-debug" class="player-debug" aria-label="Player model (debug)" hidden>
         <div class="pd-head">

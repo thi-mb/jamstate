@@ -171,11 +171,48 @@ describe("Miko's exchanges", () => {
     band.commit({ ...ending, kind: "ending" }, clock(0), 4);
     expect(band.sample(2)).toEqual(idle);
     const last = band.sample(3.48);
-    for (const member of Object.values(last)) expect(member.look).toBeGreaterThan(0.85);
+    expect(last.toshi).toEqual(idle.toshi);
+    for (const member of [last.june, last.dom, last.miko]) expect(member.look).toBeGreaterThan(0.85);
     expect(band.sample(3.54).dom.nod).toBe(1);
     expect(band.sample(3.64).miko.nod).toBe(1);
     expect(band.sample(3.76).june.nod).toBe(1);
     expect(band.sample(5)).toEqual(idle);
+  });
+});
+
+describe("Toshi's exchanges", () => {
+  it.each(["drums", "chords", "bass"] as const)("trades a nod with %s on two shared attacks", partner => {
+    const band = new BandChemistry();
+    const plan: BarPlan = {
+      ...bar, lineup: ["guitar", partner], layers: ["guitar", partner],
+      events: [0.5, 1.5].flatMap(start => [
+        { part: partner, note: partner === "drums" ? DRUM.snare : 52, vel: 85, start, dur: 0.2 },
+        ...[64, 60, 55].map((note, i) => ({ part: "guitar" as const, note, vel: 85, start: start + i * 0.01, dur: 0.2 })),
+      ]),
+    };
+    const who = { drums: "june", chords: "miko", bass: "dom" } as const;
+    band.commit(plan, clock(0), 4);
+    expect(band.sample(0.7)).toEqual(idle);
+    expect(band.sample(0.95).toshi.target).toBe(partner);
+    expect(band.sample(0.95)[who[partner]]).toEqual(idle[who[partner]]);
+    expect(band.sample(1.49)[who[partner]].target).toBe("guitar");
+    expect(band.sample(1.49, p => p !== "guitar")).toEqual(idle);
+    expect(band.sample(1.49, p => p !== partner)).toEqual(idle);
+    band.commit(plan, clock(2), 4);
+    expect(band.sample(3.49)).toEqual(idle);
+  });
+
+  it("lets Toshi and June finish as a duo when the other seats are empty", () => {
+    const band = new BandChemistry();
+    band.commit({ ...bar, kind: "ending", lineup: ["drums", "guitar"], events: [
+      { part: "guitar", note: 64, vel: 88, start: 4, dur: 1 },
+      { part: "drums", note: DRUM.crash, vel: 98, start: 4, dur: 1 },
+    ] }, clock(0), 4);
+    const last = band.sample(2.26);
+    expect(last.toshi.target).toBe("drums");
+    expect(last.june.target).toBe("guitar");
+    expect(last.miko).toEqual(idle.miko);
+    expect(last.dom).toEqual(idle.dom);
   });
 });
 

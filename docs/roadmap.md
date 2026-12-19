@@ -10,6 +10,10 @@ Status: v0.1–v0.5 **agreed** (2026-10-31; v0.1–v0.4 done, v0.5 awaiting
 hands-on guitar tests). Post-v0.5 sequence (v0.6–v0.9) **proposed**
 (2026-11-24). A few smaller open points are at the end.
 
+**Next on Stage** (agreed 2026-12-17) — [direct the camera, polish Side B and redesign the interface](#the-live-band).
+[Improving the built-in instruments](#built-in-instrument-sound) is a future
+priority. These items have no assigned release numbers yet.
+
 ## The shape of it
 
 jamstate is three things: a **band** that plays, a **bandleader** that
@@ -528,6 +532,33 @@ Done when:
 - A player makes a song from a sentence, edits it and jams on it in under two
   minutes, with invalid charts caught by the schema.
 
+### The live band
+
+**Goal** — Playing in Side B should feel like joining friends. You can
+catch a cue from across the room and still follow the song at a glance.
+[Toshi](../art/toshi/README.md) now joins June, Dom and Miko in the
+[Side B studio](../art/venue/README.md). The guitar part drives his picking,
+strumming and fretting. He trades looks with the band, responds to your
+phrases and sits out when the lineup drops guitar.
+
+1. **Direct the camera** (first pass in rehearsal). **Fixed** holds the
+   whole band in view. **Flow** (default) gently moves between wide shots
+   and pairs of players. **Cinematic** adds close-ups of hands and
+   instruments. Cuts land on downbeats and follow phrases, fills, solos
+   and glances between players. The camera holds still during your turn
+   trading fours, in Follow Me and for the ending. Next, play through
+   whole songs to tune how often the camera moves at different tempos.
+2. **Polish Side B** (first pass in rehearsal). The musicians share the
+   room's light. Fine grain, contact shading and selective focus bring out
+   faces and hands. Rain trails down the glass at night, dust drifts in
+   daylight and the cat stirs at a loud crash. Next, check the grain and
+   playback smoothness on a phone and from a music stand.
+3. **Redesign the interface around the band.** Bring song selection,
+   transport, chord changes, musical feedback and session controls into the
+   same visual world. Test from a music stand. You should be able to pick a
+   song, start a jam, follow the next chord and section, catch a cue and end
+   the session without losing sight of the musicians.
+
 ## Phase 4: musical intelligence (proposed)
 
 ### v0.8: Musical RAG & LangGraph companion
@@ -671,6 +702,21 @@ starting over.
   others to add genres.
 
 ## Later
+
+### Built-in instrument sound
+
+**Future priority, unscheduled.** Make the built-in band more expressive
+across soft passages, repeated notes and accents. Audition the
+[current instruments](samples.md) solo and in the mix, starting with
+drums, bass, keys and guitar. Explore better samples, velocity layers,
+alternate attacks, natural releases and genre-specific mixing.
+
+Compare the same recorded jams at matched loudness before and after each
+change. Listen for dynamics and realistic articulation in jazz, funk and
+blues rock, and check download size, startup time and glitch-free playback
+in the standalone browser app.
+
+### Other possibilities
 
 Not scheduled; each can slot in once its question is answered:
 
