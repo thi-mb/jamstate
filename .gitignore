@@ -14,3 +14,14 @@ web/public/models/
 
 # npm run eval output
 web/eval-out/
+
+# ML research datasets, downloaded papers, checkpoints, and rendered WAVs
+research/data/
+research/papers/
+research/demos/
+research/demos_v2/
+research/demos_phase2/
+research/runs/**/*.pt
+research/runs/**/*.pth
+research/runs/**/*.bin
+
