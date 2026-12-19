@@ -2,11 +2,18 @@
 """Real-time neural bass inference server for Dom in jamstate.
 
 Serves our trained 5.36M Phase 2 controllable EncDec-CrossAttn checkpoint on GPU
-(~18 ms/bar on NVIDIA GB10) via a lightweight stdlib HTTP JSON API:
+(~18-25 ms/bar on NVIDIA GB10) via a lightweight stdlib HTTP JSON API:
 
   GET  /health    -> model status, device, parameter count
   POST /generate  -> accepts jamstate's last 1-4 bars of NoteEvents + upcoming bar
-                     chord/level/style/movement and returns jamstate NoteEvent[] for bass.
+                     chord slot(s), level, style, and movement, returning jamstate
+                     NoteEvent[] for bass.
+
+Includes:
+- Chord-slot-aware harmonic guidance so Dom nails beat-1 roots and stays consonant
+  even when jamstate keys/guitar play rootless 9th/13th voicings or multi-chord bars.
+- Level-calibrated energy & velocity scaling matching jamstate's GrooveGenerator dynamics.
+- Non-empty guard so Dom never accidentally drops silent when bass is an active layer.
 
 Usage:
   .venv/bin/python research/bass_server.py --port 8091
@@ -22,12 +29,12 @@ import sys
 import threading
 import time
 from collections import defaultdict
-from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import torch
+import torch.nn.functional as F
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "phase2_genres"))
@@ -48,7 +55,6 @@ from ctrl_tokenizer import (  # noqa: E402
     PITCH_MIN,
     STYLES,
     TICKS_PER_BAR,
-    TICKS_PER_BEAT,
     VEL_DECODE,
     fold_pitch,
 )
@@ -60,6 +66,9 @@ log = logging.getLogger("jamstate.bass")
 # Jamstate bass sample & 4-string fretboard range (E1=28 .. Bb3=58)
 DOM_PITCH_MIN = 28
 DOM_PITCH_MAX = 58
+
+# Matches jamstate GrooveGenerator dynamics across intensity levels 0..3
+LEVEL_VEL_SCALE = [0.82, 0.98, 1.08, 1.16]
 
 _NOTE_TO_PC = {
     "C": 0, "C#": 1, "DB": 1, "D": 2, "D#": 3, "EB": 3,
@@ -82,30 +91,79 @@ _GENRE_TO_STYLE = {
 }
 
 
-def parse_jamstate_chord(symbol: str | None) -> int:
-    """Parse a jamstate chord symbol (e.g. 'Am7', 'D9', 'Bbmaj7', 'F#m7b5') into 0..25."""
+def _normalize_symbol(symbol: str | None) -> str:
     if not symbol or not isinstance(symbol, str):
-        return CHORD_NONE
-    s = symbol.strip()
+        return ""
+    return symbol.strip().replace("♭", "b").replace("♯", "#")
+
+
+def parse_chord_details(symbol: str | None) -> dict[str, Any]:
+    """Parse a jamstate chord symbol into model chord_id, bass root pc, chord tones, and scale tones."""
+    s = _normalize_symbol(symbol)
     if not s or s.upper() in ("N", "N.C.", "NC", "NONE"):
-        return CHORD_N
-    # Drop slash bass for root quality parsing (or keep root)
-    s = s.split("/", 1)[0].strip()
-    m = _CHORD_RE.match(s)
+        return {"chord_id": CHORD_N, "root": None, "bass": None, "chord_pcs": set(), "scale_pcs": set()}
+
+    slash_bass: int | None = None
+    if "/" in s:
+        s, bass_part = s.split("/", 1)
+        bm = _CHORD_RE.match(bass_part.strip())
+        if bm:
+            slash_bass = _NOTE_TO_PC.get((bm.group(1) + bm.group(2)).upper())
+
+    m = _CHORD_RE.match(s.strip())
     if not m:
-        return CHORD_NONE
+        return {"chord_id": CHORD_NONE, "root": None, "bass": None, "chord_pcs": set(), "scale_pcs": set()}
+
     root_name = (m.group(1) + m.group(2)).upper()
     pc = _NOTE_TO_PC.get(root_name)
     if pc is None:
-        return CHORD_NONE
+        return {"chord_id": CHORD_NONE, "root": None, "bass": None, "chord_pcs": set(), "scale_pcs": set()}
+
     qual = m.group(3).strip()
-    # Minor if starts with 'm' (but NOT 'maj'), or '-', or 'dim'
+    ql = qual.lower()
+    is_dim = ql.startswith("dim") or "m7b5" in ql
     is_minor = (
-        (qual.startswith("m") and not qual.lower().startswith("maj"))
+        (qual.startswith("m") and not ql.startswith("maj"))
         or qual.startswith("-")
-        or qual.lower().startswith("dim")
+        or is_dim
     )
-    return (12 + pc) if is_minor else pc
+    is_dom = (not is_minor) and ("7" in ql or "9" in ql or "13" in ql) and ("maj" not in ql)
+
+    chord_id = (12 + pc) if is_minor else pc
+    bass_pc = slash_bass if slash_bass is not None else pc
+
+    if is_dim:
+        chord_intervals = {0, 3, 6, 10}
+        scale_intervals = {0, 2, 3, 5, 6, 8, 10}
+    elif is_minor:
+        chord_intervals = {0, 3, 7, 10}
+        # Natural minor / Dorian bass vocabulary (root, 2, b3, 4, 5, b6/6, b7)
+        scale_intervals = {0, 2, 3, 5, 7, 8, 9, 10}
+    elif is_dom:
+        chord_intervals = {0, 4, 7, 10}
+        # Mixolydian + blues b3 passing tone
+        scale_intervals = {0, 2, 3, 4, 5, 7, 9, 10}
+    else:
+        chord_intervals = {0, 4, 7, 11}
+        # Major / pentatonic + 6th
+        scale_intervals = {0, 2, 4, 5, 7, 9, 11}
+
+    chord_pcs = {(pc + iv) % 12 for iv in chord_intervals}
+    if slash_bass is not None:
+        chord_pcs.add(slash_bass)
+    scale_pcs = {(pc + iv) % 12 for iv in scale_intervals}
+    return {
+        "chord_id": chord_id,
+        "root": pc,
+        "bass": bass_pc,
+        "fifth": (pc + 7) % 12,
+        "chord_pcs": chord_pcs,
+        "scale_pcs": scale_pcs,
+    }
+
+
+def parse_jamstate_chord(symbol: str | None) -> int:
+    return int(parse_chord_details(symbol)["chord_id"])
 
 
 def resolve_style(style_req: str | None, genre_id: str | None) -> str:
@@ -119,6 +177,21 @@ def resolve_style(style_req: str | None, genre_id: str | None) -> str:
             if k in g:
                 return v
     return "GENERAL"
+
+
+def map_jamstate_level_to_energy(level: int | None, energy_raw: Any) -> int:
+    """Map jamstate intensity level (0..3) onto model <ENERGY:1..3>.
+
+    Jamstate level 0 is soft/intimate (NOT muted — muting uses drop_layer('bass')),
+    and level 1 is a standard intro/verse groove (4-6 notes/bar in funk/rock), so we
+    shift up by 1 vs raw Slakh energy buckets (where energy=0 means silence/whole-note).
+    """
+    if energy_raw not in (None, "AUTO", "auto"):
+        return max(0, min(3, int(energy_raw)))
+    if level is None:
+        return ENERGY_AUTO
+    lv = max(0, min(3, int(level)))
+    return [1, 2, 2, 3][lv]
 
 
 def jamstate_bar_to_model_bar(raw_bar: dict[str, Any], bpb: int = 4) -> dict[str, Any]:
@@ -169,7 +242,6 @@ def jamstate_bar_to_model_bar(raw_bar: dict[str, Any], bpb: int = 4) -> dict[str
             if prev is None or vb > prev[0]:
                 pitched_maps["KEYS"][(pos, p)] = (vb, db)
         elif part == "player":
-            # Human player's notes enter as OTHER (lead/solo) so Dom directly reacts to you!
             p = fold_pitch(pitch, PITCH_MIN, PITCH_MAX)
             prev = pitched_maps["OTHER"].get((pos, p))
             if prev is None or vb > prev[0]:
@@ -199,28 +271,57 @@ def jamstate_bar_to_model_bar(raw_bar: dict[str, Any], bpb: int = 4) -> dict[str
 def model_bass_to_jamstate_events(
     events: list[tuple[int, int, int, int]],
     bpb: int = 4,
+    level: int = 2,
 ) -> list[dict[str, Any]]:
-    """Convert decoded REMI+ bass events into jamstate NoteEvent[] dicts."""
+    """Convert decoded REMI+ bass events into level-calibrated jamstate NoteEvent[] dicts."""
     beats_per_tick = float(bpb) / float(TICKS_PER_BAR)
+    vel_scale = LEVEL_VEL_SCALE[max(0, min(3, int(level)))]
     out: list[dict[str, Any]] = []
     for i, (pos, pitch, vb, db) in enumerate(events):
         start_beats = pos * beats_per_tick
         raw_dur_ticks = DUR_BINS[db]
-        # Prevent monophonic overlap with the next note or trailing past bar end
         if i + 1 < len(events):
             gap = max(1, events[i + 1][0] - pos)
             raw_dur_ticks = min(raw_dur_ticks, gap)
         raw_dur_ticks = min(raw_dur_ticks, max(1, TICKS_PER_BAR - pos))
-        dur_beats = max(0.12, raw_dur_ticks * beats_per_tick * 0.94)
+        dur_beats = max(0.14, raw_dur_ticks * beats_per_tick * 0.92)
         note = fold_pitch(pitch, DOM_PITCH_MIN, DOM_PITCH_MAX)
+        scaled_vel = int(round(max(54, min(116, VEL_DECODE[vb] * vel_scale))))
         out.append({
             "start": round(start_beats, 4),
             "dur": round(dur_beats, 4),
             "note": int(note),
-            "vel": int(VEL_DECODE[vb]),
+            "vel": scaled_vel,
             "part": "bass",
         })
     return out
+
+
+def _sample_biased(
+    logits: torch.Tensor,
+    allowed_ids: list[int],
+    temperature: float,
+    top_p: float,
+    bias: torch.Tensor | None = None,
+) -> int:
+    sub = logits[allowed_ids].float()
+    if bias is not None:
+        sub = sub + bias.to(sub.device)
+    if temperature <= 1e-4:
+        return allowed_ids[int(torch.argmax(sub).item())]
+    sub = sub / temperature
+    probs = F.softmax(sub, dim=-1)
+    if top_p < 1.0:
+        sorted_probs, sorted_idx = torch.sort(probs, descending=True)
+        cdf = torch.cumsum(sorted_probs, dim=-1)
+        keep = cdf - sorted_probs <= top_p
+        sorted_probs = sorted_probs * keep.float()
+        sorted_probs = sorted_probs / sorted_probs.sum().clamp_min(1e-8)
+        choice_sorted = int(torch.multinomial(sorted_probs, 1).item())
+        choice = int(sorted_idx[choice_sorted].item())
+    else:
+        choice = int(torch.multinomial(probs, 1).item())
+    return allowed_ids[choice]
 
 
 class BassInferenceEngine:
@@ -239,6 +340,7 @@ class BassInferenceEngine:
         self.n_params = count_parameters(self.model)
         self.model_name = str(ckpt.get("arch", ckpt_path.parent.name))
         self.ckpt_path = str(ckpt_path)
+        self._bass_pitches = [self.tok.pitch_id_to_val[tid] for tid in self.tok.bass_pitch_token_ids]
         self._lock = threading.Lock()
         self._warmup()
 
@@ -251,6 +353,160 @@ class BassInferenceEngine:
             if self.device.type == "cuda":
                 torch.cuda.synchronize()
 
+    def _chord_pitch_bias(self, chord_info: dict[str, Any], is_slot_downbeat: bool, is_last_beat: bool) -> torch.Tensor:
+        """Build a musical harmonic prior over bass_pitch_token_ids.
+
+        Prevents wrong-key clams when jamstate keys/guitar use rootless voicings while
+        preserving the model's learned rhythms, octaves, fifths, and approach walk-ups.
+        """
+        bias = torch.zeros(len(self._bass_pitches), dtype=torch.float32)
+        bass_pc = chord_info.get("bass")
+        if bass_pc is None:
+            return bias
+        chord_pcs = chord_info["chord_pcs"]
+        scale_pcs = chord_info["scale_pcs"]
+        fifth = chord_info.get("fifth")
+
+        for i, midi_p in enumerate(self._bass_pitches):
+            pc = midi_p % 12
+            # Gentle register preference for Dom's sweet spot (E1..G3, MIDI 28..55)
+            reg_pen = -1.5 if midi_p > DOM_PITCH_MAX else 0.0
+            if is_slot_downbeat:
+                # Anchor chord changes strongly on the chord's bass/root (or 5th)
+                if pc == bass_pc:
+                    bias[i] = 3.2 + reg_pen
+                elif pc == fifth:
+                    bias[i] = 1.0 + reg_pen
+                elif pc in chord_pcs:
+                    bias[i] = 0.0 + reg_pen
+                else:
+                    bias[i] = -4.5 + reg_pen
+            elif is_last_beat:
+                # Encourage musical approach walk-ups / fifths / flat-7ths on beat 4!
+                if pc == bass_pc:
+                    bias[i] = 0.8 + reg_pen
+                elif pc in chord_pcs:
+                    bias[i] = 1.2 + reg_pen
+                elif pc in scale_pcs:
+                    bias[i] = 0.8 + reg_pen
+                else:
+                    bias[i] = -1.2 + reg_pen
+            else:
+                # Non-downbeat groove notes: let fifths, thirds, and chord tones shine alongside root
+                if pc == bass_pc:
+                    bias[i] = 1.1 + reg_pen
+                elif pc in chord_pcs:
+                    bias[i] = 1.3 + reg_pen
+                elif pc in scale_pcs:
+                    bias[i] = 0.5 + reg_pen
+                else:
+                    bias[i] = -2.8 + reg_pen
+        return bias
+
+    def _generate_guided(
+        self,
+        src_ids: list[int],
+        dec_prefix: list[int],
+        slot_specs: list[tuple[int, int, dict[str, Any]]],
+        temp_pos: float,
+        temp_pitch: float,
+        temp_vel: float,
+        temp_dur: float,
+        top_p: float,
+        min_notes: int,
+        max_notes: int,
+        uncond_src_ids: list[int] | None,
+        uncond_dec_prefix: list[int] | None,
+        cfg_scale: float,
+    ) -> list[int]:
+        tok = self.tok
+        device = self.device
+        use_cfg = (cfg_scale > 1.001) and (uncond_src_ids is not None) and (uncond_dec_prefix is not None)
+
+        if use_cfg:
+            src = torch.tensor([src_ids, uncond_src_ids], dtype=torch.long, device=device)
+            pref = torch.tensor([dec_prefix, uncond_dec_prefix], dtype=torch.long, device=device)
+        else:
+            src = torch.tensor([src_ids], dtype=torch.long, device=device)
+            pref = torch.tensor([dec_prefix], dtype=torch.long, device=device)
+
+        mem = self.model.encode(src, src_pad_mask=None)
+        cross_kvs = [layer.cross_attn.project_kv(mem) for layer in self.model.dec_layers]
+        self_caches = [None for _ in self.model.dec_layers]
+
+        h = self.model.tok_emb(pref)
+        for i, layer in enumerate(self.model.dec_layers):
+            h, self_caches[i] = layer(
+                h, mem, self.model.rope, mem_pad_mask=None, self_kv_cache=None, cross_kv_cache=cross_kvs[i], offset=0
+            )
+        rl = self.model.lm_head(self.model.dec_norm(h[:, -1, :]))
+        logits = (rl[1] + cfg_scale * (rl[0] - rl[1])) if use_cfg else rl[0]
+        offset = pref.shape[1]
+
+        def step_fn(next_id: int, cur_off: int) -> torch.Tensor:
+            t = torch.tensor([[next_id], [next_id]] if use_cfg else [[next_id]], dtype=torch.long, device=device)
+            hh = self.model.tok_emb(t)
+            for i, layer in enumerate(self.model.dec_layers):
+                hh, self_caches[i] = layer(
+                    hh, mem, self.model.rope, mem_pad_mask=None, self_kv_cache=self_caches[i], cross_kv_cache=cross_kvs[i], offset=cur_off
+                )
+            r = self.model.lm_head(self.model.dec_norm(hh[:, -1, :]))
+            return (r[1] + cfg_scale * (r[0] - r[1])) if use_cfg else r[0]
+
+        def slot_for_pos(pos: int) -> tuple[int, dict[str, Any]]:
+            for st_tick, end_tick, info in slot_specs:
+                if st_tick <= pos < end_tick:
+                    return st_tick, info
+            return slot_specs[-1][0], slot_specs[-1][2]
+
+        generated: list[int] = []
+        last_pos = -1
+        notes = 0
+        seen_slots: set[int] = set()
+
+        while notes < max_notes:
+            valid_pos = [tok.pos_ids[p] for p in range(last_pos + 1, len(tok.pos_ids))]
+            if not valid_pos:
+                break
+            # Enforce min_notes (never go accidentally silent when bass is an active layer)
+            allowed_pos = valid_pos if notes < min_notes else ([tok.eos_id] + valid_pos)
+            tid = _sample_biased(logits, allowed_pos, temp_pos, top_p)
+            generated.append(tid)
+            if tid == tok.eos_id:
+                break
+            pos = tok.pos_id_to_val[tid]
+            last_pos = pos
+            logits = step_fn(tid, offset)
+            offset += 1
+
+            # Chord-slot-aware pitch sampling
+            slot_start, chord_info = slot_for_pos(pos)
+            is_slot_downbeat = (slot_start not in seen_slots) and (pos - slot_start <= 6)
+            seen_slots.add(slot_start)
+            is_last_beat = pos >= 36
+            p_bias = self._chord_pitch_bias(chord_info, is_slot_downbeat=is_slot_downbeat, is_last_beat=is_last_beat)
+            p_temp = min(temp_pitch, 0.45) if is_slot_downbeat else temp_pitch
+
+            tid = _sample_biased(logits, tok.bass_pitch_token_ids, p_temp, top_p, bias=p_bias)
+            generated.append(tid)
+            logits = step_fn(tid, offset)
+            offset += 1
+
+            tid = _sample_biased(logits, tok.vel_ids, temp_vel, top_p)
+            generated.append(tid)
+            logits = step_fn(tid, offset)
+            offset += 1
+
+            tid = _sample_biased(logits, tok.dur_ids, temp_dur, top_p)
+            generated.append(tid)
+            logits = step_fn(tid, offset)
+            offset += 1
+            notes += 1
+
+        if not generated or generated[-1] != tok.eos_id:
+            generated.append(tok.eos_id)
+        return generated
+
     def generate(self, req: dict[str, Any]) -> dict[str, Any]:
         t0 = time.perf_counter()
         bpb = int(req.get("bpb", 4))
@@ -258,34 +514,48 @@ class BassInferenceEngine:
         model_bars = [jamstate_bar_to_model_bar(b, bpb=bpb) for b in raw_bars[-4:]]
         if not model_bars:
             model_bars = [{"drums": [], "bass": [], "guitar": [], "keys": [], "other": [], "chord": CHORD_N}]
-        # Pad left to 4 bars if fewer than 4 bars have been played so far
+        # If fewer than 4 bars played so far, repeat the earliest real bar instead of padding
+        # with empty silence bars (which triggers silence-drop!)
         while len(model_bars) < 4:
-            model_bars.insert(0, {"drums": [], "bass": [], "guitar": [], "keys": [], "other": [], "chord": CHORD_N})
+            model_bars.insert(0, model_bars[0])
 
-        target_chord = parse_jamstate_chord(req.get("target_chord"))
+        # Parse multi-chord bar slots if provided, otherwise single target_chord
+        raw_slots = req.get("target_slots")
+        slot_specs: list[tuple[int, int, dict[str, Any]]] = []
+        if isinstance(raw_slots, list) and raw_slots:
+            scale = TICKS_PER_BAR / float(max(bpb, 1))
+            for sl in raw_slots:
+                st = max(0, int(round(float(sl.get("start", 0.0)) * scale)))
+                dur = max(1, int(round(float(sl.get("dur", bpb)) * scale)))
+                info = parse_chord_details(sl.get("symbol"))
+                slot_specs.append((st, min(TICKS_PER_BAR, st + dur), info))
+            slot_specs.sort(key=lambda x: x[0])
+        if not slot_specs:
+            info = parse_chord_details(req.get("target_chord"))
+            slot_specs = [(0, TICKS_PER_BAR, info)]
+
+        primary_chord_id = slot_specs[0][2]["chord_id"]
         style = resolve_style(req.get("style"), req.get("genre"))
 
-        energy_raw = req.get("energy", "AUTO")
-        if energy_raw in (None, "AUTO", "auto"):
-            energy = ENERGY_AUTO
-        else:
-            energy = max(0, min(3, int(energy_raw)))
+        level = int(req.get("level", 1)) if req.get("level") is not None else 1
+        energy = map_jamstate_level_to_energy(level, req.get("energy"))
 
         mov_raw = req.get("movement", "AUTO")
         if mov_raw in (None, "AUTO", "auto"):
-            movement = MOVEMENT_AUTO
+            # Musical movement curve across jamstate levels: 0->anchor/AUTO, 1->fifths/octaves, 2+->walking/fills
+            movement = 2 if level >= 2 else (1 if level == 1 else MOVEMENT_AUTO)
         else:
             movement = max(0, min(2, int(mov_raw)))
 
-        temp_pos = float(req.get("temp_pos", 0.65))
-        temp_pitch = float(req.get("temp_pitch", 0.95))
-        cfg_scale = float(req.get("cfg_scale", 1.5))
+        temp_pos = float(req.get("temp_pos", 0.62))
+        temp_pitch = float(req.get("temp_pitch", 0.78))
+        cfg_scale = float(req.get("cfg_scale", 1.35))
         drop_bass_mode = "all" if req.get("cold_start") else "none"
 
         src_ids, dec_prefix = build_genre_context(
             self.tok,
             model_bars,
-            target_chord=target_chord,
+            target_chord=primary_chord_id,
             style=style,
             energy=energy,
             movement=movement,
@@ -296,20 +566,25 @@ class BassInferenceEngine:
             uncond_src, uncond_pref = build_genre_context(
                 self.tok,
                 model_bars,
-                target_chord=target_chord,
+                target_chord=primary_chord_id,
                 style="GENERAL",
                 energy=ENERGY_AUTO,
                 movement=MOVEMENT_AUTO,
                 drop_bass_mode=drop_bass_mode,
             )
 
-        with self._lock:
-            toks = self.model.generate_bar(
-                src_ids,
-                dec_prefix,
-                self.tok,
+        with self._lock, torch.no_grad():
+            toks = self._generate_guided(
+                src_ids=src_ids,
+                dec_prefix=dec_prefix,
+                slot_specs=slot_specs,
                 temp_pos=temp_pos,
                 temp_pitch=temp_pitch,
+                temp_vel=0.70,
+                temp_dur=0.70,
+                top_p=0.90,
+                min_notes=1,
+                max_notes=20,
                 uncond_src_ids=uncond_src,
                 uncond_dec_prefix=uncond_pref,
                 cfg_scale=cfg_scale,
@@ -318,7 +593,7 @@ class BassInferenceEngine:
                 torch.cuda.synchronize()
 
         decoded = self.tok.decode_target_bass(toks)
-        events = model_bass_to_jamstate_events(decoded, bpb=bpb)
+        events = model_bass_to_jamstate_events(decoded, bpb=bpb, level=level)
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         return {
             "events": events,
@@ -369,8 +644,8 @@ def make_handler(engine: BassInferenceEngine) -> type[BaseHTTPRequestHandler]:
                 req = json.loads(self.rfile.read(n) or b"{}")
                 res = engine.generate(req)
                 log.info(
-                    "bar generated: %d notes | style=%s energy=%s mov=%s | %.1f ms",
-                    len(res["events"]), res["style"], res["energy"], res["movement"], res["latency_ms"],
+                    "bar generated: %d notes | ch=%s style=%s energy=%s mov=%s | %.1f ms",
+                    len(res["events"]), req.get("target_chord"), res["style"], res["energy"], res["movement"], res["latency_ms"],
                 )
                 return self._json(200, res)
             except Exception as e:
