@@ -10,6 +10,7 @@ import type { BarKind, BarPlan, MoveRecord } from "../core/engine";
 import type { BarFeatures } from "../core/features";
 import { getGenre } from "../core/genres";
 import type { Heard } from "../core/listening";
+import { rolesLine, shownChords, shownReason, shownRoles } from "../core/shown";
 import { PART_LABELS, V01_PARTS, type Part } from "../core/types";
 
 const genreName = (id: string) => getGenre(id).name.toLowerCase();
@@ -91,6 +92,7 @@ export class Overlay {
     this.ensureBeats(chart?.beatsPerBar ?? 4);
     this.section(chart?.form[0] ?? "ready", 0, chart ? chart.sections.get(chart.form[0])!.bars : 0);
     $("feel").textContent = "";
+    this.bandWhy(null);
   }
 
   private section(name: string, bar: number, total: number): void {
@@ -143,6 +145,22 @@ export class Overlay {
     host.replaceChildren(...this.beatDots);
   }
 
+  /**
+   * What the musicians did with the bar (v0.7.1): the written chords when the
+   * band played others, why, and which roles stepped out of their groove. Read
+   * from what they played, and nothing about a role the player has silenced.
+   */
+  private bandWhy(plan: BarPlan | null, written: string[] | null = null): void {
+    const was = document.getElementById("chord-was");
+    if (was) was.textContent = written ? `written ${written.join("  ")}` : "";
+    const el = document.getElementById("band-why");
+    if (!el) return;
+    const reason = plan ? shownReason(plan) : null;
+    const roles = plan ? rolesLine(shownRoles(plan)) : "";
+    el.textContent = [reason, roles && !reason ? roles : ""].filter(Boolean).join(" · ");
+    el.title = reason && roles ? roles : "";
+  }
+
   bar(plan: BarPlan): void {
     this.currentBand = plan.band;
     const mix = getGenre(plan.genre).mix.parts;
@@ -153,11 +171,14 @@ export class Overlay {
     const section = plan.kind === "count_in" ? "count-in" : plan.kind === "ending" ? "Ending" : plan.section;
     this.section(section, plan.barInSection + 1, plan.sectionBars);
     if (plan.kind === "count_in") {
+      this.bandWhy(null);
       $("feel").textContent = `${genreName(plan.genre)} · swing ${plan.swing}`;
       this.renderCards(plan.layers, plan.lineup, null);
       return;
     }
 
+    const shown = shownChords(plan);
+    this.bandWhy(plan, shown.written);
     $("feel").textContent =
       `${genreName(plan.genre)} · swing ${plan.swing} · ${FEEL_LABEL[plan.feel]}` +
       (plan.bpm !== this.chartBpm ? ` · ${plan.bpm.toFixed(1)} bpm (chart ${this.chartBpm})` : "") +

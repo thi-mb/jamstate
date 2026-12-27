@@ -1,6 +1,6 @@
 # 0014. Session recording and replay
 
-- Status: Proposed (implemented in v0.1)
+- Status: Proposed (implemented in v0.1); extended in v0.7.1, see [Update](#update-v071) and [0027](0027-musician-policies.md)
 - Date: 2026-10-31
 
 ## Context
@@ -47,3 +47,54 @@ runs in the page (Check, Play) or headless: `npm run replay -- file.json
   different leader or check determinism.
 - **Record only the player and re-derive everything.** Loses manual moves and
   live genre switches, and can't tell a regression from a new leader choice.
+
+## Update (v0.7.1)
+The format name stays `jamstate-session/0.1`. Everything above still holds;
+musician policies ([ADR-0027](0027-musician-policies.md)) add to it. Every
+addition is optional, so a file from before v0.7.1 loads and replays as it
+did.
+
+- **Player events** are `[beat, note, velocity, availableBeat?]`. The fourth
+  is the beat the band first knew of the event, and is left out when it is
+  the beat itself (MIDI as it happens, the computer keys) and in every older
+  file. A late pitch estimate from the audio input carries it. What the
+  musicians may hear by a bar's cutoff depends on it, so a replay hears what
+  the live band heard.
+- **`musicians`**: `{version}`, when the musicians played from the first bar
+  (policy versions 1 to 4; new jams use 4). Missing: the v0.7 generators.
+- **`commits`**: `{format: 1, bars: [...]}`, one record for each bar the
+  musicians played, with the plan (performed slots, and the written ones when
+  they differ), what each role played (a fallback or a silent role included),
+  fallback codes, each role's committed memory, the cutoff, the evidence as a
+  count, a hash and the new ids, the hash of the bar's notes and a hash of
+  the plan. Left out of a record: what its neighbours say (the bar's id, the
+  active roles, and who was heard when everyone was). A reader refuses a
+  `format` it doesn't know.
+- **Three new controls**, recorded like the others: `musicians`
+  (`{on, version?}`), `substitutions` (`{on}`) and `stage` (`{muted, solo}`).
+  A Stage change is recorded only while the musicians listen (version 2 or
+  later), because for the pass-through band, which hears no one, mute is
+  only a mix change.
+- **Controls are stamped with a bar, not a beat**: `at` is the last bar the
+  engine had prepared when the change was made (−1 before the first bar),
+  and it lands on the bar after. That is the rule for every control in this
+  record; the new ones follow it.
+- **The summary of a bar** gains `performed` (the chords the band played) and
+  `reason`, only when the band agreed on chords other than the written ones.
+
+Replay with musicians:
+
+- **Exact replay** plays the commit records in place of the policies, so the
+  hashes hold whatever the policies would say now. A bar with no record, a
+  damaged one, or one that isn't that bar's is left to the policies.
+- **A leader replay** also sets the records aside, since the leader changes
+  what the band does, and asks the policies on the player's notes.
+- **Comparison replay** (`npm run replay -- file.json --compare
+  [--musicians N|off] [--substitutions on|off]`) runs the recording again
+  with the policies asked and lists the bars that differ, in notes, in plan
+  (the `planHash`), or both. It can say that a bar differs, not why: the
+  evidence is a count and a hash, not the notes themselves.
+- **Seek, the recap, the MIDI export and the offline render** all step the
+  recording with one reader, `SessionPlayer`, so a seek leaves each role's
+  memory where playing straight through would, and the export is the band
+  that was heard.

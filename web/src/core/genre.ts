@@ -7,6 +7,7 @@
 // live in genres/ at the repo root.
 
 import { defaultBand, parseBand, type Band } from "./band";
+import { COMPING_SLOTS, type CompingKind, type CompingOrder } from "./comping";
 import { drumSteps, tokenSteps } from "./pattern";
 import { CHORD_CLASSES, parseChord, VOICING_STYLES, type ChordClass, type VoicingStyle } from "./theory";
 import { leadingPack, type GenreLeading } from "./leading";
@@ -170,6 +171,29 @@ export interface GenrePack {
   listening: GenreListening;
   /** How the bandleader leads in this genre (v0.4, ADR-0021); packs without it get the defaults. */
   leading: GenreLeading;
+  /** What the musicians prefer in this genre (v0.7.1); packs without it get the defaults. */
+  musicians: GenreMusicians;
+}
+
+/** Root changes the musicians can make at a cadence: "tritone" plays a dominant's tritone substitute where it resolves to the tonic. */
+export const SUBSTITUTIONS = ["tritone"] as const;
+export type Substitution = (typeof SUBSTITUTIONS)[number];
+
+export interface GenreMusicians {
+  /** Who gets the foreground first when more than one role has a recurring invitation, most wanted first. A role not listed ranks after those that are, all alike. */
+  answers: Part[];
+  /**
+   * The comping order: who owns each kind of slot (a beat, the "and" of one, a
+   * sixteenth between) when keys and guitar both attack it with the same weight.
+   * The other comper keeps the rhythm and gives up the weight. A kind left out
+   * is nobody's: both play it as written.
+   */
+  comping?: CompingOrder;
+  /**
+   * The substitutions this genre permits, when the player has allowed chord
+   * substitutions. Missing or empty: the band keeps the written roots.
+   */
+  substitutions?: Substitution[];
 }
 
 export interface GenreListening {
@@ -196,8 +220,38 @@ const isNum = (x: unknown, lo: number, hi: number): x is number => typeof x === 
 
 const TOP_KEYS = new Set([
   "format", "id", "name", "description", "parts", "band", "lineups", "mix", "feel", "humanize", "drums", "bass", "chords", "guitar", "pad", "percussion",
-  "ending", "forms", "progressions", "listening", "leading",
+  "ending", "forms", "progressions", "listening", "leading", "musicians",
 ]);
+
+function musiciansPack(raw: unknown, errs: string[]): GenreMusicians {
+  if (raw === undefined) return { answers: [], substitutions: [], comping: {} };
+  if (!isObj(raw)) return errs.push("musicians must be an object"), { answers: [], substitutions: [], comping: {} };
+  for (const k of Object.keys(raw)) if (k !== "answers" && k !== "substitutions" && k !== "comping") errs.push(`musicians: unknown field "${k}"`);
+  let answers: Part[] = [];
+  const a = raw.answers;
+  if (a !== undefined) {
+    if (!Array.isArray(a) || !a.every((p) => (ROLES as readonly string[]).includes(p as string)) || new Set(a).size !== a.length) errs.push(`musicians.answers must list each role from ${ROLES.join(", ")} at most once`);
+    else answers = a as Part[];
+  }
+  let substitutions: Substitution[] = [];
+  const u = raw.substitutions;
+  if (u !== undefined) {
+    if (!Array.isArray(u) || !u.every((x) => (SUBSTITUTIONS as readonly string[]).includes(x as string)) || new Set(u).size !== u.length) errs.push(`musicians.substitutions must list each substitution from ${SUBSTITUTIONS.join(", ")} at most once`);
+    else substitutions = u as Substitution[];
+  }
+  const comping: CompingOrder = {};
+  const c = raw.comping;
+  if (c !== undefined) {
+    if (!isObj(c)) errs.push("musicians.comping must be an object");
+    else
+      for (const [kind, owner] of Object.entries(c)) {
+        if (!(COMPING_SLOTS as readonly string[]).includes(kind)) errs.push(`musicians.comping: unknown slot "${kind}" (use ${COMPING_SLOTS.join(", ")})`);
+        else if (owner !== "chords" && owner !== "guitar") errs.push(`musicians.comping.${kind} must be "chords" or "guitar"`);
+        else comping[kind as CompingKind] = owner;
+      }
+  }
+  return { answers, substitutions, comping };
+}
 
 function listeningPack(raw: unknown, errs: string[]): GenreListening {
   if (raw === undefined) return { scales: {}, outside: "hold", keyScales: {} };
@@ -555,6 +609,7 @@ export function loadGenre(raw: unknown): GenrePack {
     progressions: strings(raw.progressions, "progressions"),
     listening: listeningPack(raw.listening, errs),
     leading: leadingPack(raw.leading, errs),
+    musicians: musiciansPack(raw.musicians, errs),
   };
   if (errs.length) throw new GenreError(errs, typeof raw.id === "string" ? raw.id : undefined);
   return pack;

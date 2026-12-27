@@ -352,6 +352,8 @@ button[aria-pressed="true"] {
 .recap-banner-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
 .recap-banner-actions { display: flex; gap: 8px; }
 
+.band-why { font-size: 13px; margin-left: 12px; color: var(--accent); }
+.chord-was { margin-left: 12px; }
 .playhead-track {
   position: absolute;
   left: 0;

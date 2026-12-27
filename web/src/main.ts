@@ -16,9 +16,10 @@ import { NoteTracker, type PlayedNote } from "./core/features";
 import { ColdTempo, FollowMeController, freeJamChart, inferBarChord, type FollowStatus } from "./core/follow";
 import { allGenres, getGenre } from "./core/genres";
 import { exportSessionMidi } from "./core/midi-export";
+import { MUSICIANS_VERSION } from "./core/musicians";
 import type { Move } from "./core/moves";
 import { RuleLeader } from "./core/rules";
-import { checkSession, replaySession, sessionBand, sessionEngine, SessionRecorder, summarizeBar, type SessionFile } from "./core/session";
+import { checkSession, replaySession, sessionBand, SessionPlayer, SessionRecorder, summarizeBar, type SessionFile } from "./core/session";
 import { DEMO_SCRIPT, parseScript, SimPlayer, type SimMode } from "./core/simplayer";
 import { createBlankChart, PlayInCapture, SavedChartStore } from "./core/song-editor";
 import { Transport, type Sink } from "./core/transport";
@@ -33,7 +34,7 @@ import { ServerSessionStore, webPlatform } from "./platform/web";
 import { renderSession } from "./render";
 import { attachKeyboard } from "./ui/keyboard";
 import type { CameraMode } from "./ui/stage-camera";
-import { roomChords, setupRoom, showRecord } from "./ui/listening-room";
+import { setupRoom, showRecord } from "./ui/listening-room";
 import { RhythmSection } from "./ui/rhythm-section";
 import { Overlay } from "./ui/overlay";
 import { FretboardView } from "./ui/fretboard";
@@ -44,6 +45,7 @@ import { StudioDrawer } from "./ui/drawer";
 import { RecapView } from "./ui/recap";
 import { SongEditorView } from "./ui/song-editor";
 import { SR } from "./core/audio/dsp";
+import { stageChords } from "./core/shown";
 import { chordView, FRETBOARD_KINDS, FRETBOARD_MODES, TUNING_IDS, type FretboardKind, type FretboardMode, type Place, type TuningId } from "./core/fretboard";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -74,6 +76,9 @@ function audible(part: Part): boolean {
 }
 
 function syncMuteSolo(): void {
+  // The band is told what the player silenced (and a recording keeps it): a live jam's own Stage, not a replay's, which
+  // plays the Stage the recording had.
+  syncEngineSettings();
   for (const p of PARTS) {
     const silenced = !audible(p);
     if (session) {
@@ -687,6 +692,48 @@ sensitivitySel.addEventListener("change", () => {
   if (session && !session.replay) session.engine.setSensitivity(sensitivity);
 });
 
+// ---------- musicians (v0.7.1) ----------
+
+const MUSICIANS_KEY = "jamstate.musicians";
+const SUBSTITUTIONS_KEY = "jamstate.substitutions";
+const musiciansBox = $<HTMLInputElement>("musicians");
+const substitutionsBox = $<HTMLInputElement>("substitutions");
+/** On by default: the band sounds more like one band when each musician hears the others. Off is the v0.7 groove, exactly. */
+let musiciansListen = platform.settings.get<boolean>(MUSICIANS_KEY) ?? true;
+let allowSubstitutions = platform.settings.get<boolean>(SUBSTITUTIONS_KEY) ?? false;
+
+/**
+ * Everything the player holds that a live jam's engine has to know: whether the musicians listen, whether the band may substitute
+ * chords, Follow Me, and Stage. One call for every change of any of them and for a jam's start, so no change of one leaves the engine
+ * with another's old value (a box that shows "on" over a band that was never told). A replay plays the settings its recording had.
+ */
+function syncEngineSettings(engine: Engine | null = session && !session.replay ? session.engine : null, followMe: boolean = followMeMode || !!session?.follow): void {
+  engine?.applyPlayerSettings({ musicians: musiciansListen, substitutions: allowSubstitutions, followMe, muted: [...mutedParts], solo: [...soloParts] });
+}
+
+/** The substitutions need the musicians, and the follower owns the harmony in Follow Me. */
+function showMusicians(): void {
+  musiciansBox.checked = musiciansListen;
+  substitutionsBox.checked = allowSubstitutions;
+  substitutionsBox.disabled = !musiciansListen || followMeMode;
+  $("substitutions-label").title = followMeMode
+    ? "In Follow Me the follower decides the chords, so the band has none to substitute."
+    : "Lets the band take another chord for a dominant when what you play agrees (a tritone substitution), where the genre allows it. Charted play only, and it needs the musicians listening. Off by default.";
+}
+showMusicians();
+musiciansBox.addEventListener("change", () => {
+  musiciansListen = musiciansBox.checked;
+  platform.settings.set(MUSICIANS_KEY, musiciansListen);
+  showMusicians();
+  // From the next bar; the engine records it where it lands.
+  syncEngineSettings();
+});
+substitutionsBox.addEventListener("change", () => {
+  allowSubstitutions = substitutionsBox.checked;
+  platform.settings.set(SUBSTITUTIONS_KEY, allowSubstitutions);
+  syncEngineSettings();
+});
+
 // ---------- brain (bandleader) ----------
 
 // ---------- follow my tempo (v0.3, opt-in) ----------
@@ -1097,19 +1144,23 @@ function playerNote(on: boolean, note: number, vel: number, audioTime?: number, 
     return;
   }
   if (!audio || !session || session.replay || (session.paused && on)) return;
-  const beat = session.transport.beatAt(audioTime ?? audio.currentTime);
-  session.recorder?.note(beat, note, on ? vel : 0);
+  const now = audio.currentTime;
+  const beat = session.transport.beatAt(audioTime ?? now);
+  // When the note reached the engine: now. A MIDI timestamp or an audio detection is back-dated to when it was played, so the band knows it
+  // a little later, and what the musicians may hear at the commit deadline is decided by that beat, in a replay as live.
+  const heard = Math.max(beat, session.transport.beatAt(now));
+  session.recorder?.note(beat, note, on ? vel : 0, heard);
   rhythm.note(beat, note, on ? vel : 0);
   fretboard.note(on, note, place);
   if (on) {
     held.get(note)?.();
     // Built-in sound off (playing through Ableton or another synth): the page doesn't sound the player either.
     if ($<HTMLInputElement>("builtin").checked && from === "midi") held.set(note, session.synth.liveNote(note, vel));
-    session.tracker.noteOn(beat, note, vel);
+    session.tracker.noteOn(beat, note, vel, heard);
   } else {
     held.get(note)?.();
     held.delete(note);
-    session.tracker.noteOff(beat, note);
+    session.tracker.noteOff(beat, note, heard);
   }
 }
 
@@ -1208,6 +1259,8 @@ function renderFollowStrip(st?: FollowStatus | null, cold?: { bpm: number; onset
 
 function setFollowMeMode(on: boolean): void {
   followMeMode = on;
+  showMusicians();
+  syncEngineSettings();
   const btn = $<HTMLButtonElement>("follow-me-btn");
   btn.setAttribute("aria-pressed", String(on));
   $("follow-strip").hidden = !on;
@@ -1416,9 +1469,14 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   const seed = (Math.random() * 0x7fffffff) | 0;
   const config = { loop: followInit ? true : $<HTMLInputElement>("loop").checked };
   const swing = pickedSwing();
-  const engine = replay
-    ? sessionEngine(replay, replay.controls)
-    : new Engine(c, { config, seed, genre, swing, countIn: c.countIn, band: startBand, personality, sensitivity });
+  // A recording is played back by the same stepper as the replay, the recap and the export: the musicians hear the
+  // recorded player and play from the file's records, and a seek leaves them where playing straight through would.
+  const player = replay ? new SessionPlayer(replay) : null;
+  // The musicians the player switched on in Studio play from the first bar; a switch while playing is a control.
+  const musicians = !replay && musiciansListen ? { version: MUSICIANS_VERSION } : undefined;
+  const engine = player ? player.engine : new Engine(c, { config, seed, genre, swing, countIn: c.countIn, band: startBand, personality, sensitivity, ...(musicians ? { musicians } : {}) });
+  // What the player holds (the substitutions in charted play, Stage) is the engine's from the first bar, so a replay has it as well.
+  if (!replay) syncEngineSettings(engine, !!followInit);
   const followCtrl = followInit ? new FollowMeController(genre.id, followInit.bpm) : null;
   if (followCtrl) {
     activeFollow = followCtrl;
@@ -1436,14 +1494,16 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   const { leader, remote, every } = replay ? { leader: null, remote: null, every: replay.every_bars } : makeLeader(c);
   const recorder = replay
     ? null
-    : new SessionRecorder({ chart: followChartRaw ?? chartRaw!, genre: genre.id, swing, band: startBand, seed, countIn: c.countIn, config, leader: leaderName(), everyBars: every, listening: listeningKey(listening), personality, sensitivity, input: audioIn.sessionInput() ?? undefined });
+    : new SessionRecorder({ chart: followChartRaw ?? chartRaw!, genre: genre.id, swing, band: startBand, seed, countIn: c.countIn, config, leader: leaderName(), everyBars: every, listening: listeningKey(listening), personality, sensitivity, ...(musicians ? { musicians } : {}), input: audioIn.sessionInput() ?? undefined });
   if (!replay) {
     audioIn.startTape();
     audioIn.setBand(synth.output);
     voice.setBand(synth.output);
   }
   if (recorder) lastJam = { recorder, engine };
-  const tracker = new NoteTracker();
+  const tracker = player ? player.tracker : new NoteTracker();
+  // The musicians hear the player through the tracker the conductor reads (live notes, the pretend player, a replay).
+  engine.listenTo(tracker);
   const sim = new SimPlayer(seed & 0xffff);
   const conductor = new Conductor(engine, leader, every, {
     onFeatures: (bar, f, notes) => {
@@ -1479,11 +1539,10 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   let heardBand = startBand;
   let heardGenre = replay?.genre;
   const seekBar = replay ? Math.max(0, Math.min(Math.max(0, replay.bars.length - 1), Math.floor(startBar))) : 0;
-  if (replay && seekBar > 0) {
-    // Deterministically fast-forward the engine to seekBar so band/genre/seed match 100%.
-    for (let k = 0; k < seekBar; k++) {
-      const skipped = engine.nextBar();
-      if (!skipped) break;
+  if (player && seekBar > 0) {
+    // Deterministically fast-forward the engine to seekBar so band/genre/seed match 100%, and the musicians remember
+    // and have heard what they would have playing straight through.
+    for (const skipped of player.fastForward(seekBar)) {
       if (skipped.band !== heardBand) heardBand = skipped.band;
       if (skipped.genre !== heardGenre) heardGenre = skipped.genre;
     }
@@ -1513,8 +1572,13 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
             if (n.start < startBeat || n.start >= startBeat + c.beatsPerBar) continue;
             // Notes heard from an instrument (audio input) were never sounded by the page; a replay doesn't either.
             if (replay.input?.kind !== "audio") transport.inject({ start: 0, dur: n.dur, note: n.note, vel: n.vel, part: "player" }, n.start);
-            scheduledNote(n.start, n);
+            // The band hears these through player.feed below; the rhythm section only shows them.
+            rhythm.note(n.start, n.note, n.vel);
+            rhythm.note(n.start + n.dur, n.note, 0);
           }
+          // What the band hears of the player is the recording's own events, with when each reached it (the musicians read
+          // only what had arrived by each bar's deadline, so giving them the bar early changes nothing).
+          player!.feed((beat) => beat < startBeat + c.beatsPerBar);
           return;
         }
         if (plan.kind === "count_in") return;
@@ -1562,12 +1626,13 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     const plan = committedPlans[k];
     fretboard.frame(c, plan, beat - k * c.beatsPerBar, committedPlans[k + 1], getGenre(plan?.genre ?? engine.genre.id).listening);
   };
-  // Chords heard from a guitar lean to the chart's chord (or Follow Me's live chord prior).
+  // Chords heard from a guitar lean to the chords the band performed (musicians' policies), else the chart's chord, or Follow Me's live chord prior.
   audioIn.chordPrior = (t) => {
-    if (followCtrl) return followCtrl.chordPrior();
     const beat = transport.beatAt(t);
     const k = Math.floor(beat / c.beatsPerBar);
     const plan = committedPlans[k];
+    if (plan?.slots) return chordView(c, plan, beat - k * c.beatsPerBar, committedPlans[k + 1]);
+    if (followCtrl) return followCtrl.chordPrior();
     return plan ? chordView(c, plan, beat - k * c.beatsPerBar, committedPlans[k + 1]) : null;
   };
   const ticker = new Ticker(() => {
@@ -1608,13 +1673,18 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     rhythm.play(plan, beat, now, audible, cur.synth.sounding("drums"));
     const hitLevels: Partial<Record<Part, number>> = {};
     for (const p of plan?.lineup ?? PARTS) hitLevels[p] = cur.hits.level(p, now);
-    if (plan) overlay.frame({
-      beatInBar,
-      bpb: c.beatsPerBar,
-      kind: plan.kind,
-      ...roomChords(c, plan, beatInBar, nextPlan, cur.follow?.status.nextChord),
-      hits: hitLevels,
-    });
+    if (plan) {
+      const shown = stageChords(c, plan, beatInBar, nextPlan, cur.follow?.status.nextChord);
+      overlay.frame({
+        beatInBar,
+        bpb: c.beatsPerBar,
+        kind: plan.kind,
+        currentChord: shown.current,
+        nextChord: plan.kind === "ending" ? null : shown.next,
+        anticipate: plan.kind === "ending" ? false : shown.anticipate,
+        hits: hitLevels,
+      });
+    }
     cur.rafId = requestAnimationFrame(rafFrame);
   };
   session.rafId = requestAnimationFrame(rafFrame);

@@ -2,6 +2,8 @@
 // micro-timing) draws from a generator seeded by the session seed plus where
 // we are in the song, so a recorded session replays note for note.
 
+import type { NoteEvent } from "./types";
+
 /** Small deterministic PRNG (mulberry32). Returns floats in [0, 1). */
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -27,6 +29,27 @@ export function hash(...parts: (string | number)[]): number {
     h = Math.imul(h, 0x01000193);
   }
   return h >>> 0;
+}
+
+/** A beat to a ten-thousandth, the grid a session file keeps every beat on: what the band hears and what a replay reads agree on it. */
+export const r4 = (x: number): number => Math.round(x * 1e4) / 1e4;
+
+/** A stable hash of a bar's notes (order-independent, rounded to 0.1 ms at 60 bpm). */
+export function barHash(events: NoteEvent[]): string {
+  const rows = events.map((e) => `${e.part}:${e.note}:${e.vel}:${r4(e.start)}:${r4(e.dur)}`).sort();
+  return hash(...rows).toString(16).padStart(8, "0");
+}
+
+/** Plain data as text with its keys in order: the same value reads the same however it was put together. */
+function canonical(x: unknown): string {
+  if (Array.isArray(x)) return `[${x.map(canonical).join(",")}]`;
+  if (x && typeof x === "object") return `{${Object.keys(x).sort().filter((k) => (x as Record<string, unknown>)[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonical((x as Record<string, unknown>)[k])}`).join(",")}}`;
+  return JSON.stringify(x) ?? "null";
+}
+
+/** A stable hash of plain data (a plan, a list of observations): keys in order, so it survives a trip through a file. */
+export function dataHash(x: unknown): string {
+  return hash(canonical(x)).toString(16).padStart(8, "0");
 }
 
 /** A generator for one decision, keyed by the session seed and a place in the song. */

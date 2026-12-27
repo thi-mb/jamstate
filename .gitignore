@@ -14,3 +14,6 @@ web/public/models/
 
 # npm run eval output
 web/eval-out/
+
+# npm run blind output (the listening page, its clips and key)
+web/blind-test/

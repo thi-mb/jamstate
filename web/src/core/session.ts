@@ -4,24 +4,30 @@
 // genre and swing switches) stamped with the bar it arrived in, and a
 // summary plus a hash of what the band played in each bar.
 //
-// Replay has two modes:
+// Replay has three modes:
 // - exact: feed the recorded changes back in; the band must play the same
 //   notes (same hashes). This is the regression check for groove changes.
+//   The musicians play from the commit records the file keeps (v0.7.1), so
+//   the bars stay the same whatever their policies would say now.
 // - with a leader: feed only the player's notes (and the player's own
 //   buttons) and let a leader decide again, for scoring leaders (v0.3).
+// - compared: the same recording run again under other musicians' settings (a
+//   policy version, substitutions), the records standing aside, with the bars
+//   that came out differently listed (v0.7.1).
 // Format: ADR-0014.
 
 import { bandJSON, defaultBand, parseBand, type Band, type BandJSON } from "./band";
 import { loadChart, type ChartJSON } from "./chart";
 import { Conductor, type Leader, type LeaderReply } from "./conductor";
+import { checkCommits, COMMITS_FORMAT, commitsByBar, toSessionCommit, type SessionCommit, type SessionCommits } from "./commits";
 import { Engine, type BarPlan, type Control, type GovernorConfig } from "./engine";
 import { NoteTracker } from "./features";
 import { getGenre } from "./genres";
 import type { Personality } from "./leading";
 import { NO_LISTENING, parseListening } from "./listening";
 import type { Calibration } from "./audio/listener";
-import { hash } from "./rand";
-import { V01_PARTS, type NoteEvent } from "./types";
+import { barHash, r4 } from "./rand";
+import { V01_PARTS } from "./types";
 
 export const SESSION_FORMAT = "jamstate-session/0.1";
 
@@ -32,6 +38,9 @@ export interface SessionBar {
   section: string;
   bar_in_section: number;
   chords: string[];
+  /** The chords the band played when it agreed on something other than the written ones (v0.7.1), and why; left out otherwise. */
+  performed?: string[];
+  reason?: string;
   intensity: number;
   level: number;
   feel: string;
@@ -44,8 +53,25 @@ export interface SessionBar {
   hash: string;
 }
 
-/** [beat, note, velocity]; velocity 0 is a note off. Beats count from the start of bar 0 (the count-in, if any). */
-export type PlayerEvent = [number, number, number];
+/**
+ * [beat, note, velocity, availableBeat?]; velocity 0 is a note off. Beats count
+ * from the start of bar 0 (the count-in, if any). The fourth is the beat the
+ * event reached the band, when that was later than the event itself (a late
+ * pitch estimate from the audio input, a MIDI message that took a moment): it
+ * is left out when the event was available as it happened, and in every file
+ * from before v0.7.1.
+ */
+export type PlayerEvent = [beat: number, note: number, vel: number, available?: number];
+
+/** The beat a recorded player event became available to the band: its own, unless the file says later. */
+export const availableOf = (e: PlayerEvent): number => Math.max(e[0], e[3] ?? e[0]);
+
+/** Hand a recorded player event to a tracker the way the page did live, with the beat it was heard. */
+export function playTo(tracker: NoteTracker, e: PlayerEvent): void {
+  const [beat, note, vel] = e;
+  if (vel > 0) tracker.noteOn(beat, note, vel, availableOf(e));
+  else tracker.noteOff(beat, note, availableOf(e));
+}
 
 /** How the player played (v0.5). Missing in older files: MIDI or the computer keys. */
 export interface SessionInput {
@@ -97,6 +123,18 @@ export interface SessionFile {
   personality?: Personality;
   /** How much the player's energy counted at the start (v0.7); changes are in the controls. Missing: 1. */
   sensitivity?: number;
+  /**
+   * Musician policies (v0.7.1), playing from the first bar: the policy version.
+   * A later switch is a "musicians" control and lands on the bar after its `at`.
+   * Missing (every older file): the v0.7 generators.
+   */
+  musicians?: { version: number };
+  /**
+   * What each bar the musicians played decided (v0.7.1): the commit records
+   * (commits.ts). Missing in every file from before, and when the musicians
+   * never played: such a file is replayed from the player's notes alone.
+   */
+  commits?: SessionCommits;
   /** How the player played (v0.5); missing: MIDI or keys. */
   input?: SessionInput;
   /** The player's rating of a blind-test jam (see brain/blind.ts). */
@@ -119,16 +157,21 @@ export interface SessionSetup {
   personality?: Personality;
   /** How much the player's energy counts at the start (v0.7); 1 when left out. */
   sensitivity?: number;
+  /** Musician policies from the first bar (v0.7.1). */
+  musicians?: { version: number };
   /** Audio input (v0.5). */
   input?: SessionInput;
 }
 
-const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
 
-/** A stable hash of a bar's notes (order-independent, rounded to 0.1 ms at 60 bpm). */
-export function barHash(events: NoteEvent[]): string {
-  const rows = events.map((e) => `${e.part}:${e.note}:${e.vel}:${r4(e.start)}:${r4(e.dur)}`).sort();
-  return hash(...rows).toString(16).padStart(8, "0");
+export { barHash };
+
+/** What the band did with the written harmony in a bar, for the summaries: only when it did something. */
+export function harmonyNote(plan: BarPlan): { performed?: string[]; reason?: string } {
+  const did = plan.commit?.plan.harmony?.length;
+  if (!did || !plan.slots) return {};
+  const reason = plan.commit!.plan.reason;
+  return { performed: plan.slots.map((s) => s.chord), ...(reason ? { reason } : {}) };
 }
 
 export function summarizeBar(plan: BarPlan): SessionBar {
@@ -138,6 +181,7 @@ export function summarizeBar(plan: BarPlan): SessionBar {
     section: plan.section,
     bar_in_section: plan.barInSection,
     chords: plan.chords,
+    ...harmonyNote(plan),
     intensity: Math.round(plan.intensity * 1000) / 1000,
     level: plan.level,
     feel: plan.feel,
@@ -154,6 +198,7 @@ export function summarizeBar(plan: BarPlan): SessionBar {
 export class SessionRecorder {
   private player: PlayerEvent[] = [];
   private bars: SessionBar[] = [];
+  private commits: SessionCommit[] = [];
   private listeningLog: { at: number; groups: string }[] = [];
   readonly created = new Date().toISOString();
 
@@ -166,12 +211,16 @@ export class SessionRecorder {
     this.listeningLog.push({ at, groups });
   }
 
-  note(beat: number, note: number, vel: number): void {
-    this.player.push([r4(beat), note, vel]);
+  /** `available`: the beat the note reached the band, when later than `beat`. */
+  note(beat: number, note: number, vel: number, available?: number): void {
+    const at = r4(beat);
+    const heard = available === undefined ? at : r4(available);
+    this.player.push(heard > at ? [at, note, vel, heard] : [at, note, vel]);
   }
 
   bar(plan: BarPlan): void {
     this.bars.push(summarizeBar(plan));
+    if (plan.commit) this.commits.push(toSessionCommit(plan.commit));
   }
 
   private audio: SessionInput["audio"] | undefined;
@@ -206,6 +255,8 @@ export class SessionRecorder {
       ...(this.listeningLog.length ? { listening: [...this.listeningLog] } : {}),
       ...(s.personality ? { personality: s.personality } : {}),
       ...(s.sensitivity !== undefined && s.sensitivity !== 1 ? { sensitivity: s.sensitivity } : {}),
+      ...(s.musicians ? { musicians: s.musicians } : {}),
+      ...(this.commits.length ? { commits: { format: COMMITS_FORMAT, bars: [...this.commits] } } : {}),
       ...(s.input ? { input: this.audio ? { ...s.input, audio: this.audio } : s.input } : {}),
     };
   }
@@ -216,6 +267,7 @@ export function checkSession(raw: unknown): SessionFile {
   const f = raw as SessionFile;
   if (!f || typeof f !== "object" || f.format !== SESSION_FORMAT) throw new Error(`not a ${SESSION_FORMAT} file`);
   for (const k of ["chart", "player", "controls", "bars"] as const) if (!f[k]) throw new Error(`session has no ${k}`);
+  checkCommits(f.commits);
   return f;
 }
 
@@ -228,8 +280,20 @@ export function sessionBand(f: SessionFile): Band {
   return band;
 }
 
+/** How a recording is played again: as it was played, or with the musicians run again under other settings. */
+export interface SessionPlay {
+  /** Play the file's commit records back, so every bar sounds as it did (the default); false: ask the musicians' policies again. */
+  records?: boolean;
+  /** Run the band again under other musicians' settings: a policy version, or false for the v0.7 generators. The recorded switches stand aside. */
+  musicians?: number | false;
+  /** The same for chord substitutions. */
+  substitutions?: boolean;
+}
+
 /** Build an engine set up like the recorded one. `controls` are replayed at their bars. */
-export function sessionEngine(f: SessionFile, controls: Control[]): Engine {
+export function sessionEngine(f: SessionFile, controls: Control[], play: SessionPlay = {}): Engine {
+  const musicians = play.musicians === undefined ? f.musicians : play.musicians === false ? undefined : { version: play.musicians };
+  const script = controls.filter((c) => !(play.musicians !== undefined && c.kind === "musicians") && !(play.substitutions !== undefined && c.kind === "substitutions"));
   return new Engine(loadChart(f.chart), {
     seed: f.seed,
     genre: getGenre(f.genre),
@@ -238,17 +302,97 @@ export function sessionEngine(f: SessionFile, controls: Control[]): Engine {
     countIn: f.count_in,
     // Files from before v0.3 don't say: they were played with the chart always nudging.
     config: { holdFreshTarget: false, ...f.config },
-    script: controls,
+    script,
     personality: f.personality,
     sensitivity: f.sensitivity,
+    musicians,
+    substitutions: play.substitutions,
+    commits: play.records === false || !f.commits ? undefined : commitsByBar(f.commits),
   });
 }
+
+/**
+ * A recording stepped bar by bar the way the band met it live, for whoever
+ * wants its bars offline (the replay, the recap, an export, a render, the page
+ * seeking into a recording). The musicians hear what the player had played by
+ * each bar's commit deadline, with the beat each note reached them: the
+ * recording stands in for the player, and its notes are given early, which the
+ * hearing's own gating makes no different from live.
+ */
+export class SessionPlayer {
+  readonly engine: Engine;
+  /** The recorded player, as far as it has been fed. The musicians hear it; so can whoever else reads a tracker. */
+  readonly tracker = new NoteTracker();
+  private fed = 0;
+  private readonly hears: boolean;
+  /**
+   * The player's notes by the beat they began (stable, so a note's on and off keep their order). The recorder writes them that way, but
+   * a merged or edited file can hold them in any order, and feeding stops at the first note past a bar's cutoff.
+   */
+  private readonly events: PlayerEvent[];
+
+  constructor(readonly file: SessionFile, controls: Control[] = file.controls, play: SessionPlay = {}) {
+    this.engine = sessionEngine(file, controls, play);
+    this.events = file.player.some((e, i) => i > 0 && e[0] < file.player[i - 1][0]) ? file.player.map((e, i) => ({ e, i })).sort((a, b) => a.e[0] - b.e[0] || a.i - b.i).map(({ e }) => e) : file.player;
+    this.hears = play.musicians === undefined ? !!file.musicians || controls.some((c) => c.kind === "musicians" && c.on) : play.musicians !== false;
+    // A session without musicians feeds only what its reader asks for.
+    if (this.hears) this.engine.listenTo(this.tracker);
+  }
+
+  /** Hand the tracker the recorded player's notes while `until(beat)` holds. */
+  feed(until: (beat: number) => boolean): void {
+    const events = this.events;
+    for (; this.fed < events.length && until(events[this.fed][0]); this.fed++) playTo(this.tracker, events[this.fed]);
+  }
+
+  /** Prepare the next bar: the musicians hear what the player had played by its commit deadline first. */
+  nextBar(): BarPlan | null {
+    if (this.hears) {
+      const cutoff = this.engine.cutoffFor(this.engine.upcomingBar);
+      this.feed((beat) => beat <= cutoff);
+    }
+    return this.engine.nextBar();
+  }
+
+  /**
+   * Play through the first `bars` bars without anyone listening in, as when
+   * the page seeks into a recording: the engine, the band's memory and what the
+   * musicians have heard are where they would be playing straight through. The
+   * player's notes before the seek are in the tracker.
+   */
+  fastForward(bars: number): BarPlan[] {
+    const plans: BarPlan[] = [];
+    for (let k = 0; k < bars; k++) {
+      const p = this.nextBar();
+      if (!p) break;
+      plans.push(p);
+    }
+    const end = bars * this.engine.chart.beatsPerBar;
+    this.feed((beat) => beat < end);
+    return plans;
+  }
+}
+
+/** A bar that came out differently when a recording was run again under other settings. */
+export interface BarDifference {
+  bar: number;
+  /** The notes differ. */
+  notes: boolean;
+  /** What the roles did differs (the plan's hash), whether or not a note changed. Missing when the recording has no record of the bar to compare. */
+  plan?: boolean;
+  was: { hash: string; planHash?: string; played?: string; reason?: string };
+  now: { hash: string; planHash?: string; played?: string; reason?: string };
+}
+
+const playedOf = (p: Partial<Record<string, string>> | undefined) => (p ? Object.entries(p).map(([r, a]) => `${r}:${a}`).join(" ") : undefined);
 
 export interface ReplayResult {
   bars: SessionBar[];
   plans: BarPlan[];
   /** Bars whose notes differ from the recording (exact mode only). */
   mismatches: { bar: number; expected: string; got: string }[];
+  /** Bars that came out differently under the settings it was compared with (compared mode only). */
+  differences: BarDifference[];
   /** Leader turns taken (leader mode only). */
   decisions: number;
 }
@@ -264,11 +408,13 @@ export const PLAYER_SOURCES = new Set(["you", "cue"]);
  * lands on the next bar not yet committed (one bar later than the rule
  * leader live, about the same as the LLM).
  */
-export async function replaySession(f: SessionFile, opts: { leader?: Leader; everyBars?: number; bars?: number } = {}): Promise<ReplayResult> {
+export async function replaySession(f: SessionFile, opts: { leader?: Leader; everyBars?: number; bars?: number; compare?: Omit<SessionPlay, "records"> } = {}): Promise<ReplayResult> {
   const total = opts.bars ?? f.bars.length;
-  const exact = !opts.leader;
-  const controls = exact ? f.controls : f.controls.filter((c) => c.kind !== "moves" || PLAYER_SOURCES.has(c.source));
-  const engine = sessionEngine(f, controls);
+  const exact = !opts.leader && !opts.compare;
+  const controls = opts.leader ? f.controls.filter((c) => c.kind !== "moves" || PLAYER_SOURCES.has(c.source)) : f.controls;
+  // Played back exactly, the musicians play from the file's records; run again, under a leader or other settings, they are asked.
+  const player = new SessionPlayer(f, controls, exact ? {} : { ...opts.compare, records: false });
+  const { engine, tracker } = player;
   const bpb = engine.chart.beatsPerBar;
   const plans: BarPlan[] = [];
   let decisions = 0;
@@ -287,11 +433,10 @@ export async function replaySession(f: SessionFile, opts: { leader?: Leader; eve
   conductor.listening = { ...NO_LISTENING };
   const listening = f.listening ?? [];
   let li = 0;
-  const tracker = new NoteTracker();
-  let pi = 0;
+  const feed = (until: (beat: number) => boolean) => player.feed(until);
   const commit = () => {
     if (plans.length >= total) return;
-    const p = engine.nextBar();
+    const p = player.nextBar();
     if (p) plans.push(p);
   };
 
@@ -300,11 +445,7 @@ export async function replaySession(f: SessionFile, opts: { leader?: Leader; eve
   commit();
   for (let k = 0; k < plans.length; k++) {
     const end = (k + 1) * bpb;
-    for (; pi < f.player.length && f.player[pi][0] < end; pi++) {
-      const [beat, note, vel] = f.player[pi];
-      if (vel > 0) tracker.noteOn(beat, note, vel);
-      else tracker.noteOff(beat, note);
-    }
+    feed((beat) => beat < end);
     // Listening changes made while this bar played (stamped with the bar before).
     for (; li < listening.length && listening[li].at < plans[k].bar; li++) conductor.listening = parseListening(listening[li].groups);
     conductor.barFinished(plans[k], tracker.bar(k * bpb, bpb));
@@ -320,5 +461,24 @@ export async function replaySession(f: SessionFile, opts: { leader?: Leader; eve
   const mismatches = exact
     ? bars.flatMap((b, i) => (f.bars[i] && f.bars[i].hash !== b.hash ? [{ bar: b.bar, expected: f.bars[i].hash, got: b.hash }] : []))
     : [];
-  return { bars, plans, mismatches, decisions };
+  const was = new Map((f.commits?.bars ?? []).map((c) => [c.bar, c]));
+  const differences: BarDifference[] = opts.compare
+    ? bars.flatMap((b, i): BarDifference[] => {
+        const before = f.bars[i];
+        if (!before) return [];
+        const recorded = was.get(b.bar);
+        const now = plans[i].commit;
+        const notes = before.hash !== b.hash;
+        const plan = recorded && now ? recorded.planHash !== now.planHash : undefined;
+        if (!notes && !plan) return [];
+        return [
+          {
+            bar: b.bar, notes, ...(plan !== undefined ? { plan } : {}),
+            was: { hash: before.hash, ...(recorded ? { planHash: recorded.planHash, played: playedOf(recorded.played) } : {}), ...(before.reason ? { reason: before.reason } : {}) },
+            now: { hash: b.hash, ...(now ? { planHash: now.planHash, played: playedOf(now.played) } : {}), ...(b.reason ? { reason: b.reason } : {}) },
+          },
+        ];
+      })
+    : [];
+  return { bars, plans, mismatches, differences, decisions };
 }

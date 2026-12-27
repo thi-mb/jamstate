@@ -227,6 +227,41 @@ leaves the level more than 0.1 from `follow.level`, a `set_intensity` to it is
 added; a busy player keeps every part. Not while trading or breathing. The
 rule leader and Jev don't need it.
 
+### The musicians below the leader (v0.7.1)
+
+With **Musicians listen to each other** on, each instrument decides its own
+bar ([ADR-0027](decisions/0027-musician-policies.md)). That is below the
+leader, not part of it. The brain's contract does not change: the same
+request, the same moves, the same governor, and no field in the request says
+what a musician did.
+
+| | Decides | How often |
+|---|---|---|
+| The bandleader | Where the phrase is going: level, layers, feel, stingers, form | Every phrase (2 to 4 bars), advisory, may be late or absent |
+| The governor and the player | What lands, and when: lockouts, cues, trading turns, loop locks, the Stage mix | Every bar boundary |
+| The musicians | How each instrument plays one bar: attacks, voicing, a rest, a catch, who takes the one short reply, which chord the band performs | Every bar, at the commit deadline |
+
+Who wins. The player's cues, trading turns and Stage mix, and the governor's
+lockouts, are settled first; the musicians work inside them. A drums/perc
+break takes out both roles, their pending accents and the drummer's declared
+fills. A trade reserves its solo window. A leader move that adds or drops a
+layer decides who is in the bar; a musician's rest is local to its part and
+does not drop the layer. A musician can't issue a move or a cue, and a leader
+can't ask for a particular attack.
+
+What the leader hears of them. The listening signals (v0.3) compare the
+player's notes with the chord the band *performed*, which is the written one
+unless the band agreed on another. A player who plays D♭7 with a band that
+played D♭7 reads as inside, not outside. In Follow Me the follower owns the
+chords and the musicians play within them. Nothing else about the summary
+changes. The musicians play under any leader, rules or a model.
+
+Timing. The leader's moves land on the arranger and go into the next bar's
+snapshot. A move that arrives after the commit deadline waits for the next
+bar, as before. The musicians read the player up to the cutoff, a beat and a
+lookahead before the bar they are preparing, so they react a bar sooner than
+the conductor's summary, which is read when a bar ends.
+
 ## Jev (decision model)
 
 Jev answers typed questions instead of writing text

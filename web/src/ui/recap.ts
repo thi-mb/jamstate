@@ -4,6 +4,7 @@
 
 import { buildRecap, type RecapBar, type RecapData, type RecapMove } from "../core/recap";
 import { isBlind } from "../core/brain";
+import { describeChords, rolesLine } from "../core/shown";
 import type { SessionFile } from "../core/session";
 import { PLAYER_SOURCES } from "../core/session";
 
@@ -327,7 +328,11 @@ export class RecapView {
       return;
     }
     const blind = this.data ? isBlind(this.data.leader) : false;
-    const head = `Bar ${b.bar + 1} · ${b.kind === "count_in" ? "count-in" : b.section} · ${b.chords.join(" ") || "–"} · band ${Math.round(b.intensity * 100)}% · you ${Math.round(b.playerEnergy * 100)}% (${b.playerNotes} note${b.playerNotes === 1 ? "" : "s"})`;
+    // The chords the band performed, with the written ones beside them when they differ, and why (v0.7.1).
+    const shown = describeChords(b.performed ?? b.chords, b.performed ? b.chords : null);
+    const chordText = (shown.chords.join(" ") || "–") + (shown.written ? ` (written ${shown.written.join(" ")})` : "");
+    const band = [b.reason, b.reason ? "" : rolesLine(b.roles ?? {})].filter(Boolean).join(" · ");
+    const head = `Bar ${b.bar + 1} · ${b.kind === "count_in" ? "count-in" : b.section} · ${chordText} · band ${Math.round(b.intensity * 100)}% · you ${Math.round(b.playerEnergy * 100)}% (${b.playerNotes} note${b.playerNotes === 1 ? "" : "s"})${band ? ` · ${band}` : ""}`;
     const moveDesc = moves.length
       ? " — " +
         moves
