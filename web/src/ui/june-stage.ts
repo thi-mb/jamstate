@@ -3,7 +3,8 @@ import { follow, solveElbow } from "./motion";
 import type { Reaction } from "./band-chemistry";
 import type { BarPlan } from "../core/engine";
 import { musicianHand } from "./musician-hand";
-import { contacts, paint } from "./june-kit";
+import { contacts } from "./june-kit";
+import { paint } from "./musician-material";
 import { ease } from "./june-expression";
 import { JuneScore, type Hand, type Voice } from "./june-score";
 
@@ -256,6 +257,7 @@ export function rig(model: T.Group, handTemplate: T.Group) {
     smileAtPlayer = follow();
   const turn = follow(19),
     toKeys = follow(19),
+    toGuitar = follow(19),
     approval = follow(27);
   let previousScore: JuneScore | undefined;
   let previousTime = 0;
@@ -266,6 +268,7 @@ export function rig(model: T.Group, handTemplate: T.Group) {
     const playing = !!plan;
     const partner = turn(reaction?.look ?? 0, dt);
     const across = toKeys(reaction?.target === "chords" ? reaction.look : 0, dt);
+    const towardGuitar = toGuitar(reaction?.target === "guitar" ? reaction.look : 0, dt);
     const replyNod = approval(reaction?.nod ?? 0, dt);
     const attention = gaze(Math.max(plan?.kind === "count_in" ? 1 : 0, face.cue, face.listen, face.reply), dt);
     face.groove = groove(face.groove, dt);
@@ -292,19 +295,19 @@ export function rig(model: T.Group, handTemplate: T.Group) {
     body.position.y += 0.022 * breath - 0.041 * down + 0.035 * face.release;
     body.rotation.set(
       0.057 * down + 0.04 * lean - 0.044 * face.groove,
-      -0.061 * sway + 0.08 * partner,
+      -0.061 * sway + 0.08 * (partner - 2 * towardGuitar),
       0.037 * sway + 0.023 * pulse + 0.022 * face.groove,
     );
-    // Look up at Dom or farther across the room at seated Miko. Let
+    // Toshi sits left of the kit. Dom and Miko are to the right. Let
     // the cue replace the usual nod on the downbeat.
     const nod = 0.154 * down + 0.094 * lean - 0.135 * face.groove;
     const tilt = 0.081 + (0.09 * sway + 0.054 * Math.sin(phase / 2) * energy) * (1 - attention)
       + 0.13 * attention - 0.15 * face.groove + 0.07 * grin;
     const towardPartner = (base: number, looking: number) => T.MathUtils.lerp(base, looking, partner);
     neck.rotation.set(
-      towardPartner(0.065 + nod * (1 - 0.73 * attention) - 0.245 * attention - 0.08 * face.release, -0.46) + 0.32 * across + 0.22 * replyNod,
-      towardPartner(-0.19 + 0.24 * sway * (1 - attention) - 0.16 * face.fill + 0.11 * face.groove, 0.55) + 0.32 * across,
-      towardPartner(tilt, 0.32) - 0.17 * across,
+      towardPartner(0.065 + nod * (1 - 0.73 * attention) - 0.245 * attention - 0.08 * face.release, -0.46) + 0.32 * across + 0.16 * towardGuitar + 0.22 * replyNod,
+      towardPartner(-0.19 + 0.24 * sway * (1 - attention) - 0.16 * face.fill + 0.11 * face.groove, 0.55) + 0.32 * across - 1.17 * towardGuitar,
+      towardPartner(tilt, 0.32) - 0.17 * across - 0.52 * towardGuitar,
     );
     hair.rotation.x = -0.042 * pulse + 0.055 * face.accent;
     const blink = playing ? 1 - ease(Math.abs((now % 3.71) - 1.8) / 0.112) : 0;
