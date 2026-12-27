@@ -32,6 +32,8 @@ import type { SessionMeta, SessionStore } from "./core/platform";
 import { ServerSessionStore, webPlatform } from "./platform/web";
 import { renderSession } from "./render";
 import { attachKeyboard } from "./ui/keyboard";
+import type { CameraMode } from "./ui/stage-camera";
+import { roomChords, setupRoom, showRecord } from "./ui/listening-room";
 import { RhythmSection } from "./ui/rhythm-section";
 import { Overlay } from "./ui/overlay";
 import { FretboardView } from "./ui/fretboard";
@@ -53,6 +55,14 @@ let audio: AudioContext | null = null;
 const getAudio = () => (audio ??= new AudioContext({ latencyHint: "interactive" }));
 const platform = webPlatform(getAudio);
 const drawer = new StudioDrawer(platform.settings);
+
+const cameraKey = "jamstate.camera";
+const savedCamera = platform.settings.get<CameraMode>(cameraKey);
+rhythm.cameraMode = savedCamera === "fixed" || savedCamera === "cinematic" ? savedCamera : "flow";
+const room = setupRoom(rhythm.cameraMode, mode => {
+  rhythm.cameraMode = mode;
+  platform.settings.set(cameraKey, mode);
+});
 
 // ---------- stage mute / solo / volume (v0.6) ----------
 
@@ -89,25 +99,25 @@ overlay.musicianCb = {
     else soloParts.add(p);
     syncMuteSolo();
   },
-  onVolume: (p, vol) => {
+  onVolume: (p, vol, commit) => {
     session?.synth.setVolume(p, vol);
+    if (session?.replay) return;
     // Keep the matching Studio fader in sync.
     const row = $("band-parts").querySelector<HTMLElement>(`.band-part[data-part="${p}"]`);
     const slider = row?.querySelector<HTMLInputElement>("input[type=range]");
-    if (slider) slider.value = String(vol);
+    if (slider) {
+      slider.value = String(vol);
+      if (commit) slider.dispatchEvent(new Event("change"));
+    }
   },
 };
 
 function updateSongPill(): void {
-  const el = document.getElementById("pill-song");
-  if (!el) return;
-  if (followMeMode && !session?.replay) {
-    const bpm = session?.engine.chart.bpm ?? (FOLLOW_DEFAULT_BPM[pickedGenre().id] ?? 110);
-    el.textContent = `Follow Me · ${pickedGenre().name}${session?.follow ? ` · ${bpm} bpm` : ""}`;
-    return;
-  }
-  if (!chart) return;
-  el.textContent = `${chart.title} · ${pickedGenre().name} · ${chart.bpm} bpm`;
+  const playing = session?.engine.chart ?? chart;
+  const free = followMeMode && !session?.replay;
+  if (free) showRecord("Follow Me", session?.engine.chart.bpm ?? FOLLOW_DEFAULT_BPM[pickedGenre().id] ?? 110);
+  else if (playing) showRecord(playing.title, playing.bpm, playing.key);
+  if (!session) overlay.preview(free ? undefined : chart ?? undefined);
 }
 
 function updateInputPill(): void {
@@ -208,6 +218,8 @@ let coldListen: ColdListen | null = null;
 let playInHook: ((on: boolean, note: number, vel: number, audioTime: number, from: "midi" | "audio") => void) | null = null;
 
 interface Session {
+  paused: boolean;
+  restart: () => void;
   engine: Engine;
   transport: Transport;
   conductor: Conductor;
@@ -235,6 +247,7 @@ function useChart(raw: unknown, source: string, savedId?: string): boolean {
     $("chart-errors").textContent = e instanceof ChartError ? e.errors.join("\n") : String(e);
     return false;
   }
+  if (session || coldListen) stop();
   activeSavedId = savedId;
   $("delete-saved-song").hidden = !savedId;
   chartRaw = raw as ChartJSON;
@@ -246,7 +259,7 @@ function useChart(raw: unknown, source: string, savedId?: string): boolean {
   $("chart-info").textContent = `${source}: ${chart.bpm} bpm, ${chart.beatsPerBar}/4${chart.key ? `, ${chart.key}` : ""}, ${getGenre(chart.genre).name.toLowerCase()}, ${bars} bars`;
   overlay.setForm(chart.form, sectionBarsOf(chart));
   overlay.chartBpm = chart.bpm;
-  overlay.reset(chart.title);
+  overlay.reset();
   updateSongPill();
   buildManualMoves();
   return true;
@@ -1083,7 +1096,7 @@ function playerNote(on: boolean, note: number, vel: number, audioTime?: number, 
     onColdNote(on, note, vel, audioTime ?? (audio ? audio.currentTime : 0), from);
     return;
   }
-  if (!audio || !session || session.replay) return;
+  if (!audio || !session || session.replay || (session.paused && on)) return;
   const beat = session.transport.beatAt(audioTime ?? audio.currentTime);
   session.recorder?.note(beat, note, on ? vel : 0);
   rhythm.note(beat, note, on ? vel : 0);
@@ -1298,12 +1311,13 @@ async function startColdListen(): Promise<void> {
   };
   coldListen = cl;
   setRunning(true);
-  overlay.reset("Follow Me — listening…");
+  overlay.reset();
+  $("section").textContent = "Listening";
   renderFollowStrip(null, { bpm: defaultBpm, onsets: 0, confidence: 0 });
 }
 
 $("follow-me-btn").onclick = () => {
-  if (session && !session.replay) stop();
+  if (coldListen || (session && !session.replay)) stop();
   setFollowMeMode(!followMeMode);
 };
 $("follow-dropin-btn").onclick = () => finishColdListen(true);
@@ -1349,39 +1363,8 @@ function makeSink(ctx: AudioContext, synth: Synth): { sink: Sink; midiSink: Midi
   return { sink: new MultiSink(sinks), midiSink, hits };
 }
 
-/** Next chord preview for Stage: next slot in this bar, else first chord of the next committed bar. */
-function upcomingChord(c: Chart, plan: BarPlan | undefined, beatInBar: number, nextPlan: BarPlan | undefined): { next: string | null; anticipate: boolean } {
-  if (!plan) return { next: null, anticipate: false };
-  if (plan.liveHarmony) {
-    const nxt = nextPlan?.chords[0] ?? session?.follow?.status.nextChord ?? plan.chords[0] ?? null;
-    return { next: nxt, anticipate: c.beatsPerBar - beatInBar <= 1 };
-  }
-  if (plan.kind === "count_in") {
-    const first = nextPlan?.chords[0] ?? c.sections.get(c.form[0])?.barChords(0)[0]?.chord.symbol ?? null;
-    return { next: first, anticipate: c.beatsPerBar - beatInBar <= 1 };
-  }
-  const slots = c.sections.get(plan.section)?.barChords(plan.barInSection) ?? [];
-  const idx = slots.findIndex((s) => beatInBar >= s.start - 1e-6 && beatInBar < s.start + s.dur - 1e-6);
-  if (idx >= 0 && idx + 1 < slots.length) {
-    const nxt = slots[idx + 1];
-    return { next: nxt.chord.symbol, anticipate: nxt.start - beatInBar <= 1 };
-  }
-  if (nextPlan && nextPlan.chords.length) {
-    return { next: nextPlan.chords[0], anticipate: c.beatsPerBar - beatInBar <= 1 };
-  }
-  // Look ahead to the next bar in the chart before bar N+1 commits.
-  const sec = c.sections.get(plan.section);
-  if (sec && plan.barInSection + 1 < sec.bars) {
-    const nxt = sec.barChords(plan.barInSection + 1)[0]?.chord.symbol ?? null;
-    return { next: nxt, anticipate: c.beatsPerBar - beatInBar <= 1 };
-  }
-  const nextPos = plan.formPos + 1 < c.form.length ? plan.formPos + 1 : 0;
-  const nextSec = c.sections.get(c.form[nextPos]);
-  return { next: nextSec?.barChords(0)[0]?.chord.symbol ?? null, anticipate: c.beatsPerBar - beatInBar <= 1 };
-}
-
 function setRunning(running: boolean): void {
-  $<HTMLButtonElement>("start").disabled = running;
+  room.transport(running, !!session?.paused, !!coldListen);
   $<HTMLButtonElement>("stop").disabled = !running;
   $<HTMLButtonElement>("end-song").disabled = !running || !!session?.replay || !!coldListen;
   $<HTMLButtonElement>("session-play").disabled = running || !replayFile;
@@ -1514,7 +1497,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     {
       onCommit: (plan, startBeat) => {
         committedPlans[Math.round(startBeat / c.beatsPerBar)] = plan;
-        rhythm.commit(plan, startBeat, c.beatsPerBar, (start) => transport.timeAt(startBeat + start));
+        rhythm.commit(plan, startBeat, c.beatsPerBar, (start) => transport.timeAt(startBeat + start), c.phraseBars);
         recorder?.bar(plan);
         updateSessionStatus();
         if (replay) {
@@ -1588,13 +1571,14 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     return plan ? chordView(c, plan, beat - k * c.beatsPerBar, committedPlans[k + 1]) : null;
   };
   const ticker = new Ticker(() => {
+    if (session?.paused) return;
     transport.tick();
     drawFretboard();
   });
-  session = { engine, transport, conductor, ticker, tracker, synth, midiSink, hits, rafId: 0, remote, recorder, replay: !!replay, follow: followCtrl };
+  session = { paused: false, restart: () => void start(replay), engine, transport, conductor, ticker, tracker, synth, midiSink, hits, rafId: 0, remote, recorder, replay: !!replay, follow: followCtrl };
   syncMuteSolo();
   overlay.chartBpm = c.bpm;
-  overlay.reset(replay ? `Replay: ${replay.title}` : c.title);
+  overlay.reset();
   playerDebug.reset();
   playerDebug.sensitivity = engine.sensitivity;
   overlay.setForm(c.form, sectionBarsOf(c));
@@ -1611,6 +1595,10 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   const rafFrame = () => {
     const cur = session;
     if (!cur) return;
+    if (cur.paused) {
+      cur.rafId = requestAnimationFrame(rafFrame);
+      return;
+    }
     const now = ctx.currentTime;
     const beat = cur.transport.beatAt(now);
     const k = Math.floor(beat / c.beatsPerBar);
@@ -1618,16 +1606,13 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     const nextPlan = committedPlans[k + 1];
     const beatInBar = Math.max(0, beat - k * c.beatsPerBar);
     rhythm.play(plan, beat, now, audible, cur.synth.sounding("drums"));
-    const { next, anticipate } = upcomingChord(c, plan, beatInBar, nextPlan);
     const hitLevels: Partial<Record<Part, number>> = {};
     for (const p of plan?.lineup ?? PARTS) hitLevels[p] = cur.hits.level(p, now);
-    overlay.frame({
+    if (plan) overlay.frame({
       beatInBar,
       bpb: c.beatsPerBar,
-      kind: plan?.kind ?? "play",
-      currentChord: plan?.chords[0] ?? null,
-      nextChord: next,
-      anticipate,
+      kind: plan.kind,
+      ...roomChords(c, plan, beatInBar, nextPlan, cur.follow?.status.nextChord),
       hits: hitLevels,
     });
     cur.rafId = requestAnimationFrame(rafFrame);
@@ -1636,11 +1621,13 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
 }
 
 function stop(): void {
+  ++starting;
+  if (session?.paused) void audio?.resume();
   rhythm.rest();
   if (coldListen) {
     cancelColdListen();
     setRunning(false);
-    overlay.reset(chart?.title ?? "Follow Me");
+    overlay.reset();
     return;
   }
   if (!session) return;
@@ -1686,7 +1673,27 @@ function stop(): void {
   }
 }
 
-$("start").onclick = () => void start();
+// Freeze the clock shared by the transport, samples and stage. MIDI
+// devices run on their own clock, so clear queued notes on pause.
+$("pause").onclick = async () => {
+  const current = session;
+  if (!current || !audio) return;
+  await audio.suspend();
+  if (session !== current) return void audio.resume();
+  current.midiSink?.panic();
+  current.paused = true;
+  setRunning(true);
+};
+$("start").onclick = async () => {
+  const current = session;
+  if (!current?.paused) return start();
+  await audio?.resume();
+  if (current === session) {
+    current.paused = false;
+    setRunning(true);
+  }
+};
+$("restart").onclick = () => session ? session.restart() : void start();
 $("stop").onclick = stop;
 $("end-song").onclick = () => submitManual({ move: "end_song", reason: "You called the ending" });
 

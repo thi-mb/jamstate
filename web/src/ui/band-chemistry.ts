@@ -3,7 +3,7 @@ import { DRUM } from "../core/groove";
 import type { NoteEvent, Part } from "../core/types";
 import { gesture } from "./june-expression";
 
-type Seat = "drums" | "bass" | "chords";
+type Seat = "drums" | "bass" | "chords" | "guitar";
 export type Reaction = { look: number; nod: number; grin: number; target?: Seat };
 type Turn = { who: Seat; target: Seat; at: number; nodAt: number; strength: number };
 
@@ -25,15 +25,15 @@ function pocket(bass: NoteEvent[], drums: NoteEvent[]) {
 
 // Hear two shared attacks in a syncopated comping pattern. A rolled
 // chord counts once, even when every pitch lands close to the bass.
-function compLock(keys: NoteEvent[], bass: NoteEvent[]) {
+function compLock(comp: NoteEvent[], partner: NoteEvent[], requireSyncopation = true) {
   let last = -Infinity, locks = 0, syncopated = false;
-  for (const e of keys) {
+  for (const e of comp) {
     if (e.vel < 55 || e.start - last < 0.18) continue;
     last = e.start;
     if (Math.abs(e.start - Math.round(e.start)) > 0.16) syncopated = true;
-    if (!bass.some(b => b.vel >= 60 && Math.abs(e.start - b.start) < 0.095)) continue;
+    if (!partner.some(b => b.vel >= 60 && Math.abs(e.start - b.start) < 0.095)) continue;
     locks++;
-    if (locks >= 2 && syncopated) return e.start;
+    if (locks >= 2 && (syncopated || !requireSyncopation)) return e.start;
   }
 }
 
@@ -46,6 +46,8 @@ export class BandChemistry {
   private nextGroove = -Infinity;
   private nextFill = -Infinity;
   private nextSection = -Infinity;
+  private nextGuitar = -Infinity;
+  private lastPartner?: Seat;
 
   commit(plan: BarPlan, timeAt: (beat: number) => number, beats: number) {
     const start = timeAt(0);
@@ -59,7 +61,7 @@ export class BandChemistry {
     const notes = (part: Seat) => plan.lineup.includes(part)
       ? plan.events.filter(e => e.part === part && e.vel > 0).sort((a, b) => a.start - b.start)
       : [];
-    const drums = notes("drums"), bass = notes("bass"), keys = notes("chords");
+    const drums = notes("drums"), bass = notes("bass"), keys = notes("chords"), guitar = notes("guitar");
     const turn = (who: Seat, target: Seat, at: number, nodAt: number, strength = 1) => {
       this.turns.push({ who, target, at, nodAt, strength });
       this.nextGroove = Math.max(this.nextGroove, at + 8);
@@ -67,18 +69,18 @@ export class BandChemistry {
     };
     if (plan.kind === "ending") {
       // A roll has another crash after the tonic. Wait for the actual last hit.
-      const parts = [drums, bass, keys].filter(notes => notes.length);
-      if (parts.length < 2) return;
-      const hit = timeAt(Math.max(...parts.map(notes => notes.at(-1)!.start)));
-      if (keys.length) {
-        turn("chords", drums.length ? "drums" : "bass", hit - 0.48, hit + 0.14);
-      }
-      if (bass.length) {
-        turn("bass", drums.length ? "drums" : "chords", hit - 0.33, hit + 0.04);
-      }
-      if (drums.length) {
-        turn("drums", keys.length ? "chords" : "bass", hit - (keys.length ? 0.42 : 0.12), hit + 0.26);
-      }
+      const voices = { drums, bass, chords: keys, guitar };
+      const active = (Object.keys(voices) as Seat[]).filter(seat => voices[seat].length);
+      if (active.length < 2) return;
+      const hit = timeAt(Math.max(...active.map(seat => voices[seat].at(-1)!.start)));
+      const finish = (who: Seat, lead: number, delay: number, ...partners: Seat[]) => {
+        const target = partners.find(seat => voices[seat].length);
+        if (voices[who].length && target) turn(who, target, hit - lead, hit + delay);
+      };
+      finish("chords", 0.48, 0.14, "drums", "bass", "guitar");
+      finish("bass", 0.33, 0.04, "drums", "chords", "guitar");
+      finish("drums", keys.length ? 0.42 : 0.12, 0.26, "chords", "bass", "guitar");
+      finish("guitar", 0.39, 0.19, "drums", "bass", "chords");
       return;
     }
     if (returning && drums.length && bass.length) {
@@ -99,6 +101,27 @@ export class BandChemistry {
       turn("chords", "drums", boundary - 0.65 * lead, boundary + 0.04);
       this.nextSection = boundary + 18;
       return;
+    }
+    // Toshi catches a backbeat or a shared syncopation. Let a different
+    // player answer next time, and leave room for the trio's own exchanges.
+    const ready = Math.max(this.nextGroove, this.nextGuitar);
+    if (guitar.length && boundary >= ready) {
+      const cues: [Seat, number | undefined][] = [
+        ["drums", compLock(guitar, drums.filter(e => e.note === DRUM.snare), false)],
+        ["bass", compLock(guitar, bass)],
+        ["chords", compLock(guitar, keys)],
+      ];
+      const eligible = cues.filter((cue): cue is [Seat, number] => cue[1] !== undefined && timeAt(cue[1]) >= ready);
+      const cue = eligible.find(([seat]) => seat !== this.lastPartner) ?? eligible[0];
+      if (cue) {
+        const [partner, onset] = cue;
+        const at = timeAt(onset);
+        turn("guitar", partner, at + 0.03, at + 0.46);
+        turn(partner, "guitar", at + 0.29, at + 0.71, 0.93);
+        this.lastPartner = partner;
+        this.nextGuitar = at + 15;
+        return;
+      }
     }
     if (keys.length && bass.length) {
       const lock = compLock(keys, bass);
@@ -131,11 +154,18 @@ export class BandChemistry {
     }
   }
 
+  // The reply can land a bar later than the look that started it.
+  exchanging(a: Seat, b: Seat, start: number, end: number) {
+    return this.turns.some(t => t.at < end && t.nodAt >= start &&
+      ((t.who === a && t.target === b) || (t.who === b && t.target === a)));
+  }
+
   sample(now: number, audible: (part: Part) => boolean = () => true) {
     const june: Reaction = { look: 0, nod: 0, grin: 0 };
     const dom: Reaction = { look: 0, nod: 0, grin: 0 };
     const miko: Reaction = { look: 0, nod: 0, grin: 0 };
-    const seats = { drums: june, bass: dom, chords: miko };
+    const toshi: Reaction = { look: 0, nod: 0, grin: 0 };
+    const seats = { drums: june, bass: dom, chords: miko, guitar: toshi };
     for (const turn of this.turns) {
       if (!audible(turn.who) || !audible(turn.target)) continue;
       const face = seats[turn.who];
@@ -149,6 +179,6 @@ export class BandChemistry {
       face.nod = Math.max(face.nod, turn.strength * gesture(nod + 0.15, 0.15, 0.02, 0.24));
       face.grin = Math.max(face.grin, turn.strength * gesture(age - 0.15, 0.23, 0.46, 0.5));
     }
-    return { june, dom, miko };
+    return { june, dom, miko, toshi };
   }
 }

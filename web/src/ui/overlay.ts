@@ -2,6 +2,8 @@
 // never writes engine state directly. Mix callbacks (mute/solo/vol) route through
 // main.ts to Synth and MidiSink without altering bandleader decisions.
 
+import { displayChord, openingChords } from "./listening-room";
+import type { Chart } from "../core/chart";
 import type { ArcSummary } from "../core/arc";
 import { getInstrument, type Band } from "../core/band";
 import type { BarKind, BarPlan, MoveRecord } from "../core/engine";
@@ -28,7 +30,7 @@ export interface StageFrame {
 export interface MusicianCallbacks {
   onMute(part: Part): void;
   onSolo(part: Part): void;
-  onVolume(part: Part, vol: number): void;
+  onVolume(part: Part, vol: number, commit: boolean): void;
 }
 
 interface CardRefs {
@@ -81,15 +83,30 @@ export class Overlay {
     );
   }
 
-  reset(title: string): void {
-    $("section").textContent = "ready";
-    $("bar").textContent = `${title}: press Start, then play`;
-    $("chord").textContent = "–";
-    const nextEl = document.getElementById("next-chord");
-    if (nextEl) {
-      nextEl.textContent = "–";
-      nextEl.classList.remove("anticipate");
-    }
+  preview(chart?: Chart): void {
+    const [current, next] = chart ? openingChords(chart) : [];
+    displayChord("chord", current);
+    displayChord("next-chord", next);
+    $("next-chord").classList.remove("anticipate");
+    this.ensureBeats(chart?.beatsPerBar ?? 4);
+    this.section(chart?.form[0] ?? "ready", 0, chart ? chart.sections.get(chart.form[0])!.bars : 0);
+    $("feel").textContent = "";
+  }
+
+  private section(name: string, bar: number, total: number): void {
+    $("section").textContent = name;
+    $("section").title = name;
+    $("bar").textContent = total ? (bar || 1) + " / " + total : "";
+    const strip = $("bar-lights");
+    // Long sections use a continuous fill rather than dozens of tiny lamps.
+    strip.style.setProperty("--bars", String(total));
+    strip.style.setProperty("--progress", total ? (100 * bar / total) + "%" : "0%");
+    strip.hidden = !total;
+    strip.classList.toggle("continuous", total > 16);
+  }
+
+  reset(): void {
+    this.preview();
     $("last-move").textContent = "–";
     $("last-reason").textContent = "";
     this.setEnergy(null);
@@ -103,11 +120,11 @@ export class Overlay {
   resetProgress(): void {
     const ph = document.getElementById("playhead");
     if (ph) ph.style.width = "0%";
-    for (const d of this.beatDots) d.classList.remove("on", "count-in");
+    for (const d of this.beatDots) d.classList.remove("on", "count-in", "past");
     this.lastBeatIdx = -1;
     for (const c of this.cards.values()) c.root.style.setProperty("--hit", "0");
     for (const li of this.formEl.children) {
-      li.classList.remove("current");
+      li.classList.remove("current", "past");
       const f = li.querySelector<HTMLElement>(".form-fill");
       if (f) f.style.width = "0%";
     }
@@ -118,10 +135,9 @@ export class Overlay {
     this.lastBpb = bpb;
     const host = document.getElementById("beats");
     if (!host) return;
-    this.beatDots = Array.from({ length: bpb }, (_, i) => {
+    this.beatDots = Array.from({ length: bpb }, () => {
       const s = document.createElement("span");
       s.className = "beat-dot";
-      s.textContent = String(i + 1);
       return s;
     });
     host.replaceChildren(...this.beatDots);
@@ -132,26 +148,20 @@ export class Overlay {
     const mix = getGenre(plan.genre).mix.parts;
     for (const p of plan.lineup) this.currentMixVolumes[p] = plan.band[p]?.volume ?? mix[p]?.volume ?? 0.8;
 
+    $("room-tempo").textContent = Math.round(plan.bpm) + " BPM";
+    if (plan.liveHarmony && plan.key) $("room-key").textContent = plan.key;
+    const section = plan.kind === "count_in" ? "count-in" : plan.kind === "ending" ? "Ending" : plan.section;
+    this.section(section, plan.barInSection + 1, plan.sectionBars);
     if (plan.kind === "count_in") {
-      $("section").textContent = "count-in";
-      $("bar").textContent = plan.sectionBars > 1 ? `bar ${plan.barInSection + 1} of ${plan.sectionBars}` : "1, 2, 3, 4…";
-      $("chord").textContent = "–";
-      const nextEl = document.getElementById("next-chord");
-      if (nextEl) {
-        nextEl.textContent = "–";
-        nextEl.classList.remove("anticipate");
-      }
       $("feel").textContent = `${genreName(plan.genre)} · swing ${plan.swing}`;
       this.renderCards(plan.layers, plan.lineup, null);
       return;
     }
 
-    $("section").textContent = plan.kind === "ending" ? `${plan.section} · ending` : plan.section;
-    $("bar").textContent = `bar ${plan.barInSection + 1} of ${plan.sectionBars}${plan.repeated.length ? ` · repeated ${plan.repeated.join(", ")}` : ""}`;
-    $("chord").textContent = plan.chords.join("  ");
     $("feel").textContent =
       `${genreName(plan.genre)} · swing ${plan.swing} · ${FEEL_LABEL[plan.feel]}` +
       (plan.bpm !== this.chartBpm ? ` · ${plan.bpm.toFixed(1)} bpm (chart ${this.chartBpm})` : "") +
+      (plan.repeated.length ? ` · repeated ${plan.repeated.join(", ")}` : "") +
       (plan.stingers.length ? ` · ${plan.stingers.join(" + ")}` : "") +
       (plan.solo ? ` · ${PART_LABELS[plan.solo.part]} solo ${plan.solo.bar + 1}/${plan.solo.of}` : plan.trading ? " · trading: your turn" : "");
 
@@ -184,17 +194,15 @@ export class Overlay {
     if (beatIdx !== this.lastBeatIdx || f.kind === "count_in") {
       this.lastBeatIdx = beatIdx;
       for (let i = 0; i < this.beatDots.length; i++) {
+        this.beatDots[i].classList.toggle("past", i < beatIdx);
         this.beatDots[i].classList.toggle("on", i === beatIdx);
         this.beatDots[i].classList.toggle("count-in", f.kind === "count_in" && i === beatIdx);
       }
     }
 
-    const nextEl = document.getElementById("next-chord");
-    if (nextEl) {
-      const txt = f.nextChord ?? "–";
-      if (nextEl.textContent !== txt) nextEl.textContent = txt;
-      nextEl.classList.toggle("anticipate", !!f.nextChord && f.anticipate);
-    }
+    displayChord("chord", f.currentChord);
+    displayChord("next-chord", f.nextChord);
+    $("next-chord").classList.toggle("anticipate", !!f.nextChord && f.anticipate);
 
     for (const [part, refs] of this.cards) {
       const lvl = f.hits[part] ?? 0;
@@ -288,7 +296,11 @@ export class Overlay {
         });
         muteBtn.onclick = () => this.musicianCb?.onMute(p);
         soloBtn.onclick = () => this.musicianCb?.onSolo(p);
-        vol.oninput = () => this.musicianCb?.onVolume(p, Number(vol.value));
+        vol.setAttribute("aria-label", vol.title);
+        muteBtn.setAttribute("aria-label", muteBtn.title);
+        soloBtn.setAttribute("aria-label", soloBtn.title);
+        vol.oninput = () => this.musicianCb?.onVolume(p, Number(vol.value), false);
+        vol.onchange = () => this.musicianCb?.onVolume(p, Number(vol.value), true);
         ctrls.append(muteBtn, soloBtn, vol);
 
         card.append(top, inst, pulse, ctrls);
