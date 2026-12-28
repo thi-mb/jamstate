@@ -10,7 +10,7 @@
 import type { ChordSlot } from "./chart";
 import { isGhost } from "./comping";
 import type { BarContext, PartGenerator } from "./engine";
-import type { Memories, RoleAction, RoleDirective, RoleMemory } from "./musicians";
+import type { Memories, Realizers, RoleAction, RoleDirective, RoleMemory } from "./musicians";
 import { drumSteps, placeSteps, type Step } from "./pattern";
 import type { CompPack, CompVoicing, DrumLine, DrumLines, Fill, GenrePack, PercLine, PercLines, Variant } from "./genre";
 import { pickWeighted, rngFor } from "./rand";
@@ -657,13 +657,13 @@ const ROLES: Record<Part, RoleGen> = {
 };
 
 /** How far from an agreed kick a bass attack can sit and still be moved onto it, in beats: a slip of the hand, not another rhythm. */
-const KICK_SNAP = 0.125;
+export const KICK_SNAP = 0.125;
 
 /** The roles that leave a stretch of the bar to the one who has the foreground there: the keys, and from version 4 every role that comps. */
 const leavers = (ctx: BarContext): readonly Part[] => (ctx.comping ? ["chords", "guitar", "pad"] : ["chords"]);
 
 /** Bass attacks moved onto the kick the drummer agreed to, when they were a slip away from it. Never adds, drops or re-pitches a note. */
-function lockToKick(events: NoteEvent[], kicks: readonly number[]): NoteEvent[] {
+export function lockToKick(events: NoteEvent[], kicks: readonly number[]): NoteEvent[] {
   return events.map((e) => {
     let near: number | undefined;
     for (const k of kicks) if (Math.abs(k - e.start) <= KICK_SNAP + EPS && (near === undefined || Math.abs(k - e.start) < Math.abs(near - e.start))) near = k;
@@ -680,6 +680,8 @@ export interface Realized {
   played?: RoleAction;
   /** Drums: the stretch of the bar a fill or riser took over. */
   fill?: Window;
+  /** True when an external/non-deterministic realizer (e.g. a neural musician) produced these notes, so the commit record stores them for exact replay. */
+  recorded?: boolean;
 }
 
 /**
@@ -760,10 +762,13 @@ export class GrooveGenerator implements PartGenerator {
   /** Each role's committed memory; the musicians take it over when they come on, and give it back when they go. */
   memory: Memories = {};
 
+  constructor(private realizers: Realizers = {}) {}
+
   generate(ctx: BarContext): Partial<Record<Part, NoteEvent[]>> {
     const out: Partial<Record<Part, NoteEvent[]>> = {};
     for (const p of ctx.parts) {
-      const { events, nextMemory } = realizeRole(p, ctx, this.memory[p]);
+      const custom = this.realizers[p];
+      const { events, nextMemory } = (custom && custom(ctx, this.memory[p] ?? initialMemory(p), {})) || realizeRole(p, ctx, this.memory[p]);
       this.memory[p] = nextMemory;
       out[p] = events;
     }

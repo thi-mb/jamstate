@@ -1,0 +1,204 @@
+{
+  "real_bassist": {
+    "chord_tone_pct": 69.60821196323964,
+    "root_beat1_pct": 59.66981132075472,
+    "band_pc_match_pct": 93.44262295081967,
+    "kick_lock_recall_pct": 85.83662714097497,
+    "kick_lock_f1_pct": 69.10633784142136,
+    "notes_per_bar": 4.702083333333333,
+    "pitch_mean": 37.214000886132034,
+    "pitch_std": 6.103582247182075,
+    "vel_mean": 96.31103234381924
+  },
+  "models": {
+    "gpt_decoder": {
+      "n_params": 12464640,
+      "best_epoch": 5,
+      "test_losses": {
+        "test_chart": {
+          "loss": 0.6935380668363316,
+          "ppl": 2.000781925364764,
+          "change_loss": 0.7087981717076232,
+          "change_ppl": 2.0315482187569502,
+          "steady_loss": 0.6589260019280231,
+          "steady_ppl": 1.9327154866300915,
+          "tokens": 246944
+        },
+        "test_ear": {
+          "loss": 0.7344685310184824,
+          "ppl": 2.084373917994196,
+          "change_loss": 0.7645868251855715,
+          "change_ppl": 2.1481066477091013,
+          "steady_loss": 0.6661559933996765,
+          "steady_ppl": 1.9467396392775151,
+          "tokens": 246944
+        },
+        "test_nobass_hist": {
+          "loss": 0.9521280434274667,
+          "ppl": 2.59121802069906,
+          "change_loss": 0.9570145897827372,
+          "change_ppl": 2.6039111151134553,
+          "steady_loss": 0.9410446671741242,
+          "steady_ppl": 2.5626571442615504,
+          "tokens": 246944
+        }
+      },
+      "rollout_musicality": {
+        "chord_tone_pct": 83.9781397110546,
+        "root_beat1_pct": 73.73271889400921,
+        "band_pc_match_pct": 92.10141394441736,
+        "kick_lock_recall_pct": 81.38613861386138,
+        "kick_lock_f1_pct": 69.23076923076923,
+        "notes_per_bar": 4.272916666666666,
+        "pitch_mean": 36.182350073135055,
+        "pitch_std": 5.876836044010014,
+        "vel_mean": 96.20380302291565
+      },
+      "reactivity": {
+        "silence_normal_notes": 4.58,
+        "silence_muted_notes": 4.6,
+        "silence_drop_pct": -0.4366812227074143,
+        "chord_orig_root_pct": 82.0,
+        "chord_shift_follow_pct": 76.0,
+        "energy_sparse_notes": 5.96,
+        "energy_loud_notes": 7.72,
+        "energy_density_ratio": 1.2953020134228188,
+        "energy_vel_delta": 62.5098814229249
+      },
+      "latency_gpu": {
+        "median_ms": 22.58266948047094,
+        "p95_ms": 49.624268370098434
+      },
+      "latency_cpu": {
+        "median_ms": 499.0967480116524,
+        "p95_ms": 1104.0095757402012
+      }
+    },
+    "encdec_crossattn": {
+      "n_params": 12465408,
+      "best_epoch": 5,
+      "test_losses": {
+        "test_chart": {
+          "loss": 0.745902106569455,
+          "ppl": 2.108342527002271,
+          "change_loss": 0.7598444417475594,
+          "change_ppl": 2.1379436198547808,
+          "steady_loss": 0.7142789200573655,
+          "steady_ppl": 2.04271319155912,
+          "tokens": 246944
+        },
+        "test_ear": {
+          "loss": 0.7885656358047333,
+          "ppl": 2.200238218865412,
+          "change_loss": 0.8186474128114558,
+          "change_ppl": 2.2674308645352355,
+          "steady_loss": 0.7203359264496407,
+          "steady_ppl": 2.055123465029225,
+          "tokens": 246944
+        },
+        "test_nobass_hist": {
+          "loss": 0.9568922450169545,
+          "ppl": 2.6035925597051484,
+          "change_loss": 0.9609322230425519,
+          "change_ppl": 2.6141322922426076,
+          "steady_loss": 0.9477290253981194,
+          "steady_ppl": 2.5798442409805595,
+          "tokens": 246944
+        }
+      },
+      "rollout_musicality": {
+        "chord_tone_pct": 86.98787282858079,
+        "root_beat1_pct": 80.72562358276645,
+        "band_pc_match_pct": 92.86754002911208,
+        "kick_lock_recall_pct": 78.69940278699403,
+        "kick_lock_f1_pct": 66.61050266778994,
+        "notes_per_bar": 4.29375,
+        "pitch_mean": 35.180494905385736,
+        "pitch_std": 4.356107208532106,
+        "vel_mean": 95.89907811741872
+      },
+      "reactivity": {
+        "silence_normal_notes": 4.82,
+        "silence_muted_notes": 4.58,
+        "silence_drop_pct": 4.9792531120331995,
+        "chord_orig_root_pct": 94.0,
+        "chord_shift_follow_pct": 92.0,
+        "energy_sparse_notes": 3.0,
+        "energy_loud_notes": 7.32,
+        "energy_density_ratio": 2.44,
+        "energy_vel_delta": 42.83666666666666
+      },
+      "latency_gpu": {
+        "median_ms": 15.411725966259837,
+        "p95_ms": 29.328646216890775
+      },
+      "latency_cpu": {
+        "median_ms": 221.51998698245734,
+        "p95_ms": 682.5123090180566
+      }
+    },
+    "compact_fast": {
+      "n_params": 2250240,
+      "best_epoch": 5,
+      "test_losses": {
+        "test_chart": {
+          "loss": 0.7298287427130336,
+          "ppl": 2.0747252654273587,
+          "change_loss": 0.7482270231396246,
+          "change_ppl": 2.113249949942866,
+          "steady_loss": 0.68809884173923,
+          "steady_ppl": 1.9899287652506323,
+          "tokens": 246944
+        },
+        "test_ear": {
+          "loss": 0.7746945405015677,
+          "ppl": 2.1699292004547592,
+          "change_loss": 0.8092095882378177,
+          "change_ppl": 2.246131915769633,
+          "steady_loss": 0.6964095448572348,
+          "steady_ppl": 2.006535383198637,
+          "tokens": 246944
+        },
+        "test_nobass_hist": {
+          "loss": 0.9648422132706849,
+          "ppl": 2.624373532487607,
+          "change_loss": 0.9738090328478466,
+          "change_ppl": 2.6480116373847005,
+          "steady_loss": 0.9445041924014168,
+          "steady_ppl": 2.571538074344378,
+          "tokens": 246944
+        }
+      },
+      "rollout_musicality": {
+        "chord_tone_pct": 81.94214419785801,
+        "root_beat1_pct": 74.24593967517401,
+        "band_pc_match_pct": 91.01176470588236,
+        "kick_lock_recall_pct": 80.60000000000001,
+        "kick_lock_f1_pct": 66.96206037108834,
+        "notes_per_bar": 4.427083333333333,
+        "pitch_mean": 35.28,
+        "pitch_std": 4.397346793639252,
+        "vel_mean": 95.47011764705883
+      },
+      "reactivity": {
+        "silence_normal_notes": 4.94,
+        "silence_muted_notes": 4.22,
+        "silence_drop_pct": 14.57489878542511,
+        "chord_orig_root_pct": 82.0,
+        "chord_shift_follow_pct": 72.0,
+        "energy_sparse_notes": 5.06,
+        "energy_loud_notes": 7.24,
+        "energy_density_ratio": 1.4308300395256919,
+        "energy_vel_delta": 56.8
+      },
+      "latency_gpu": {
+        "median_ms": 14.737981982761994,
+        "p95_ms": 37.22295190091244
+      },
+      "latency_cpu": {
+        "median_ms": 257.659531023819,
+        "p95_ms": 840.726158203324
+      }
+    }
+  }
+}

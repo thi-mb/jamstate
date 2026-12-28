@@ -1,0 +1,86 @@
+{
+  "n_params": 5363456,
+  "best_epoch": 6,
+  "test_losses": {
+    "val_controlled": {
+      "loss": 0.6946187000193095,
+      "ppl": 2.002945205350766,
+      "tokens": 246944
+    },
+    "val_auto": {
+      "loss": 0.7640789670154532,
+      "ppl": 2.1470159911706355,
+      "tokens": 246944
+    },
+    "test_ear": {
+      "loss": 0.8039553420939438,
+      "ppl": 2.2343611361789533,
+      "tokens": 246944
+    }
+  },
+  "rollout_auto": {
+    "chord_tone_pct": 79.45102664450759,
+    "root_beat1_pct": 73.93258426966293,
+    "band_pc_match_pct": 89.93586581154415,
+    "kick_lock_recall_pct": 78.69393139841688,
+    "kick_lock_f1_pct": 67.47737556561086,
+    "notes_per_bar": 4.222916666666666,
+    "pitch_mean": 35.990133201776025,
+    "pitch_std": 5.1475420616815954,
+    "vel_mean": 95.59842131228416
+  },
+  "energy_sweep": {
+    "0": {
+      "avg_notes_per_bar": 0.9666666666666667,
+      "avg_vel": 97.44186046511628,
+      "exact_bucket_acc_pct": 100.0
+    },
+    "1": {
+      "avg_notes_per_bar": 3.35,
+      "avg_vel": 97.08333333333333,
+      "exact_bucket_acc_pct": 100.0
+    },
+    "2": {
+      "avg_notes_per_bar": 5.166666666666667,
+      "avg_vel": 95.79277777777779,
+      "exact_bucket_acc_pct": 85.0
+    },
+    "3": {
+      "avg_notes_per_bar": 8.433333333333334,
+      "avg_vel": 96.31349206349206,
+      "exact_bucket_acc_pct": 98.33333333333333
+    }
+  },
+  "movement_sweep": {
+    "0": {
+      "avg_unique_pitches": 1.0,
+      "non_root_pct": 11.666666666666666,
+      "exact_bucket_acc_pct": 100.0
+    },
+    "1": {
+      "avg_unique_pitches": 2.0166666666666666,
+      "non_root_pct": 39.291666666666664,
+      "exact_bucket_acc_pct": 60.0
+    },
+    "2": {
+      "avg_unique_pitches": 3.1666666666666665,
+      "non_root_pct": 57.69444444444445,
+      "exact_bucket_acc_pct": 73.33333333333333
+    }
+  },
+  "probes": {
+    "silence_normal_notes": 4.68,
+    "silence_muted_notes": 0.0,
+    "silence_drop_pct": 100.0,
+    "chord_orig_root_pct": 76.0,
+    "chord_shift_follow_pct": 76.0
+  },
+  "latency_gpu": {
+    "median_ms": 18.619804468471557,
+    "p95_ms": 28.796387175680138
+  },
+  "latency_cpu": {
+    "median_ms": 347.52617849153467,
+    "p95_ms": 743.4097490040587
+  }
+}

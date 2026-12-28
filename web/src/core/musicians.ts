@@ -319,6 +319,8 @@ export interface CommitRecord {
   evidence?: EvidenceRef;
   /** A b9 the bar left sounding for the next bar's tonic to lead down from (version 3); kept so a replay carries it on. */
   resolving?: Resolving;
+  /** Straight-grid notes from external/non-deterministic realizers (e.g. neural musicians), kept so exact replay reproduces them offline. */
+  notes?: Partial<Record<Part, NoteEvent[]>>;
   /** The bar's output hash, the one in the session file. */
   hash: string;
   /** A hash of the plan, so a musical difference between two runs can be pinned to one bar even when the notes happen to agree. */
@@ -328,6 +330,15 @@ export interface CommitRecord {
 /** A role's policy: a pure function of the shared snapshot and the role's own committed memory. */
 export type Policy = (snapshot: Snapshot, memory: RoleMemory) => RoleIntention | null;
 export type Policies = Partial<Record<Part, Policy>>;
+
+/**
+ * Custom realizer for one role (e.g. a neural musician, ADR-0027). Pure during
+ * drafting: returns realized notes and next memory, or null to fall back
+ * transparently to `realizeRole`. Set `recorded: true` on the returned result
+ * when the notes are non-deterministic so the commit record preserves them.
+ */
+export type RoleRealizer = (ctx: BarContext, memory: RoleMemory, directive: RoleDirective) => Realized | null;
+export type Realizers = Partial<Record<Part, RoleRealizer>>;
 
 /** Keep the groove: the pass-through every role starts with. */
 export const passThrough =
@@ -357,6 +368,8 @@ export interface Draft {
   /** Version 3: this bar as written, for the cadences that come round later, and the b9 the next bar's chord is to be led down from. */
   past?: PastBar;
   resolving?: Resolving | null;
+  /** Straight-grid notes from external/non-deterministic realizers, saved into the commit record on publish. */
+  recorded?: Partial<Record<Part, NoteEvent[]>>;
 }
 
 /** What the coordinator is given besides the bar's context. */
@@ -481,6 +494,7 @@ export class Ensemble {
   /** Each role's committed memory. Only commit() writes it. */
   memory: Memories = {};
   readonly policies: Policies;
+  readonly realizers: Realizers;
   /** The last bar published: a draft for it or an earlier bar, delivered late or twice, is not stored again. */
   private committedBar = -Infinity;
   /** The last published bar as it sounded, which the next snapshot offers. */
@@ -493,8 +507,9 @@ export class Ensemble {
   /** Told about a role that played nothing at all because even its groove failed. */
   private warn: (message: string) => void;
 
-  constructor(opts: { policies?: Policies; memory?: Memories; warn?: (message: string) => void } = {}) {
+  constructor(opts: { policies?: Policies; realizers?: Realizers; memory?: Memories; warn?: (message: string) => void } = {}) {
     this.policies = { ...opts.policies };
+    this.realizers = { ...opts.realizers };
     this.warn = opts.warn ?? ((m) => console.warn(m));
     this.adopt(opts.memory ?? {});
   }
@@ -634,14 +649,17 @@ export class Ensemble {
     const events: Draft["events"] = {};
     const nextMemory: Memories = {};
     const played: Draft["played"] = {};
+    const recorded: Partial<Record<Part, NoteEvent[]>> = {};
     for (const role of order) {
       // What a role plays is settled just before it plays, from the plan as it stands: what the roles realized before it agreed.
       plan.actions[role] = this.accepted(ctx, plan, role, intentions[role]);
       const memory = this.memoryOf(role);
+      const custom = this.realizers[role];
       let got: Realized | null = null;
       if (!fallbacks[role]) {
         try {
-          got = realizeRole(role, performed, memory, { action: plan.actions[role]!, plan });
+          const directive: RoleDirective = { action: plan.actions[role]!, plan };
+          got = (custom && custom(performed, memory, directive)) ?? realizeRole(role, performed, memory, directive);
         } catch (e) {
           fallbacks[role] = "realization_failed";
           detail[role] = why(e);
@@ -663,6 +681,7 @@ export class Ensemble {
       }
       events[role] = got.events;
       nextMemory[role] = got.nextMemory;
+      if (got.recorded) recorded[role] = got.events.map((e) => ({ ...e }));
       // The one with the foreground fell back, or played something other than what it claimed: the others take the space back.
       if (plan.reply?.role === role && (fallbacks[role] || played[role] !== plan.actions[role])) {
         delete plan.reply;
@@ -690,8 +709,12 @@ export class Ensemble {
         for (const role of ["chords", "guitar"] as const) {
           if (!slots.some((c) => c.yielded === role)) continue;
           try {
-            const got = realizeRole(role, performed, this.memoryOf(role), { action: plan.actions[role]!, plan });
+            const custom = this.realizers[role];
+            const directive: RoleDirective = { action: plan.actions[role]!, plan };
+            const got = (custom && custom(performed, this.memoryOf(role), directive)) ?? realizeRole(role, performed, this.memoryOf(role), directive);
             events[role] = got.events;
+            if (got.recorded) recorded[role] = got.events.map((e) => ({ ...e }));
+            else delete recorded[role];
             if (got.played) (played[role] = got.played), (plan.actions[role] = got.played);
           } catch {
             // It couldn't play its supporting rhythm: it keeps the bar it had, and the slots it was to give up are no one's.
@@ -714,6 +737,7 @@ export class Ensemble {
       plan, events: sortedByParts(events), nextMemory: sortedByParts(nextMemory), played: sortedByParts(played), fallbacks: sortedByParts(fallbacks), detail: sortedByParts(detail),
       ...(snap.cutoff !== undefined ? { cutoff: snap.cutoff, observations: snap.observations } : {}),
       ...(snap.harmony && ctx.kind !== "count_in" ? { past: { bar: ctx.bar, slots: snap.referenceSlots.map(bare), next: snap.next }, resolving: harmony?.resolving ?? null } : {}),
+      ...(Object.keys(recorded).length ? { recorded: sortedByParts(recorded) } : {}),
     };
   }
 
@@ -830,6 +854,13 @@ export class Ensemble {
         nextMemory[role] = memory;
         continue;
       }
+      const saved = record.notes?.[role];
+      if (saved !== undefined) {
+        if (!Array.isArray(saved)) return null;
+        events[role] = saved.map((e) => ({ ...e }));
+        nextMemory[role] = record.memory[role] ? frozenCopy(record.memory[role]!) : memory;
+        continue;
+      }
       const got = realizeRole(role, performed, memory, { action, plan });
       // The action in the record is the one the role's realizer reports for the bar, so rebuilding from it gives it back. A record
       // that names an action the role can't have played here (a window cleared that nobody reserved) isn't this bar's.
@@ -884,6 +915,7 @@ export class Ensemble {
       ...(draft.cutoff !== undefined ? { cutoff: draft.cutoff } : {}),
       ...(evidence ? { evidence } : {}),
       ...(draft.resolving ? { resolving: { ...draft.resolving } } : {}),
+      ...(draft.recorded && Object.keys(draft.recorded).length ? { notes: frozenCopy(draft.recorded) } : {}),
     };
   }
 }
