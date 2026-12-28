@@ -436,6 +436,25 @@
             <label>Lineup <select id="lineup-select"></select></label>
             <div id="band-parts" class="band-parts"></div>
             <label>Your sound <select id="player-sound"></select></label>
+            <div id="june-neural-box" class="dom-neural-box">
+              <label class="inline" title="Let June play drums from the trained neural drummer (falls back to rules if offline)"><input type="checkbox" id="june-neural" /> June neural drums (AI)</label>
+              <div class="row wrap">
+                <label>June style
+                  <select id="june-style">
+                    <option value="AUTO">follow song genre</option>
+                    <option value="FUNK">funk</option>
+                    <option value="BLUES">blues</option>
+                    <option value="JAZZ">jazz</option>
+                    <option value="ROCK">rock</option>
+                    <option value="METAL">metal</option>
+                    <option value="LATIN">latin</option>
+                    <option value="POP">pop</option>
+                    <option value="GENERAL">general</option>
+                  </select>
+                </label>
+              </div>
+              <div id="june-neural-status" class="dim small"></div>
+            </div>
             <div id="dom-neural-box" class="dom-neural-box">
               <label class="inline" title="Let Dom play bass from the trained Phase 2 neural accompaniment model (falls back to rules if offline)"><input type="checkbox" id="dom-neural" /> Dom neural bass (AI)</label>
               <div class="row wrap">

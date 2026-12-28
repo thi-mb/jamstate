@@ -33,7 +33,7 @@ export class AudioInputPanel {
   private raf = 0;
   /** While a jam keeps its audio: the 16 kHz chunks and the time of the first sample. */
   private taping: { chunks: Float32Array[]; t0: number | null } | null = null;
-  /** The last jam's audio, ready to download or sync. */
+  /** The last jam's audio, until the page files it with its session. */
   lastTape: { wav: Uint8Array; t0: number } | null = null;
   /** Calibration steps listen through this while they run. */
   private tap: ((samples: Float32Array, time: number) => void) | null = null;

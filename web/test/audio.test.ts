@@ -7,7 +7,7 @@ import { calibrateLevels, latencyFromTaps } from "../src/core/audio/calibrate";
 import { fft, Resampler, resample, SR } from "../src/core/audio/dsp";
 import { AudioListener, DEFAULT_CALIBRATION, type ListenerEvent } from "../src/core/audio/listener";
 import { renderGuitar, strum, type PluckNote } from "../src/core/audio/pluck";
-import { decodeWav, encodeWav } from "../src/core/audio/wav";
+import { decodeWav, encodeWav, fitPeak, mixGain } from "../src/core/audio/wav";
 import { barFeatures, isPitched, UNPITCHED, type PlayedNote } from "../src/core/features";
 import { harmonyOf } from "../src/core/listening";
 import { getGenre } from "../src/core/genres";
@@ -104,6 +104,29 @@ describe("dsp", () => {
   });
 });
 
+describe("the guitar in a mixdown", () => {
+  const db = (x: number) => 20 * Math.log10(x);
+  /** Seconds of a sine: `amp` for the first half, a tenth of it for the rest. */
+  const take = (amp: number, clicks = 0) => Float32Array.from({ length: SR * 4 }, (_, i) => (clicks && i % SR === 0 ? clicks : (i < SR * 2 ? amp : amp / 10) * Math.sin(i * 0.2)));
+  it("brings the loud passages of a quiet take, and of a hot one, to the same level", () => {
+    for (const amp of [0.03, 0.1, 0.6]) expect(db((amp / Math.SQRT2) * mixGain(take(amp), SR))).toBeCloseTo(-15, 0);
+  });
+  it("never clips a peak, and leaves silence alone", () => {
+    expect(0.9 * mixGain(take(0.02, 0.9), SR)).toBeLessThan(0.9);
+    expect(mixGain(new Float32Array(SR), SR)).toBe(1);
+    expect(mixGain(new Float32Array(0), SR)).toBe(1);
+  });
+  it("turns a mix that would clip down as a whole, and leaves the others", () => {
+    const [l, r] = [Float32Array.of(0.5, -1.4), Float32Array.of(0.7, 0)];
+    fitPeak([l, r]);
+    expect(l[1]).toBeCloseTo(-0.97);
+    expect(r[0] / l[0]).toBeCloseTo(1.4);
+    const ok = Float32Array.of(0.9, -0.2);
+    fitPeak([ok]);
+    expect([...ok]).toEqual([...Float32Array.of(0.9, -0.2)]);
+  });
+});
+
 describe("onsets and levels", () => {
   it("finds plucks, strums and muted scratches on time", () => {
     for (const seed of [3, 7]) {
@@ -171,6 +194,13 @@ describe("calibration", () => {
     const onsets = clicks.map((c, i) => c + 0.045 + (i % 2 ? 0.006 : -0.004));
     expect(latencyFromTaps(clicks, onsets, 0.02)).toBeCloseTo(0.026, 3);
     expect(latencyFromTaps(clicks, onsets.slice(0, 3), 0.02)).toBeNull();
+    // A slow setup is measured, not cut short, and strings let go between clicks don't count.
+    const every = Array.from({ length: 8 }, (_, k) => 10 + k * 0.6);
+    for (const late of [0, 0.15, 0.23, 0.28, 0.4]) {
+      const played = every.flatMap((c, k) => [c + late + (k % 3) * 0.006, ...(k % 3 ? [] : [c + late + 0.31])]).sort((a, b) => a - b);
+      expect(latencyFromTaps(every, played, 0.02)).toBeCloseTo(Math.max(0, late + 0.006 - 0.02), 2);
+    }
+    expect(latencyFromTaps(every, every.map((c, k) => c + [0, 0.1, 0.2, 0.3, 0.4, 0.03, 0.17, 0.26][k]), 0)).toBeNull();
   });
 });
 
