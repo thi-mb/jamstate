@@ -68,7 +68,20 @@ DOM_PITCH_MIN = 28
 DOM_PITCH_MAX = 58
 
 # Matches jamstate GrooveGenerator dynamics across intensity levels 0..3
-LEVEL_VEL_SCALE = [0.82, 0.98, 1.08, 1.16]
+LEVEL_VEL_SCALE = [0.76, 0.90, 1.00, 1.09]
+
+# Expressive base velocities per model VEL bin (0..3), calibrated to GrooveGenerator's
+# bass range (ghost ~46-60, offbeat ~80, on-beat ~94, accent ~112)
+BASS_VEL_BASE = [62, 82, 96, 110]
+
+# Soft per-bar note density ceiling by jamstate level 0..3 (prevents 15-note machine-gun lock
+# while still allowing natural fills on level 3)
+LEVEL_SOFT_CAP = [4, 6, 8, 11]
+
+# Clean straight-grid tick offsets within each 12-tick beat: 16ths (0,3,6,9) and triplets (0,4,8).
+# Non-grid ticks (1,2,5,7,10,11) are raw MIDI humanization jitter that clash with Engine.feelBar().
+_CLEAN_BEAT_TICKS = {0, 3, 4, 6, 8, 9}
+_MIN_NOTE_GAP_TICKS = 3  # 1/16th note minimum spacing (prevents 1-tick double-trigger flams)
 
 _NOTE_TO_PC = {
     "C": 0, "C#": 1, "DB": 1, "D": 2, "D#": 3, "EB": 3,
@@ -179,19 +192,72 @@ def resolve_style(style_req: str | None, genre_id: str | None) -> str:
     return "GENERAL"
 
 
-def map_jamstate_level_to_energy(level: int | None, energy_raw: Any) -> int:
+def map_jamstate_level_to_energy(level: int | None, energy_raw: Any, has_drums: bool = True) -> int:
     """Map jamstate intensity level (0..3) onto model <ENERGY:1..3>.
 
     Jamstate level 0 is soft/intimate (NOT muted — muting uses drop_layer('bass')),
     and level 1 is a standard intro/verse groove (4-6 notes/bar in funk/rock), so we
     shift up by 1 vs raw Slakh energy buckets (where energy=0 means silence/whole-note).
+    When drums drop out at level 1 (e.g. a breakdown), step down to energy=1 so Dom
+    opens up with longer, sparser notes.
     """
     if energy_raw not in (None, "AUTO", "auto"):
         return max(0, min(3, int(energy_raw)))
     if level is None:
         return ENERGY_AUTO
     lv = max(0, min(3, int(level)))
+    if lv == 1 and not has_drums:
+        return 1
     return [1, 2, 2, 3][lv]
+
+
+def analyze_bass_history(real_bars: list[dict[str, Any]], energy: int, level: int) -> dict[str, Any]:
+    """Detect autoregressive rhythm-grid lock or energy/density mismatch in Dom's recent bars."""
+    bass_bars = [b["bass"] for b in real_bars if b.get("bass")]
+    if not bass_bars:
+        return {
+            "rhythm_streak": 0,
+            "locked_positions": set(),
+            "mean_notes": 0.0,
+            "energy_mismatch": False,
+        }
+
+    def onset_set(bar_bass: list[tuple[int, int, int, int]]) -> set[int]:
+        return {ev[0] for ev in bar_bass}
+
+    last_onsets = onset_set(bass_bars[-1])
+    streak = 1
+    for prev in reversed(bass_bars[:-1]):
+        ps = onset_set(prev)
+        union = last_onsets | ps
+        inter = last_onsets & ps
+        jaccard = (len(inter) / len(union)) if union else 1.0
+        if jaccard >= 0.85:
+            streak += 1
+        else:
+            break
+
+    recent_counts = [len(b) for b in bass_bars[-2:]]
+    mean_notes = sum(recent_counts) / len(recent_counts)
+
+    # Check if Dom's recent bass density contradicts the requested level/energy
+    soft_cap = LEVEL_SOFT_CAP[max(0, min(3, level))]
+    mismatch = False
+    if energy == 0 and mean_notes >= 3.0:
+        mismatch = True
+    elif energy == 1 and mean_notes >= 5.5:
+        mismatch = True
+    elif energy == 2 and (mean_notes > soft_cap + 1.5 or mean_notes <= 2.5):
+        mismatch = True
+    elif energy == 3 and (mean_notes <= 4.5 or mean_notes >= 12.5):
+        mismatch = True
+
+    return {
+        "rhythm_streak": streak,
+        "locked_positions": last_onsets if streak >= 3 else set(),
+        "mean_notes": mean_notes,
+        "energy_mismatch": mismatch,
+    }
 
 
 def jamstate_bar_to_model_bar(raw_bar: dict[str, Any], bpb: int = 4) -> dict[str, Any]:
@@ -272,21 +338,63 @@ def model_bass_to_jamstate_events(
     events: list[tuple[int, int, int, int]],
     bpb: int = 4,
     level: int = 2,
+    slot_starts: set[int] | None = None,
 ) -> list[dict[str, Any]]:
-    """Convert decoded REMI+ bass events into level-calibrated jamstate NoteEvent[] dicts."""
+    """Convert decoded REMI+ bass events into level-calibrated, dynamically shaped jamstate NoteEvents."""
     beats_per_tick = float(bpb) / float(TICKS_PER_BAR)
-    vel_scale = LEVEL_VEL_SCALE[max(0, min(3, int(level)))]
+    lv = max(0, min(3, int(level)))
+    vel_scale = LEVEL_VEL_SCALE[lv]
+    starts = slot_starts or {0}
+    seen_slot_starts: set[int] = set()
     out: list[dict[str, Any]] = []
+
     for i, (pos, pitch, vb, db) in enumerate(events):
         start_beats = pos * beats_per_tick
         raw_dur_ticks = DUR_BINS[db]
+        gap_next = (events[i + 1][0] - pos) if (i + 1 < len(events)) else (TICKS_PER_BAR - pos)
         if i + 1 < len(events):
-            gap = max(1, events[i + 1][0] - pos)
-            raw_dur_ticks = min(raw_dur_ticks, gap)
+            raw_dur_ticks = min(raw_dur_ticks, max(1, gap_next))
         raw_dur_ticks = min(raw_dur_ticks, max(1, TICKS_PER_BAR - pos))
         dur_beats = max(0.14, raw_dur_ticks * beats_per_tick * 0.92)
         note = fold_pitch(pitch, DOM_PITCH_MIN, DOM_PITCH_MAX)
-        scaled_vel = int(round(max(54, min(116, VEL_DECODE[vb] * vel_scale))))
+
+        # Preserve model's velocity bin while sculpting realistic intra-bar bassist phrasing:
+        # strong "one" & chord-change downbeats, solid backbeats, bouncy syncopations, tucked 16ths.
+        base_v = BASS_VEL_BASE[max(0, min(3, vb))]
+
+        # Check whether this note anchors beat 1 or a mid-bar chord change
+        is_chord_anchor = False
+        for st in starts:
+            if st not in seen_slot_starts and 0 <= pos - st <= 3:
+                is_chord_anchor = True
+                seen_slot_starts.add(st)
+                break
+
+        if pos == 0 or is_chord_anchor:
+            metric_adj = 12
+        elif pos == 24:  # Beat 3
+            metric_adj = 6
+        elif pos in (12, 36):  # Beats 2 & 4
+            metric_adj = 2
+        elif pos % 12 == 6:  # Off-beat 8th ("and" of the beat)
+            metric_adj = -5
+        elif pos % 6 != 0:  # 16th-note / triplet syncopation or pickup
+            metric_adj = -11
+        else:
+            metric_adj = -2
+
+        # Phrasing dynamics: short ghost pickups sit underneath; octave pops & approach walks lift
+        phrase_adj = 0
+        if gap_next <= 3 and dur_beats <= 0.26 and not is_chord_anchor:
+            phrase_adj -= 7
+        elif i > 0 and (note - fold_pitch(events[i - 1][1], DOM_PITCH_MIN, DOM_PITCH_MAX)) >= 7:
+            phrase_adj += 6
+        elif pos >= 42 and i == len(events) - 1:
+            # Subtle pickup push into next bar's downbeat
+            phrase_adj += 3
+
+        shaped = (base_v + metric_adj + phrase_adj) * vel_scale
+        scaled_vel = int(round(max(44, min(116, shaped))))
         out.append({
             "start": round(start_beats, 4),
             "dur": round(dur_beats, 4),
@@ -415,6 +523,11 @@ class BassInferenceEngine:
         top_p: float,
         min_notes: int,
         max_notes: int,
+        soft_max_notes: int,
+        locked_positions: set[int] | None,
+        lock_penalty: float,
+        downbeat_boost: float,
+        allow_16th_chug: bool,
         uncond_src_ids: list[int] | None,
         uncond_dec_prefix: list[int] | None,
         cfg_scale: float,
@@ -461,27 +574,59 @@ class BassInferenceEngine:
 
         generated: list[int] = []
         last_pos = -1
+        consec_16ths = 0
         notes = 0
         seen_slots: set[int] = set()
 
         while notes < max_notes:
-            valid_pos = [tok.pos_ids[p] for p in range(last_pos + 1, len(tok.pos_ids))]
+            min_next_pos = 0 if last_pos < 0 else (last_pos + _MIN_NOTE_GAP_TICKS)
+            valid_pos = [tok.pos_ids[p] for p in range(min_next_pos, len(tok.pos_ids))]
             if not valid_pos:
                 break
             # Enforce min_notes (never go accidentally silent when bass is an active layer)
             allowed_pos = valid_pos if notes < min_notes else ([tok.eos_id] + valid_pos)
-            tid = _sample_biased(logits, allowed_pos, temp_pos, top_p)
+            pos_bias = torch.zeros(len(allowed_pos), dtype=torch.float32)
+            need_eos_boost = notes >= soft_max_notes and notes >= min_notes
+            if need_eos_boost and allowed_pos[0] == tok.eos_id:
+                # Gentle progressive nudge toward EOS past the level's soft density cap
+                pos_bias[0] = 0.85 * (notes - soft_max_notes + 1)
+            for idx_a, a_tid in enumerate(allowed_pos):
+                if a_tid == tok.eos_id:
+                    continue
+                p_val = tok.pos_id_to_val[a_tid]
+                b = 0.0
+                # Keep straight-grid rhythms crisp (Engine.feelBar adds swing & humanize cleanly)
+                if (p_val % 12) not in _CLEAN_BEAT_TICKS:
+                    b -= 1.6
+                # Anchor "the ONE" cleanly on section changes & fresh grooves
+                if notes == 0 and p_val == 0 and downbeat_boost > 0.0:
+                    b += downbeat_boost
+                # Allow funky 2-3 note 16th bursts/pickups, but prevent robotic straight-16th walls
+                # (except in METAL where 16th-note chugs are idiomatic)
+                if not allow_16th_chug and consec_16ths >= 2 and last_pos >= 0 and (p_val - last_pos) == 3:
+                    b -= 2.8 + 1.5 * (consec_16ths - 2)
+                # Never penalize beat 1 (pos 0) when breaking an exact rhythm lock
+                if locked_positions and lock_penalty > 0.0 and p_val != 0 and p_val in locked_positions:
+                    b -= lock_penalty
+                if b != 0.0:
+                    pos_bias[idx_a] = b
+            tid = _sample_biased(logits, allowed_pos, temp_pos, top_p, bias=pos_bias)
             generated.append(tid)
             if tid == tok.eos_id:
                 break
             pos = tok.pos_id_to_val[tid]
+            if last_pos >= 0 and (pos - last_pos) == 3:
+                consec_16ths += 1
+            else:
+                consec_16ths = 0
             last_pos = pos
             logits = step_fn(tid, offset)
             offset += 1
 
             # Chord-slot-aware pitch sampling
             slot_start, chord_info = slot_for_pos(pos)
-            is_slot_downbeat = (slot_start not in seen_slots) and (pos - slot_start <= 6)
+            max_anchor_off = 12 if len(slot_specs) > 1 else 9
+            is_slot_downbeat = (slot_start not in seen_slots) and (pos - slot_start <= max_anchor_off)
             seen_slots.add(slot_start)
             is_last_beat = pos >= 36
             p_bias = self._chord_pitch_bias(chord_info, is_slot_downbeat=is_slot_downbeat, is_last_beat=is_last_beat)
@@ -511,7 +656,8 @@ class BassInferenceEngine:
         t0 = time.perf_counter()
         bpb = int(req.get("bpb", 4))
         raw_bars = req.get("bars") or []
-        model_bars = [jamstate_bar_to_model_bar(b, bpb=bpb) for b in raw_bars[-4:]]
+        real_bars = [jamstate_bar_to_model_bar(b, bpb=bpb) for b in raw_bars[-4:]]
+        model_bars = list(real_bars)
         if not model_bars:
             model_bars = [{"drums": [], "bass": [], "guitar": [], "keys": [], "other": [], "chord": CHORD_N}]
         # If fewer than 4 bars played so far, repeat the earliest real bar instead of padding
@@ -537,20 +683,67 @@ class BassInferenceEngine:
         primary_chord_id = slot_specs[0][2]["chord_id"]
         style = resolve_style(req.get("style"), req.get("genre"))
 
-        level = int(req.get("level", 1)) if req.get("level") is not None else 1
-        energy = map_jamstate_level_to_energy(level, req.get("energy"))
+        level = max(0, min(3, int(req.get("level", 1)) if req.get("level") is not None else 1))
+        has_drums = bool(req.get("has_drums", any(bool(b.get("drums")) for b in real_bars[-1:])))
+        energy = map_jamstate_level_to_energy(level, req.get("energy"), has_drums=has_drums)
+
+        section_change = bool(req.get("section_change", False))
+        phrase_turnaround = bool(req.get("phrase_turnaround", False))
+        drums_changed = bool(req.get("drums_changed", False))
+        level_delta = int(req.get("level_delta", 0) or 0)
 
         mov_raw = req.get("movement", "AUTO")
         if mov_raw in (None, "AUTO", "auto"):
-            # Musical movement curve across jamstate levels: 0->anchor/AUTO, 1->fifths/octaves, 2+->walking/fills
-            movement = 2 if level >= 2 else (1 if level == 1 else MOVEMENT_AUTO)
+            # Musical movement curve: level 0->AUTO, level 1->fifths/octaves, level 2+ or turnaround->walking/fills
+            if phrase_turnaround and level >= 1:
+                movement = 2
+            elif level >= 2:
+                movement = 2
+            elif level == 1:
+                movement = 1
+            else:
+                movement = MOVEMENT_AUTO
         else:
             movement = max(0, min(2, int(mov_raw)))
 
-        temp_pos = float(req.get("temp_pos", 0.62))
+        hist = analyze_bass_history(real_bars, energy=energy, level=level)
+        rhythm_streak = hist["rhythm_streak"]
+        locked_positions: set[int] = hist["locked_positions"]
+        energy_mismatch = hist["energy_mismatch"]
+
+        base_temp_pos = float(req.get("temp_pos", 0.65))
         temp_pitch = float(req.get("temp_pitch", 0.78))
         cfg_scale = float(req.get("cfg_scale", 1.35))
-        drop_bass_mode = "all" if req.get("cold_start") else "none"
+
+        # Choose in-distribution self-history dropout mode (model trained on 28% all / 10% half / 10% last)
+        # to keep tight groove inside phrases while breaking rhythm lock on transitions & streaks.
+        lock_penalty = 0.0
+        temp_pos = base_temp_pos
+        downbeat_boost = 0.75
+        if req.get("cold_start") or section_change or drums_changed or energy_mismatch or level_delta < 0:
+            drop_bass_mode = "all"
+            temp_pos = max(base_temp_pos, 0.72)
+            downbeat_boost = 1.6 if (section_change or drums_changed) else 1.1
+            if locked_positions:
+                lock_penalty = 0.75
+        elif rhythm_streak >= 4:
+            drop_bass_mode = "all"
+            temp_pos = max(base_temp_pos, 0.75)
+            downbeat_boost = 1.2
+            lock_penalty = 0.90
+        elif rhythm_streak == 3:
+            drop_bass_mode = "half"
+            temp_pos = max(base_temp_pos, 0.72)
+            lock_penalty = 0.65
+        elif phrase_turnaround or level_delta > 0:
+            drop_bass_mode = "last"
+            temp_pos = max(base_temp_pos, 0.70)
+        else:
+            drop_bass_mode = "none"
+
+        soft_max_notes = LEVEL_SOFT_CAP[level]
+        if level == 1 and not has_drums:
+            soft_max_notes = 5
 
         src_ids, dec_prefix = build_genre_context(
             self.tok,
@@ -580,11 +773,16 @@ class BassInferenceEngine:
                 slot_specs=slot_specs,
                 temp_pos=temp_pos,
                 temp_pitch=temp_pitch,
-                temp_vel=0.70,
-                temp_dur=0.70,
-                top_p=0.90,
+                temp_vel=0.95,
+                temp_dur=0.85,
+                top_p=0.88,
                 min_notes=1,
-                max_notes=20,
+                max_notes=16,
+                soft_max_notes=soft_max_notes,
+                locked_positions=locked_positions,
+                lock_penalty=lock_penalty,
+                downbeat_boost=downbeat_boost,
+                allow_16th_chug=(style == "METAL"),
                 uncond_src_ids=uncond_src,
                 uncond_dec_prefix=uncond_pref,
                 cfg_scale=cfg_scale,
@@ -593,7 +791,8 @@ class BassInferenceEngine:
                 torch.cuda.synchronize()
 
         decoded = self.tok.decode_target_bass(toks)
-        events = model_bass_to_jamstate_events(decoded, bpb=bpb, level=level)
+        slot_starts = {st for st, _, _ in slot_specs}
+        events = model_bass_to_jamstate_events(decoded, bpb=bpb, level=level, slot_starts=slot_starts)
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         return {
             "events": events,
@@ -601,6 +800,8 @@ class BassInferenceEngine:
             "style": style,
             "energy": energy if energy != ENERGY_AUTO else "AUTO",
             "movement": movement if movement != MOVEMENT_AUTO else "AUTO",
+            "drop_mode": drop_bass_mode,
+            "rhythm_streak": rhythm_streak,
             "model": self.model_name,
         }
 
@@ -644,8 +845,9 @@ def make_handler(engine: BassInferenceEngine) -> type[BaseHTTPRequestHandler]:
                 req = json.loads(self.rfile.read(n) or b"{}")
                 res = engine.generate(req)
                 log.info(
-                    "bar generated: %d notes | ch=%s style=%s energy=%s mov=%s | %.1f ms",
-                    len(res["events"]), req.get("target_chord"), res["style"], res["energy"], res["movement"], res["latency_ms"],
+                    "bar generated: %d notes | ch=%s style=%s energy=%s mov=%s drop=%s streak=%d | %.1f ms",
+                    len(res["events"]), req.get("target_chord"), res["style"], res["energy"], res["movement"],
+                    res.get("drop_mode", "none"), res.get("rhythm_streak", 0), res["latency_ms"],
                 )
                 return self._json(200, res)
             except Exception as e:

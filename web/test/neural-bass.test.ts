@@ -57,6 +57,11 @@ describe("NeuralBassRealizer on PR #43 Ensemble seam", () => {
       bars: Array<{ chord: string; events: NoteEvent[] }>;
       target_chord: string;
       target_slots?: Array<{ start: number; dur: number; symbol: string }>;
+      has_drums?: boolean;
+      section_change?: boolean;
+      phrase_turnaround?: boolean;
+      drums_changed?: boolean;
+      level_delta?: number;
     }> = [];
 
     // Distinct, recognizable neural bass notes per bar so we can assert exact replay & memory handoff
@@ -147,6 +152,10 @@ describe("NeuralBassRealizer on PR #43 Ensemble seam", () => {
     const multiSlotReq = requests.find((r) => r.target_slots && r.target_slots.length === 2);
     expect(multiSlotReq).toBeDefined();
     expect(multiSlotReq!.target_slots!.map((s) => s.symbol)).toEqual(["Db", "Eb"]);
+
+    // Phrase turnaround hint fires on bar 3 -> prefetching bar 4 (bar_in_phrase 3 of 4)
+    expect(requests.some((r) => r.phrase_turnaround === true)).toBe(true);
+    expect(requests.every((r) => typeof r.has_drums === "boolean")).toBe(true);
 
     // Player note from bar 2 arrived via PR #43 cutoff-gated observations in bar 3's prefetch
     const reqWithPlayer = requests.find((r) => r.bars.some((bar) => bar.events.some((e) => e.part === "player" && e.note === 65)));

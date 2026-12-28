@@ -99,6 +99,8 @@ export class NeuralBassRealizer {
   private abort: AbortController | null = null;
   private stopped = false;
   private lastStyleRequested: string | null = null;
+  private lastLevel: number | null = null;
+  private lastHasDrums: boolean | null = null;
 
   readonly stats: NeuralBassStatus = {
     active: false,
@@ -146,6 +148,8 @@ export class NeuralBassRealizer {
     this.pendingBar = null;
     this.prefetched = null;
     this.servedBar = null;
+    this.lastLevel = null;
+    this.lastHasDrums = null;
   }
 
   private rootsMatch(p: PrefetchedBar, slots: readonly ChordSlot[]): boolean {
@@ -244,10 +248,29 @@ export class NeuralBassRealizer {
       }
     }
 
+    // Track section / energy / drum-layer transitions so the bass server can
+    // break self-history inertia cleanly at musical boundaries.
+    const hasDrums = heard.includes("drums");
+    const levelDelta = this.lastLevel !== null ? ctx.level - this.lastLevel : 0;
+    const drumsChanged = this.lastHasDrums !== null && hasDrums !== this.lastHasDrums;
+    if (ctx.kind === "play") {
+      this.lastLevel = ctx.level;
+      this.lastHasDrums = hasDrums;
+    }
+
     // Prefetch bar + 1 once we have >= 1 real played bar in history
     // (skip count-in cold start so Bar 1 establishes the band's pocket & key cleanly!)
     if (cfg.enabled && !this.stopped && ctx.bpb === 4 && ctx.kind === "play" && this.history.length > 0 && nextSlots?.length) {
-      this.prefetchNext(ctx.bar + 1, nextSlots, ctx, cfg, false);
+      const nextBarInPhrase = ctx.lastBarOfSection ? 0 : (ctx.barInPhrase + 1) % Math.max(1, ctx.phraseBars);
+      const phraseTurnaround = !ctx.lastBarOfSection && nextBarInPhrase === Math.max(1, ctx.phraseBars) - 1;
+      this.prefetchNext(ctx.bar + 1, nextSlots, ctx, cfg, {
+        coldStart: false,
+        hasDrums,
+        sectionChange: ctx.lastBarOfSection,
+        phraseTurnaround,
+        drumsChanged,
+        levelDelta,
+      });
     }
   }
 
@@ -276,7 +299,14 @@ export class NeuralBassRealizer {
     nextSlots: readonly ChordSlot[],
     ctx: BarContext,
     cfg: NeuralBassConfig,
-    coldStart: boolean,
+    hints: {
+      coldStart: boolean;
+      hasDrums: boolean;
+      sectionChange: boolean;
+      phraseTurnaround: boolean;
+      drumsChanged: boolean;
+      levelDelta: number;
+    },
   ): void {
     if (this.pendingBar === nextBar) return;
     this.abort?.abort();
@@ -301,9 +331,14 @@ export class NeuralBassRealizer {
       level: ctx.level,
       movement: cfg.movement === "AUTO" ? "AUTO" : Number(cfg.movement),
       cfg_scale: cfg.cfgScale ?? (cfg.style !== "AUTO" ? 1.65 : 1.35),
-      temp_pos: cfg.tempPos ?? 0.62,
+      temp_pos: cfg.tempPos ?? 0.65,
       temp_pitch: cfg.tempPitch ?? 0.78,
-      cold_start: coldStart || styleChanged,
+      cold_start: hints.coldStart || styleChanged,
+      has_drums: hints.hasDrums,
+      section_change: hints.sectionChange,
+      phrase_turnaround: hints.phraseTurnaround,
+      drums_changed: hints.drumsChanged,
+      level_delta: hints.levelDelta,
     };
 
     const endpoint = cfg.endpoint ?? "api/relay/bass/generate";
