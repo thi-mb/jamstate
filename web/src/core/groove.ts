@@ -10,7 +10,7 @@
 import type { ChordSlot } from "./chart";
 import { isGhost } from "./comping";
 import type { BarContext, PartGenerator } from "./engine";
-import type { Memories, Realizers, RoleAction, RoleDirective, RoleMemory } from "./musicians";
+import type { ExternalNotes, Memories, Realizers, RoleAction, RoleDirective, RoleMemory } from "./musicians";
 import { drumSteps, placeSteps, type Step } from "./pattern";
 import type { CompPack, CompVoicing, DrumLine, DrumLines, Fill, GenrePack, PercLine, PercLines, Variant } from "./genre";
 import { pickWeighted, rngFor } from "./rand";
@@ -126,7 +126,7 @@ export function riser(bpb: number): NoteEvent[] {
 }
 
 /** A stretch of the bar, in beats, one role plays into and the others leave open. */
-interface Window {
+export interface Window {
   from: number;
   to: number;
 }
@@ -135,10 +135,26 @@ interface Window {
 const CATCH_HITS: [offset: number, token: "X" | "x"][] = [[0, "X"], [0.5, "x"], [0.75, "X"]];
 
 /** The bar's snare and its stick and clap, taken out of the window and replaced by the catch. The rest of the groove stays. */
-function catchIn(ev: NoteEvent[], w: Window, level: number): NoteEvent[] {
+export function catchIn(ev: NoteEvent[], w: Window, level: number): NoteEvent[] {
   const kept = ev.filter((e) => !(e.start >= w.from - EPS && e.start < w.to - EPS && (e.note === DRUM.snare || e.note === DRUM.stick || e.note === DRUM.clap)));
   const hits = CATCH_HITS.filter(([o]) => w.from + o < w.to - EPS).map(([o, token]): NoteEvent => ({ start: w.from + o, dur: 0.1, note: DRUM.snare, vel: vel(CHAR_VEL[token] * LEVEL_GAIN[level]), part: "drums" }));
   return [...kept, ...hits];
+}
+
+/** The song's last hit, on the downbeat after an ending bar: a crash and kick, with a roll around the kit in the genres that end on one. */
+export function finalHit(ctx: BarContext): NoteEvent[] {
+  if (!ctx.ending) return [];
+  const { bpb } = ctx;
+  const { ringBeats } = ctx.ending;
+  const ev: NoteEvent[] = [{ start: bpb, dur: ringBeats, note: DRUM.crash, vel: 118, part: "drums" }, { start: bpb, dur: 0.2, note: DRUM.kick, vel: 118, part: "drums" }];
+  if (ctx.genre.ending.drums === "roll") {
+    for (let t = 0.25; t < ringBeats - 0.25 - EPS; t += 0.25) {
+      const toms = [DRUM.snare, DRUM.tomHi, DRUM.tomMid, DRUM.tomLo];
+      ev.push({ start: bpb + t, dur: 0.1, note: toms[Math.floor((t / ringBeats) * toms.length)], vel: vel(60 + (50 * t) / ringBeats), part: "drums" });
+    }
+    ev.push({ start: bpb + ringBeats, dur: 2, note: DRUM.crash, vel: 124, part: "drums" }, { start: bpb + ringBeats, dur: 0.2, note: DRUM.kick, vel: 124, part: "drums" });
+  }
+  return ev;
 }
 
 /** What a drum bar says about itself besides its notes: the stretch it filled. */
@@ -203,18 +219,7 @@ function drumsBar(ctx: BarContext, rand: Rand, catchAt?: Window, info?: DrumInfo
     }
   }
 
-  if (ctx.ending) {
-    const { ringBeats } = ctx.ending;
-    const e = ctx.genre.ending;
-    ev.push({ start: bpb, dur: ringBeats, note: DRUM.crash, vel: 118, part: "drums" }, { start: bpb, dur: 0.2, note: DRUM.kick, vel: 118, part: "drums" });
-    if (e.drums === "roll") {
-      for (let t = 0.25; t < ringBeats - 0.25 - EPS; t += 0.25) {
-        const toms = [DRUM.snare, DRUM.tomHi, DRUM.tomMid, DRUM.tomLo];
-        ev.push({ start: bpb + t, dur: 0.1, note: toms[Math.floor((t / ringBeats) * toms.length)], vel: vel(60 + (50 * t) / ringBeats), part: "drums" });
-      }
-      ev.push({ start: bpb + ringBeats, dur: 2, note: DRUM.crash, vel: 124, part: "drums" }, { start: bpb + ringBeats, dur: 0.2, note: DRUM.kick, vel: 124, part: "drums" });
-    }
-  }
+  ev.push(...finalHit(ctx));
   return ev;
 }
 
@@ -762,16 +767,29 @@ export class GrooveGenerator implements PartGenerator {
   /** Each role's committed memory; the musicians take it over when they come on, and give it back when they go. */
   memory: Memories = {};
 
-  constructor(private realizers: Realizers = {}) {}
+  /** What external realizers played in the bar last generated: the only notes a replay can't work out again. */
+  external: ExternalNotes | null = null;
+
+  /** `saved`: external notes of a bar played before, by bar (a recording played back exactly). */
+  constructor(
+    private realizers: Realizers = {},
+    private saved?: ReadonlyMap<number, ExternalNotes>,
+  ) {}
 
   generate(ctx: BarContext): Partial<Record<Part, NoteEvent[]>> {
     const out: Partial<Record<Part, NoteEvent[]>> = {};
+    const external: ExternalNotes = {};
+    const saved = ctx.stingersOnly ? undefined : this.saved?.get(ctx.bar);
     for (const p of ctx.parts) {
-      const custom = this.realizers[p];
-      const { events, nextMemory } = (custom && custom(ctx, this.memory[p] ?? initialMemory(p), {})) || realizeRole(p, ctx, this.memory[p]);
+      const memory = this.memory[p] ?? initialMemory(p);
+      const was = saved?.[p];
+      const custom: Realized | null | undefined = was ? { events: was.notes.map((e) => ({ ...e })), nextMemory: { ...was.memory }, recorded: true } : this.realizers[p]?.(ctx, memory, {});
+      const { events, nextMemory } = custom || realizeRole(p, ctx, this.memory[p]);
+      if (custom?.recorded) external[p] = { notes: events.map((e) => ({ ...e })), memory: { ...nextMemory } };
       this.memory[p] = nextMemory;
       out[p] = events;
     }
+    this.external = Object.keys(external).length ? external : null;
     return out;
   }
 }

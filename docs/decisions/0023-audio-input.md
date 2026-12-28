@@ -92,7 +92,9 @@ Forces:
   sounded by the synth (the band plays as recorded).
 - **Raw audio is opt-in** (**keep the audio** under Session): the 16 kHz
   mono stream as a 16-bit WAV beside the session (about 1.9 MB a minute),
-  downloaded with it and synced to the Spark next to the JSON. The eval
+  downloaded with it and synced to the Spark next to the JSON. The page keeps
+  each jam's audio until it is reloaded (up to 192 MB, about an hour and a half,
+  oldest out first). The eval
   re-runs the detector over the WAV, so detector changes can be scored on
   real jams.
 

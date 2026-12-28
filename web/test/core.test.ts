@@ -586,14 +586,73 @@ describe("conductor", () => {
     let asked = 0;
     let skipped = 0;
     const c = new Conductor(e, { decide: () => (asked++, new Promise((r) => (resolve = r))) }, 2, { onSkip: () => skipped++ });
-    for (let i = 0; i < 6; i++) c.barFinished(e.nextBar()!, []);
+    for (let i = 0; i < 4; i++) c.barFinished(e.nextBar()!, []);
     expect(asked).toBe(1);
-    expect(skipped).toBe(2);
+    expect(skipped).toBe(1);
     resolve({ moves: [{ move: "fire_stinger", stinger: "crash", reason: "late" }], source: "llm" });
     await Promise.resolve();
     await Promise.resolve();
     expect(c.busy).toBe(false);
     expect(e.nextBar()!.moves[0]).toMatchObject({ status: "applied", source: "llm", requestedBar: 1 });
+  });
+
+  /** Plays `bars` ("x" a bar with notes, "." one without) under a leader that takes any empty bar for a stop, as a model does. */
+  const stopper = (bars: string, listening = true) => {
+    const e = new Engine(chart);
+    const c = new Conductor(
+      e,
+      {
+        decide: (ctx) => ({
+          moves: ctx.player.silent_bars ? [{ move: "set_intensity", value: 0.2, reason: "You went quiet" }, { move: "drop_layer", part: "drums", reason: "Drums out" }] : [],
+          source: "jev",
+        }),
+      },
+      4,
+    );
+    c.listening = { ...c.listening, phrasing: listening };
+    const notes = [0, 1, 2, 3].map((start) => ({ start, dur: 0.5, note: 60, vel: 90 }));
+    const plans: BarPlan[] = [e.nextBar()!];
+    // As live: the next bar is prepared before this one has finished.
+    [...bars].forEach((b, i) => (plans.push(e.nextBar()!), c.barFinished(plans[i], b === "x" ? notes : [])));
+    return { e, drums: plans.slice(0, bars.length).map((p) => (p.layers.includes("drums") ? "D" : ".")).join(""), plans };
+  };
+
+  it("doesn't send anyone out, or take the band down, for a bar or two without notes", () => {
+    for (const bars of ["xxx.xxxxxxxx", "xx..xxxxxxxx"]) {
+      const { e, drums } = stopper(bars);
+      expect(drums).toBe("DDDDDDDDDDDD");
+      expect(e.log).toEqual([]);
+    }
+  });
+
+  it("lets the drums go when the player has stopped, and has them back two bars after the player is", () => {
+    const bars = "xxxxx.......xxxxxxxx";
+    const { drums, plans, e } = stopper(bars);
+    expect(drums).toBe("DDDDDDDDD.....DDDDDD");
+    expect(drums.lastIndexOf(".") + 1 - (bars.lastIndexOf(".") + 1)).toBe(2);
+    expect(plans[13].target).toBe(0.2);
+    expect(plans[14].target).toBe(plans[8].target);
+    expect(e.log.at(-1)).toMatchObject({ status: "applied", source: "jev" });
+  });
+
+  it("drops an answer that comes bars after its question, and asks again", async () => {
+    const e = new Engine(chart);
+    const answers: ((v: { moves: unknown[]; source: string }) => void)[] = [];
+    const late: number[] = [];
+    let decided = 0;
+    const c = new Conductor(e, { decide: () => new Promise((r) => answers.push(r)) }, 2, { onLate: (_r, bar, by) => late.push(bar, by), onDecision: () => decided++ });
+    // Asked after bar 1; the next bar to prepare is 6 by the time it answers.
+    for (let i = 0; i < 6; i++) c.barFinished(e.nextBar()!, []);
+    answers[0]({ moves: [{ move: "set_intensity", value: 0.9, reason: "a peak that has passed" }], source: "rules (jev failed)" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(late).toEqual([1, 5]);
+    expect(decided).toBe(0);
+    expect(e.nextBar()!.moves).toEqual([]);
+    expect(e.controls).toEqual([]);
+    c.barFinished(e.nextBar()!, []);
+    c.barFinished(e.nextBar()!, []);
+    expect(answers).toHaveLength(2);
   });
 });
 

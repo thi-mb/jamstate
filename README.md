@@ -318,6 +318,9 @@ What you'll see and hear:
 - When the band plays a chord other than the written one, Stage and the
   recap show the chord it played with the written one beside it, and a
   short reason ("Keys left beat four to the drums").
+- Play softer than you usually do and the band comes down with you from the next
+  bar, whatever the bandleader has in mind, and back up when you do
+  ([ADR-0028](docs/decisions/0028-following-loudness.md)).
 - A note you play after the band has committed the next bar first shapes the
   bar after that. Follow Me pivots still land about two bars after you play a new
   chord.
@@ -327,6 +330,9 @@ What you'll see and hear:
 
 ([ADR-0027](docs/decisions/0027-musician-policies.md),
 [test plan](docs/testing/v0.7.1.md))
+
+With a GPU at hand, Dom and June can also play from models trained on real
+bands ([neural musicians](docs/neural-musicians.md)).
 
 ## With the jamstate server (optional companion)
 

@@ -4,14 +4,15 @@
 // time, and plays what comes back.
 
 import { bandParts, cloneBand, type Band } from "./band";
-import type { Chart, ChordSlot } from "./chart";
+import type { Chart, ChordSlot, Section } from "./chart";
+import { SOFT_BEATS, softCeiling, softTouch, type SoftEar } from "./dynamics";
 import { applyFeel, applyRit } from "./feel";
 import type { GenrePack } from "./genre";
 import { getGenre } from "./genres";
 import { GrooveGenerator } from "./groove";
 import { DEFAULT_PERSONALITY, leadingStyle, type LeadingStyle, type Personality } from "./leading";
 import { describeMove, parseMove, type Move } from "./moves";
-import { COMPING_VERSION, Ensemble, HARMONY_BARS, HARMONY_VERSION, HISTORY_BARS, MUSICIAN_VERSIONS, MUSICIANS_VERSION, PASS_THROUGH_VERSION, type BreakCue, type CommitRecord, type Draft, type Hearing, type Memories, type Observation, type Policies, type Realizers, type SlotSpan } from "./musicians";
+import { COMPING_VERSION, Ensemble, HARMONY_BARS, HARMONY_VERSION, HISTORY_BARS, MUSICIAN_VERSIONS, MUSICIANS_VERSION, PASS_THROUGH_VERSION, type BreakCue, type CommitRecord, type Draft, type ExternalNotes, type Hearing, type Memories, type Observation, type Policies, type Realizers, type SlotSpan } from "./musicians";
 import { performedContext } from "./harmony";
 import { policiesFor } from "./policies";
 import { barHash, r4, rngFor } from "./rand";
@@ -132,6 +133,8 @@ export interface PartGenerator {
    * give it back when they go, so the switch doesn't change the next bar.
    */
   memory?: Memories;
+  /** Notes of the bar last generated that came from an external realizer, for the recording. */
+  external?: ExternalNotes | null;
 }
 
 export interface BarPlan {
@@ -160,6 +163,8 @@ export interface BarPlan {
   moves: MoveRecord[];
   /** Parts whose generator missed the deadline and repeated the last bar. */
   repeated: Part[];
+  /** The band is held down under a player who plays softer than usual, 0–1; missing when it isn't. */
+  softness?: number;
   /** Trading fours is on (v0.4). */
   trading?: boolean;
   /** A band turn while trading: who solos, and which bar of the turn this is. */
@@ -170,6 +175,8 @@ export interface BarPlan {
   liveHarmony?: boolean;
   /** What the musicians left behind when this bar was published (v0.7.1); missing when they're off. */
   commit?: CommitRecord;
+  /** What external realizers (the neural musicians) played while the policies were off: with them on it is in `commit`. */
+  external?: ExternalNotes;
   /**
    * The chords every reader should hear and show for the bar (policy version 3):
    * the performed slots with their beat spans, which are the written ones
@@ -195,6 +202,7 @@ export type Control =
   | { at: number; kind: "band"; band: Band }
   | { at: number; kind: "personality"; personality: Personality }
   | { at: number; kind: "sensitivity"; sensitivity: number }
+  | { at: number; kind: "softness"; softness: number }
   | { at: number; kind: "trade"; on: boolean }
   | { at: number; kind: "solo"; solo: Solo | null }
   | { at: number; kind: "musicians"; on: boolean; version?: number }
@@ -251,6 +259,29 @@ export interface CommittedBar {
   observations?: readonly Observation[];
   /** Commit record when the musicians played. */
   commit?: CommitRecord;
+  /** What external realizers played, when the policies are off. */
+  external?: ExternalNotes;
+  /** The bar after this one if nobody changes anything, null at the end of the form: what a musician who prepares ahead prepares for. */
+  upcoming: UpcomingBar | null;
+  /** The tempo and swing the bar plays at. */
+  bpm: number;
+  swing: number;
+}
+
+/** What the engine expects of a bar it hasn't prepared yet. A move, a cue or a jump can still change any of it. */
+export interface UpcomingBar {
+  bar: number;
+  section: string;
+  barInPhrase: number;
+  lastBarOfSection: boolean;
+  level: number;
+  feel: Feel;
+  cymbal: "hat" | "ride";
+  /** The fill and the crash the arrangement puts at section changes and the ending. */
+  stingers: Stinger[];
+  ending: boolean;
+  /** The section's swing: a section can have its own. */
+  swing: number;
 }
 
 export interface EngineOptions {
@@ -300,6 +331,8 @@ export interface EngineOptions {
    * from it instead of asked of the policies, and one without is asked of them.
    */
   commits?: ReadonlyMap<number, CommitRecord>;
+  /** The same for notes external realizers played while the musicians were off. */
+  external?: ReadonlyMap<number, ExternalNotes>;
   /**
    * Seconds before the last beat of a bar that the transport prepares the next
    * one: with the tempo, where the player's input is cut off for the musicians.
@@ -397,6 +430,12 @@ export class Engine {
   private commits: ReadonlyMap<number, CommitRecord> | undefined;
   /** Where the musicians hear the player (v0.7.1), and the tempo of the bar last prepared. */
   private hearing: Hearing | null = null;
+  /** Follows the player's loudness from what `listenTo` hears; null in a replay, which has what it heard as controls. */
+  softEar: SoftEar | null = null;
+  /** How softly the player plays against their usual, 0–1: the band stays under it (dynamics.ts). */
+  private softness = 0;
+  /** The target is one the player set by hand: the band goes there however softly they play. */
+  private targetByPlayer = false;
   private lookahead: number;
   private lastBarBpm: number | null = null;
   /** Follow Me mode (v0.7): live chord override for upcoming bars, plus predicted next chord and key. */
@@ -413,7 +452,7 @@ export class Engine {
   ) {
     this.config = { ...DEFAULT_GOVERNOR, ...opts.config };
     this.seed = opts.seed ?? 1;
-    this.generator = opts.generator ?? new GrooveGenerator(opts.realizers);
+    this.generator = opts.generator ?? new GrooveGenerator(opts.realizers, opts.external);
     this.customGenerator = !!opts.generator;
     this.onBarCommitted = opts.onBarCommitted;
     this.lookahead = opts.lookahead ?? DEFAULT_LOOKAHEAD;
@@ -662,6 +701,23 @@ export class Engine {
     this.bpm = bpm;
   }
 
+  /** How softly the player plays, from the next bar on. */
+  private setSoftness(softness: number): void {
+    if (softness === this.softness) return;
+    this.controls.push({ at: this.bar, kind: "softness", softness });
+    this.softness = softness;
+  }
+
+  /** The softness the band follows: none after a Build cue or a level the player set by hand, which say louder than their playing does. */
+  private get following(): number {
+    return this.targetByPlayer || (this.lockout?.cue === "build" && this.bar <= this.lockout.until) ? 0 : this.softness;
+  }
+
+  /** The intensity to head for: the leader's (or the chart's), but no louder than the player. */
+  private goalFor(section: Section): number {
+    return Math.min(this.target ?? section.intensity ?? this.intensity, softCeiling(this.following));
+  }
+
   /** Switch genre from the next bar on. */
   setGenre(genre: GenrePack): void {
     this.controls.push({ at: this.bar, kind: "genre", genre: genre.id });
@@ -756,7 +812,10 @@ export class Engine {
       case "set_intensity": {
         const current = this.target ?? this.intensity;
         if (Math.abs(m.value - current) < cfg.intensityDeadband) return reject("within deadband");
+        // The band is down because the player is. With the target left where it was, it comes back up when they do.
+        if (source !== "you" && m.value < current && this.following > 0 && m.value >= softCeiling(this.following)) return reject("already down with you");
         this.target = m.value;
+        this.targetByPlayer = source === "you";
         this.targetSetAt = upcoming;
         return apply();
       }
@@ -854,9 +913,11 @@ export class Engine {
     switch (c) {
       case "take_down":
       case "build": {
-        const current = this.target ?? this.intensity;
+        // From where the band is: a player who asks for less while it is already down with them gets less.
+        const current = Math.min(this.target ?? this.intensity, softCeiling(this.following));
         const value = Math.round(clamp(current + (c === "build" ? CUE_STEP : -CUE_STEP), 0.1, 1) * 100) / 100;
         this.target = value;
+        this.targetByPlayer = false;
         this.targetSetAt = upcoming;
         if (c === "build") this.cueStinger = "riser";
         this.lockout = { cue: c, until: upcoming + phrase };
@@ -939,6 +1000,41 @@ export class Engine {
     return this.sectionAt(nextPos).barChords(0);
   }
 
+  /** The next bar as the form and the current target have it. Changes nothing. */
+  private peekNextBar(): UpcomingBar | null {
+    const cfg = this.config;
+    const bar = this.bar + 1;
+    let pos = this.advance();
+    // A jump that is waiting for its boundary lands as nextBar() has it.
+    let waiting = this.pendingJump;
+    if (waiting && this.barInSection >= 0) {
+      const atBoundary = pos === null || pos.barInSection % this.chart.phraseBars === 0;
+      if (waiting.formPos === undefined && bar - waiting.requestedBar > cfg.ttlBars) waiting = null;
+      else if (atBoundary && (waiting.formPos !== undefined || this.barsInVisit >= cfg.minSectionBars)) {
+        pos = { formPos: waiting.formPos ?? this.jumpTarget((waiting.move as Extract<Move, { move: "jump_to_section" }>).section), barInSection: 0 };
+        waiting = null;
+      }
+    }
+    if (this.done || !pos) return null;
+    const name = this.chart.form[pos.formPos];
+    const section = this.sectionAt(pos.formPos);
+    const length = pos.barInSection > 0 ? this.sectionLength() : section.bars;
+    const goal = this.goalFor(section);
+    const level = levelFor(clamp(this.intensity + clamp(goal - this.intensity, -cfg.maxIntensityStep, cfg.maxIntensityStep), 0, 1));
+    const lastBarOfSection = pos.barInSection === length - 1;
+    const barInPhrase = pos.barInSection % this.chart.phraseBars;
+    const formEnd = !cfg.loop && lastBarOfSection && pos.formPos === this.chart.form.length - 1 && !waiting;
+    const ending = formEnd || (this.pendingEnd !== null && (lastBarOfSection || barInPhrase === this.chart.phraseBars - 1));
+    const stingers: Stinger[] = [];
+    if (ending || (cfg.autoFills && level >= 1 && lastBarOfSection)) stingers.push("fill");
+    if (cfg.autoFills && level >= 1 && pos.barInSection === 0 && bar > this.countInTotal) stingers.push("crash");
+    return { bar, section: name, barInPhrase, lastBarOfSection, level, feel: this.feel, cymbal: this.cymbalFor(name, section), stingers, ending, swing: this.swingFor(name) };
+  }
+
+  private cymbalFor(name: string, section: Section): "hat" | "ride" {
+    return section.cymbal ?? this.genre.drums.cymbalSections[name] ?? this.genre.drums.cymbal;
+  }
+
   private peekNextChord(): Chord | null {
     return this.peekNextSlots()?.[0]?.chord ?? null;
   }
@@ -954,6 +1050,7 @@ export class Engine {
       else if (c.kind === "band") this.setBand(c.band);
       else if (c.kind === "personality") this.setPersonality(c.personality);
       else if (c.kind === "sensitivity") this.setSensitivity(c.sensitivity);
+      else if (c.kind === "softness") this.setSoftness(c.softness);
       else if (c.kind === "trade") this.setTrading(c.on);
       else if (c.kind === "solo") this.setSolo(c.solo);
       else if (c.kind === "musicians") this.setMusicians(c.on, c.version ?? PASS_THROUGH_VERSION);
@@ -969,9 +1066,10 @@ export class Engine {
     return this.swingOverride ?? this.chart.sections.get(section)?.swing ?? this.chart.swing ?? this.genre.swing;
   }
 
-  /** Swing, humanize and (on an ending) the ritardando, per part, seeded by bar. */
+  /** Swing, humanize, the softer touch under a soft player and (on an ending) the ritardando, per part, seeded by bar. */
   private feelBar(parts: Partial<Record<Part, NoteEvent[]>>, bar: number, swing: number, ending: boolean): NoteEvent[] {
     const out: NoteEvent[] = [];
+    const touch = softTouch(this.following);
     for (const [p, evs] of Object.entries(parts) as [Part, NoteEvent[]][]) {
       const felt = applyFeel(evs, p, {
         swing,
@@ -980,6 +1078,7 @@ export class Engine {
         humanize: this.genre.humanize[p],
         rand: rngFor(this.seed, "feel", p, bar),
       });
+      if (touch < 1) for (const e of felt) e.vel = Math.max(1, Math.round(e.vel * touch));
       out.push(...(ending ? applyRit(felt, this.chart.beatsPerBar, this.genre.ending.rit) : felt));
     }
     return out;
@@ -1003,8 +1102,11 @@ export class Engine {
    * never miss: a role that can't deliver plays its fallback groove, so a
    * policy bar has no repeated part.
    */
-  private generate(ctx: BarContext, around: { trade?: Part | null; cue?: BreakCue | null } = {}): { notes: Partial<Record<Part, NoteEvent[] | null>>; draft: Draft | null } {
-    if (!this.musiciansOn) return { notes: this.generator.generate(ctx), draft: null };
+  private generate(ctx: BarContext, around: { trade?: Part | null; cue?: BreakCue | null } = {}): { notes: Partial<Record<Part, NoteEvent[] | null>>; draft: Draft | null; external?: ExternalNotes } {
+    if (!this.musiciansOn) {
+      const notes = this.generator.generate(ctx);
+      return { notes, draft: null, ...(this.generator.external ? { external: this.generator.external } : {}) };
+    }
     const cutoff = this.cutoffFor(ctx.bar);
     const harmony = this.musiciansVersion >= HARMONY_VERSION;
     const observations = this.hearing?.observe(cutoff, cutoff - (harmony ? HARMONY_BARS : HISTORY_BARS) * ctx.bpb) ?? [];
@@ -1033,7 +1135,7 @@ export class Engine {
       lastBarOfSection: isLast, level: 1, feel: "normal", parts: isLast ? parts : ["drums"], slots: this.sectionAt(0).barChords(0),
       next: this.sectionAt(0).barChords(0)[0].chord, stingers: [], cymbal: "hat", ending: null,
     });
-    const { notes: gen, draft } = this.generate(ctx);
+    const { notes: gen, draft, external } = this.generate(ctx);
     const byPart: Partial<Record<Part, NoteEvent[]>> = {};
     for (const p of ctx.parts) byPart[p] = gen[p] ?? [];
     const events = this.feelBar(byPart, this.bar, this.swingFor(this.chart.form[0]), false);
@@ -1047,12 +1149,17 @@ export class Engine {
       nextSlots: this.sectionAt(0).barChords(0),
       observations: draft?.observations,
       commit: pub.commit,
+      external,
+      upcoming: isLast ? this.peekNextBar() : null,
+      bpm: this.bpm,
+      swing: this.swingFor(this.chart.form[0]),
     });
     return {
       bar: this.bar, bpm: this.bpm, kind: "count_in", section: "count-in", formPos: 0, barInSection: i, sectionBars: this.countInTotal, chords: [],
       intensity: this.intensity, target: this.target ?? this.intensity, level: 1, layers: [], lineup: this.lineup, band: this.band, feel: this.feel, genre: this.genre.id,
       swing: this.swingFor(this.chart.form[0]), events,
       stingers: [], moves: resolved, repeated: [],
+      ...(external ? { external } : {}),
       ...pub,
     };
   }
@@ -1063,6 +1170,10 @@ export class Engine {
     this.runScript();
     const upcoming = this.bar + 1;
     const cfg = this.config;
+    if (this.softEar && this.hearing && this.countInLeft === 0) {
+      const cutoff = this.cutoffFor(upcoming);
+      this.setSoftness(this.softEar.next(this.hearing.observe(cutoff, cutoff - SOFT_BEATS), this.sensitivity));
+    }
     const resolved: MoveRecord[] = [];
 
     const queued = this.queue;
@@ -1085,6 +1196,7 @@ export class Engine {
         resolved.push(this.record(pj.move, pj.source, pj.requestedBar, "rejected", "expired before a phrase boundary"));
         this.pendingJump = null;
       } else if (atBoundary && (pj.formPos !== undefined || this.barsInVisit >= cfg.minSectionBars)) {
+        // peekNextBar() sees this jump coming by the same rule.
         pos = { formPos: pj.formPos ?? this.jumpTarget(target), barInSection: 0 };
         resolved.push(this.record(pj.move, pj.source, pj.requestedBar, "applied", "on phrase boundary"));
         this.pendingJump = null;
@@ -1113,7 +1225,7 @@ export class Engine {
       this.target = (this.target + section.intensity) / 2;
 
     // Smooth intensity toward the goal.
-    const goal = this.target ?? section.intensity ?? this.intensity;
+    const goal = this.goalFor(section);
     this.intensity = clamp(this.intensity + clamp(goal - this.intensity, -cfg.maxIntensityStep, cfg.maxIntensityStep), 0, 1);
     const level = levelFor(this.intensity);
 
@@ -1187,11 +1299,11 @@ export class Engine {
     const ctx = this.context({
       bar: this.bar, kind: ending ? "ending" : "play", section: name, barInSection: this.barInSection, sectionBars: this.sectionLength(),
       barInPhrase, lastBarOfSection, level, feel: this.feel, parts, slots, next, stingers,
-      cymbal: section.cymbal ?? this.genre.drums.cymbalSections[name] ?? this.genre.drums.cymbal,
+      cymbal: this.cymbalFor(name, section),
       ending: tonic ? { tonic, ringBeats: this.genre.ending.ringBeats } : null,
     });
     const soloing = solo && this.lineup.includes(solo.part) ? solo : null;
-    const { notes: generated, draft } = this.generate(soloing ? { ...ctx, parts: parts.filter((p) => p !== soloing.part) } : ctx, { trade: soloing?.part ?? null, cue: brk });
+    const { notes: generated, draft, external } = this.generate(soloing ? { ...ctx, parts: parts.filter((p) => p !== soloing.part) } : ctx, { trade: soloing?.part ?? null, cue: brk });
     if (soloing) generated[soloing.part] = this.soloist.bar(draft && this.musiciansVersion >= HARMONY_VERSION ? performedContext(ctx, draft.plan.slots) : ctx, soloing, this.bar - soloing.from);
     const repeated: Part[] = [];
     const byPart: Partial<Record<Part, NoteEvent[]>> = {};
@@ -1233,6 +1345,10 @@ export class Engine {
       nextSlots,
       observations: draft?.observations,
       commit: pub.commit,
+      external,
+      upcoming: ending ? null : this.peekNextBar(),
+      bpm: this.bpm,
+      swing,
     });
     return {
       bar: this.bar,
@@ -1258,9 +1374,11 @@ export class Engine {
       repeated,
       trading: this.trading,
       solo: soloing ? { part: soloing.part, bar: this.bar - soloing.from, of: soloing.bars } : null,
+      ...(this.following ? { softness: this.following } : {}),
       ...(this.liveKey ? { key: this.liveKey } : {}),
       ...(this.liveChord ? { liveHarmony: true } : {}),
       ...(draft && this.musiciansVersion >= HARMONY_VERSION ? performedOf(draft) : {}),
+      ...(external ? { external } : {}),
       ...pub,
     };
   }
