@@ -12,7 +12,7 @@ import { DEFAULT_PERSONALITY, PERSONALITIES, PERSONALITY_LABELS, type Personalit
 import { Trader } from "./core/trade";
 import { DEFAULT_LISTENING, LISTENING_LABELS, LISTENING_READY, listeningKey, NO_LISTENING, parseListening, type Listening } from "./core/listening";
 import { CUE_LABELS, CUES, cueForKey, Engine, type BarPlan, type Cue } from "./core/engine";
-import { NeuralBassGenerator, type NeuralBassConfig, type NeuralBassMovement, type NeuralBassStatus, type NeuralBassStyle } from "./core/neural-bass";
+import { NeuralBassRealizer, type NeuralBassConfig, type NeuralBassMovement, type NeuralBassStatus, type NeuralBassStyle } from "./core/neural-bass";
 import { NoteTracker, type PlayedNote } from "./core/features";
 import { ColdTempo, FollowMeController, freeJamChart, inferBarChord, type FollowStatus } from "./core/follow";
 import { allGenres, getGenre } from "./core/genres";
@@ -242,8 +242,8 @@ interface Session {
   replay: boolean;
   /** Follow Me controller when running in chartless mode. */
   follow: FollowMeController | null;
-  /** Neural bass generator for Dom when playing live. */
-  neuralBass: NeuralBassGenerator | null;
+  /** Neural bass realizer for Dom when playing live. */
+  neuralBass: NeuralBassRealizer | null;
 }
 
 // ---------- chart ----------
@@ -1530,8 +1530,21 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   const player = replay ? new SessionPlayer(replay) : null;
   // The musicians the player switched on in Studio play from the first bar; a switch while playing is a control.
   const musicians = !replay && musiciansListen ? { version: MUSICIANS_VERSION } : undefined;
-  const neuralBass = replay ? null : new NeuralBassGenerator(domNeuralConfig, renderDomNeuralStatus);
-  const engine = player ? player.engine : new Engine(c, { config, seed, genre, swing, countIn: c.countIn, band: startBand, personality, sensitivity, ...(musicians ? { musicians } : {}), generator: neuralBass ?? undefined });
+  const neuralBass = replay ? null : new NeuralBassRealizer(domNeuralConfig, renderDomNeuralStatus);
+  const engine = player
+    ? player.engine
+    : new Engine(c, {
+        config,
+        seed,
+        genre,
+        swing,
+        countIn: c.countIn,
+        band: startBand,
+        personality,
+        sensitivity,
+        ...(musicians ? { musicians } : {}),
+        ...(neuralBass ? { realizers: { bass: neuralBass.realizer }, onBarCommitted: neuralBass.onBarCommitted } : {}),
+      });
   // What the player holds (the substitutions in charted play, Stage) is the engine's from the first bar, so a replay has it as well.
   if (!replay) syncEngineSettings(engine, !!followInit);
   const followCtrl = followInit ? new FollowMeController(genre.id, followInit.bpm) : null;

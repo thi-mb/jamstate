@@ -12,7 +12,7 @@
 
 import type { Resolving } from "./harmony";
 import type { CommitRecord, EnsemblePlan, EvidenceRef, FallbackCode, Memories, PlayedAction } from "./musicians";
-import { PARTS, type Part } from "./types";
+import { PARTS, type NoteEvent, type Part } from "./types";
 
 /** The shape of the records in a file. A newer build's records are refused, not read as these. */
 export const COMMITS_FORMAT = 1;
@@ -31,6 +31,7 @@ export interface SessionCommit {
   cutoff?: number;
   evidence?: EvidenceRef;
   resolving?: Resolving;
+  notes?: Partial<Record<Part, NoteEvent[]>>;
   hash: string;
   planHash: string;
 }
@@ -59,6 +60,7 @@ export function toSessionCommit(c: CommitRecord): SessionCommit {
     ...(c.cutoff !== undefined ? { cutoff: c.cutoff } : {}),
     ...(c.evidence ? { evidence: clone(c.evidence) } : {}),
     ...(c.resolving ? { resolving: { ...c.resolving } } : {}),
+    ...(c.notes && Object.keys(c.notes).length ? { notes: clone(c.notes) } : {}),
     hash: c.hash,
     planHash: c.planHash,
   };
@@ -80,6 +82,7 @@ export function fromSessionCommit(s: SessionCommit): CommitRecord {
     ...(s.cutoff !== undefined ? { cutoff: s.cutoff } : {}),
     ...(s.evidence ? { evidence: clone(s.evidence) } : {}),
     ...(s.resolving ? { resolving: { ...s.resolving } } : {}),
+    ...(s.notes && Object.keys(s.notes).length ? { notes: clone(s.notes) } : {}),
     hash: s.hash,
     planHash: s.planHash,
   };

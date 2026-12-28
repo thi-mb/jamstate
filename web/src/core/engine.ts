@@ -11,7 +11,7 @@ import { getGenre } from "./genres";
 import { GrooveGenerator } from "./groove";
 import { DEFAULT_PERSONALITY, leadingStyle, type LeadingStyle, type Personality } from "./leading";
 import { describeMove, parseMove, type Move } from "./moves";
-import { COMPING_VERSION, Ensemble, HARMONY_BARS, HARMONY_VERSION, HISTORY_BARS, MUSICIAN_VERSIONS, MUSICIANS_VERSION, PASS_THROUGH_VERSION, type BreakCue, type CommitRecord, type Draft, type Hearing, type Memories, type Policies, type SlotSpan } from "./musicians";
+import { COMPING_VERSION, Ensemble, HARMONY_BARS, HARMONY_VERSION, HISTORY_BARS, MUSICIAN_VERSIONS, MUSICIANS_VERSION, PASS_THROUGH_VERSION, type BreakCue, type CommitRecord, type Draft, type Hearing, type Memories, type Observation, type Policies, type Realizers, type SlotSpan } from "./musicians";
 import { performedContext } from "./harmony";
 import { policiesFor } from "./policies";
 import { barHash, r4, rngFor } from "./rand";
@@ -236,9 +236,30 @@ export interface PlayerSettings {
   solo: readonly Part[];
 }
 
+/** What was published for a bar, handed to observers (e.g. async neural prefetchers) once the bar is committed. */
+export interface CommittedBar {
+  ctx: BarContext;
+  /** Straight-grid notes by part, as committed. */
+  byPart: Partial<Record<Part, NoteEvent[]>>;
+  /** Roles counted as heard (active and not silenced on Stage). */
+  heard: Part[];
+  /** The chords actually performed in this bar (Ensemble's performed slots, or ctx.slots). */
+  slots: SlotSpan[];
+  /** Anticipated chord slots for the upcoming bar (bar + 1), or null at the end of the form. */
+  nextSlots: ChordSlot[] | null;
+  /** Player observations heard up to this bar's cutoff (when musicians are listening). */
+  observations?: readonly Observation[];
+  /** Commit record when the musicians played. */
+  commit?: CommitRecord;
+}
+
 export interface EngineOptions {
   config?: Partial<GovernorConfig>;
   generator?: PartGenerator;
+  /** Custom per-role realizers (e.g. a neural musician, ADR-0027), used by both Ensemble and GrooveGenerator. */
+  realizers?: Realizers;
+  /** Called once per committed bar after publish, with heard-only role info and upcoming chord slots. */
+  onBarCommitted?: (committed: CommittedBar) => void;
   intensity?: number;
   layers?: Part[];
   /** Seeds every choice the band makes (patterns, ghosts, timing). */
@@ -370,6 +391,8 @@ export class Engine {
   private customGenerator: boolean;
   /** Policies handed in (tests), which stand in for the version's own. */
   private customPolicies: Policies | undefined;
+  /** Observer called once per committed bar after publish (e.g. async neural prefetch). */
+  private onBarCommitted: ((committed: CommittedBar) => void) | undefined;
   /** Records the musicians play from, when a recording is played back exactly. */
   private commits: ReadonlyMap<number, CommitRecord> | undefined;
   /** Where the musicians hear the player (v0.7.1), and the tempo of the bar last prepared. */
@@ -390,8 +413,9 @@ export class Engine {
   ) {
     this.config = { ...DEFAULT_GOVERNOR, ...opts.config };
     this.seed = opts.seed ?? 1;
-    this.generator = opts.generator ?? new GrooveGenerator();
+    this.generator = opts.generator ?? new GrooveGenerator(opts.realizers);
     this.customGenerator = !!opts.generator;
+    this.onBarCommitted = opts.onBarCommitted;
     this.lookahead = opts.lookahead ?? DEFAULT_LOOKAHEAD;
     this.genre = opts.genre ?? getGenre(chart.genre);
     this.swingOverride = opts.swing ?? null;
@@ -407,7 +431,7 @@ export class Engine {
     this.customPolicies = opts.policies;
     this.commits = opts.commits;
     this.substitutions = !!opts.substitutions;
-    this.ensemble = new Ensemble();
+    this.ensemble = new Ensemble({ realizers: opts.realizers });
     if (opts.musicians) {
       requireVersion(opts.musicians.version);
       this.requireOwnGenerator();
@@ -907,12 +931,16 @@ export class Engine {
     return -1;
   }
 
-  private peekNextChord(): Chord | null {
+  private peekNextSlots(): ChordSlot[] | null {
     const s = this.sectionAt(this.formPos);
-    if (this.barInSection + 1 < this.sectionLength()) return s.barChords(this.barInSection + 1)[0].chord;
+    if (this.barInSection + 1 < this.sectionLength()) return s.barChords(this.barInSection + 1);
     const nextPos = this.formPos + 1 < this.chart.form.length ? this.formPos + 1 : this.config.loop ? 0 : -1;
     if (nextPos < 0) return null;
-    return this.sectionAt(nextPos).barChords(0)[0].chord;
+    return this.sectionAt(nextPos).barChords(0);
+  }
+
+  private peekNextChord(): Chord | null {
+    return this.peekNextSlots()?.[0]?.chord ?? null;
   }
 
   /** Apply recorded controls stamped with the bar just prepared (session replay). */
@@ -1010,12 +1038,22 @@ export class Engine {
     for (const p of ctx.parts) byPart[p] = gen[p] ?? [];
     const events = this.feelBar(byPart, this.bar, this.swingFor(this.chart.form[0]), false);
     this.lastBarBpm = this.bpm;
+    const pub = this.publish(draft, events);
+    this.onBarCommitted?.({
+      ctx,
+      byPart,
+      heard: draft ? [...draft.plan.heard] : ctx.parts.filter((p) => !this.silenced.includes(p)),
+      slots: ctx.slots.map((s) => ({ start: s.start, dur: s.dur, chord: s.chord.symbol })),
+      nextSlots: this.sectionAt(0).barChords(0),
+      observations: draft?.observations,
+      commit: pub.commit,
+    });
     return {
       bar: this.bar, bpm: this.bpm, kind: "count_in", section: "count-in", formPos: 0, barInSection: i, sectionBars: this.countInTotal, chords: [],
       intensity: this.intensity, target: this.target ?? this.intensity, level: 1, layers: [], lineup: this.lineup, band: this.band, feel: this.feel, genre: this.genre.id,
       swing: this.swingFor(this.chart.form[0]), events,
       stingers: [], moves: resolved, repeated: [],
-      ...this.publish(draft, events),
+      ...pub,
     };
   }
 
@@ -1176,6 +1214,26 @@ export class Engine {
     const events = this.feelBar(byPart, this.bar, swing, ending);
     if (ending) this.done = true;
     this.lastBarBpm = this.bpm;
+    const pub = this.publish(draft, events);
+    const performedSlots: SlotSpan[] = draft
+      ? draft.plan.slots.map((s) => ({ ...s }))
+      : slots.map((s) => ({ start: s.start, dur: s.dur, chord: s.chord.symbol }));
+    const nextSlots: ChordSlot[] | null = ending
+      ? null
+      : this.liveNextChord
+        ? this.parseLiveSlots(this.liveNextChord)
+        : this.liveChord
+          ? slots
+          : this.peekNextSlots();
+    this.onBarCommitted?.({
+      ctx,
+      byPart,
+      heard: draft ? [...draft.plan.heard] : ctx.parts.filter((p) => !this.silenced.includes(p)),
+      slots: performedSlots,
+      nextSlots,
+      observations: draft?.observations,
+      commit: pub.commit,
+    });
     return {
       bar: this.bar,
       bpm: this.bpm,
@@ -1203,7 +1261,7 @@ export class Engine {
       ...(this.liveKey ? { key: this.liveKey } : {}),
       ...(this.liveChord ? { liveHarmony: true } : {}),
       ...(draft && this.musiciansVersion >= HARMONY_VERSION ? performedOf(draft) : {}),
-      ...this.publish(draft, events),
+      ...pub,
     };
   }
 }
