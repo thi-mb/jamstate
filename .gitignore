@@ -24,6 +24,8 @@ research/papers/
 research/demos/
 research/demos_v2/
 research/demos_phase2/
+research/demos_june/
+research/runs/*.log
 research/runs/**/*.pt
 research/runs/**/*.pth
 research/runs/**/*.bin

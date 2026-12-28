@@ -16,6 +16,11 @@ static host can't. Python standard library only.
   off. The page uses it when no Claude key is pasted in the page (it sends
   `x-api-key: relay`); a page key goes straight to Anthropic instead.
 
+- `POST /api/relay/bass/generate` and `POST /api/relay/drums/generate`: the
+  neural Dom and June, forwarded to `--bass-url` / `--drums-url` (or
+  `JAMSTATE_BASS_URL` / `JAMSTATE_DRUMS_URL`). Off without them. See
+  [neural musicians](../docs/neural-musicians.md).
+
   The relays forward bytes: the prompt, the questions and the move checking
   live in the page (`web/src/core/brain`). A request's own `Authorization`
   header is passed through. Without one, the server adds its own key

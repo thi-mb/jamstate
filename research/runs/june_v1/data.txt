@@ -1,0 +1,5 @@
+8743/10454 songs parsed
+dropped 353 training songs that are held-out songs under another name
+[train] songs 5665 {'gmd': 875, 'slakh': 878, 'lakh': 3912} bars 486843 | styles {'FUNK': 642, 'JAZZ': 357, 'POP': 596, 'LATIN': 572, 'ROCK': 986, 'BLUES': 172, 'GENERAL': 1983, 'METAL': 357}
+[validation] songs 1302 {'gmd': 121, 'slakh': 233, 'lakh': 948} bars 115093 | styles {'FUNK': 109, 'LATIN': 161, 'JAZZ': 82, 'ROCK': 193, 'POP': 153, 'GENERAL': 475, 'BLUES': 41, 'METAL': 88}
+[test] songs 1423 {'gmd': 129, 'slakh': 129, 'lakh': 1165} bars 133496 | styles {'FUNK': 162, 'POP': 210, 'ROCK': 242, 'LATIN': 134, 'JAZZ': 70, 'GENERAL': 433, 'BLUES': 66, 'METAL': 106}

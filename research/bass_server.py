@@ -277,7 +277,7 @@ def jamstate_bar_to_model_bar(raw_bar: dict[str, Any], bpb: int = 4) -> dict[str
         dur = max(0.05, float(ev.get("dur", 0.25)))
         pitch = int(ev.get("note", 0))
         vel = int(ev.get("vel", 90))
-        if vel <= 0:
+        if vel <= 0 or pitch < 0:  # -1 is a muted strum on an audio input (ADR-0023): no pitch for Dom to follow
             continue
 
         pos = int(round(start * scale))

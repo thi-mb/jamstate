@@ -1,0 +1,337 @@
+{
+ "epoch": 8,
+ "served": {
+  "bars": 64,
+  "done as asked %": {
+   "fill, last beat": {
+    "on": 95.3,
+    "new": 93.8
+   },
+   "fill, longer": {
+    "on": 96.9,
+    "new": 95.3
+   },
+   "crash": {
+    "on": 100.0,
+    "new": 100.0
+   },
+   "no fill": {
+    "on": 98.4,
+    "new": 100.0
+   },
+   "ride": {
+    "on": 100.0,
+    "new": 100.0
+   },
+   "half time": {
+    "on": 95.3,
+    "new": 100.0
+   },
+   "double time": {
+    "on": 90.6,
+    "new": 100.0
+   }
+  },
+  "fill of the length asked for %": 91.0,
+  "hits per bar by level": [
+   11.2,
+   13.3,
+   15.8,
+   19.4
+  ],
+  "latency ms": {
+   "median": 66,
+   "95th percentile": 97
+  }
+ },
+ "rollout, 64 bars, nothing told": {
+  "told the original part's labels": false,
+  "original": {
+   "hits": 16.74,
+   "repeat_exact": 0.08,
+   "core_same": 0.36,
+   "core_jaccard": 0.73,
+   "core_streak": 9.96,
+   "core_loop": 12.9,
+   "backbeat": 0.75,
+   "cym_vel_std": 15.31,
+   "ghosts": 0.54,
+   "kicks": 3.85,
+   "fills": 0.12,
+   "loud": 85.19
+  },
+  "june": {
+   "hits": 16.71,
+   "repeat_exact": 0.28,
+   "core_same": 0.62,
+   "core_jaccard": 0.87,
+   "core_streak": 34.92,
+   "core_loop": 45.85,
+   "backbeat": 0.81,
+   "cym_vel_std": 11.48,
+   "ghosts": 0.31,
+   "kicks": 3.91,
+   "fills": 0.01,
+   "loud": 84.78
+  },
+  "longest run of one pattern": {
+   "original": {
+    "two-bar loops count": {
+     "median": 8.5,
+     "90th percentile": 25.9,
+     "longest": 47
+    },
+    "songs": 48,
+    "bars": 64,
+    "mean": 10.0,
+    "median": 6.5,
+    "90th percentile": 22.2,
+    "longest": 47,
+    "whole song on one pattern %": 0.0
+   },
+   "june": {
+    "two-bar loops count": {
+     "median": 50.0,
+     "90th percentile": 64.0,
+     "longest": 64
+    },
+    "songs": 48,
+    "bars": 64,
+    "mean": 34.9,
+    "median": 36.0,
+    "90th percentile": 64.0,
+    "longest": 64,
+    "whole song on one pattern %": 27.1
+   }
+  }
+ },
+ "rollout, 16 bars, told the original part's labels": {
+  "told the original part's labels": true,
+  "original": {
+   "hits": 15.72,
+   "repeat_exact": 0.12,
+   "core_same": 0.45,
+   "core_jaccard": 0.74,
+   "core_streak": 6.09,
+   "backbeat": 0.76,
+   "cym_vel_std": 12.82,
+   "ghosts": 0.46,
+   "kicks": 3.57,
+   "fills": 0.09,
+   "loud": 89.8
+  },
+  "june": {
+   "hits": 15.59,
+   "repeat_exact": 0.11,
+   "core_same": 0.54,
+   "core_jaccard": 0.83,
+   "core_streak": 7.25,
+   "backbeat": 0.82,
+   "cym_vel_std": 12.12,
+   "ghosts": 0.37,
+   "kicks": 3.64,
+   "fills": 0.09,
+   "loud": 90.28
+  },
+  "longest run of one pattern": {
+   "original": {
+    "songs": 96,
+    "bars": 16,
+    "mean": 6.1,
+    "median": 5.0,
+    "90th percentile": 15.0,
+    "longest": 16,
+    "whole song on one pattern %": 8.3
+   },
+   "june": {
+    "songs": 96,
+    "bars": 16,
+    "mean": 7.2,
+    "median": 6.5,
+    "90th percentile": 15.0,
+    "longest": 16,
+    "whole song on one pattern %": 8.3
+   }
+  }
+ },
+ "controls, straight from the model": {
+  "fill": {
+   "0": 99.0,
+   "1": 92.7,
+   "1, right length": 85.4,
+   "2": 94.8,
+   "2, right length": 92.7
+  },
+  "crash": {
+   "0": 99.0,
+   "1": 100.0
+  },
+  "cym": {
+   "0": 93.8,
+   "1": 95.8
+  },
+  "time": {
+   "0": 99.0,
+   "1": 77.1,
+   "2": 57.3
+  },
+  "dens": {
+   "0": 5.7,
+   "1": 12.8,
+   "2": 15.5,
+   "3": 19.2
+  },
+  "loud": {
+   "0": 79.0,
+   "1": 89.1,
+   "2": 96.3,
+   "3": 106.9
+  }
+ },
+ "listen": {
+  "bars": 192,
+  "kicks off the one and three landing with the bass %": {
+   "original part": {
+    "%": 74.8,
+    "kicks": 349
+   },
+   "June, this bass": {
+    "%": 57.2,
+    "kicks": 376
+   },
+   "June, another song's bass": {
+    "%": 55.6,
+    "kicks": 302
+   }
+  },
+  "what the right bass adds, points": {
+   "mean": 1.6,
+   "95% interval": [
+    -6.0,
+    8.9
+   ]
+  },
+  "hits per bar, no level given": {
+   "sparse band": 11.2,
+   "busy band": 14.6
+  }
+ },
+ "jams through the engine": {
+  "seed 23": {
+   "blues-rock_1": {
+    "bars": 64,
+    "longest run of one pattern": 11,
+    "or going round two bars": 17,
+    "same as the bar before %": 57.1,
+    "patterns used": 5
+   },
+   "blues-rock_3": {
+    "bars": 64,
+    "longest run of one pattern": 4,
+    "or going round two bars": 8,
+    "same as the bar before %": 44.4,
+    "patterns used": 13
+   },
+   "funk_1": {
+    "bars": 64,
+    "longest run of one pattern": 5,
+    "or going round two bars": 9,
+    "same as the bar before %": 50.8,
+    "patterns used": 4
+   },
+   "funk_3": {
+    "bars": 64,
+    "longest run of one pattern": 4,
+    "or going round two bars": 5,
+    "same as the bar before %": 39.7,
+    "patterns used": 11
+   },
+   "jazz_1": {
+    "bars": 64,
+    "longest run of one pattern": 6,
+    "or going round two bars": 7,
+    "same as the bar before %": 46.0,
+    "patterns used": 8
+   },
+   "jazz_3": {
+    "bars": 64,
+    "longest run of one pattern": 4,
+    "or going round two bars": 5,
+    "same as the bar before %": 17.5,
+    "patterns used": 38
+   },
+   "late-set": {
+    "bars": 100,
+    "longest run of one pattern": 7,
+    "or going round two bars": 7,
+    "same as the bar before %": 49.5,
+    "patterns used": 18
+   },
+   "night-shift": {
+    "bars": 52,
+    "longest run of one pattern": 3,
+    "or going round two bars": 6,
+    "same as the bar before %": 7.8,
+    "patterns used": 27
+   }
+  },
+  "seed 7": {
+   "blues-rock_1": {
+    "bars": 64,
+    "longest run of one pattern": 4,
+    "or going round two bars": 7,
+    "same as the bar before %": 39.7,
+    "patterns used": 6
+   },
+   "blues-rock_3": {
+    "bars": 64,
+    "longest run of one pattern": 6,
+    "or going round two bars": 6,
+    "same as the bar before %": 52.4,
+    "patterns used": 11
+   },
+   "funk_1": {
+    "bars": 64,
+    "longest run of one pattern": 4,
+    "or going round two bars": 7,
+    "same as the bar before %": 23.8,
+    "patterns used": 8
+   },
+   "funk_3": {
+    "bars": 64,
+    "longest run of one pattern": 4,
+    "or going round two bars": 6,
+    "same as the bar before %": 31.7,
+    "patterns used": 12
+   },
+   "jazz_1": {
+    "bars": 64,
+    "longest run of one pattern": 9,
+    "or going round two bars": 9,
+    "same as the bar before %": 65.1,
+    "patterns used": 7
+   },
+   "jazz_3": {
+    "bars": 64,
+    "longest run of one pattern": 1,
+    "or going round two bars": 1,
+    "same as the bar before %": 0.0,
+    "patterns used": 64
+   },
+   "late-set": {
+    "bars": 100,
+    "longest run of one pattern": 9,
+    "or going round two bars": 10,
+    "same as the bar before %": 35.4,
+    "patterns used": 33
+   },
+   "night-shift": {
+    "bars": 52,
+    "longest run of one pattern": 6,
+    "or going round two bars": 6,
+    "same as the bar before %": 23.5,
+    "patterns used": 33
+   }
+  }
+ }
+}
