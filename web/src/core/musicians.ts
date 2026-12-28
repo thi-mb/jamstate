@@ -340,6 +340,9 @@ export type Policies = Partial<Record<Part, Policy>>;
 export type RoleRealizer = (ctx: BarContext, memory: RoleMemory, directive: RoleDirective) => Realized | null;
 export type Realizers = Partial<Record<Part, RoleRealizer>>;
 
+/** What `recorded` realizers played in a bar while the policies were off, with the memory each role had after it: what a commit record keeps while they're on. */
+export type ExternalNotes = Partial<Record<Part, { notes: NoteEvent[]; memory: RoleMemory }>>;
+
 /** Keep the groove: the pass-through every role starts with. */
 export const passThrough =
   (role: Part): Policy =>

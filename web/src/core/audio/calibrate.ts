@@ -38,16 +38,28 @@ export function calibrateLevels(silence: number[], soft: LevelTake, hard: LevelT
 }
 
 /**
- * Input latency from playing along to clicks: each click's nearest onset
- * within 250 ms, the median offset, less the output latency (the player
- * heard each click that much late). Null with fewer than four answers.
+ * How late (seconds) an answer to a click may come and still be that click's:
+ * under the 0.6 s between clicks, so it is never the next one's. Input and
+ * output delay add up here; 280 ms together has been seen on a real setup.
+ */
+const ANSWER = { from: -0.14, to: 0.45 };
+/** Answers this close to each other are the same delay. */
+const AGREE = 0.06;
+
+/** The delay most clicks were answered with: each click's onset at that delay, less the click. A stray onset (a string let go) doesn't agree with the rest. */
+export function tapOffsets(clicks: number[], onsets: number[]): number[] {
+  const all = clicks.map((c) => onsets.map((o) => o - c).filter((d) => d >= ANSWER.from && d <= ANSWER.to));
+  const near = (d: number) => all.flatMap((ds) => (ds.length ? [ds.reduce((b, x) => (Math.abs(x - d) < Math.abs(b - d) ? x : b))] : [])).filter((x) => Math.abs(x - d) <= AGREE);
+  return all.flat().map(near).reduce((best, x) => (x.length > best.length ? x : best), []);
+}
+
+/**
+ * Input latency from playing along to clicks: the median delay of the answers,
+ * less the output latency (the player heard each click that much late). Null
+ * with fewer than four answers that agree.
  */
 export function latencyFromTaps(clicks: number[], onsets: number[], outputLatency: number): number | null {
-  const offsets: number[] = [];
-  for (const c of clicks) {
-    const near = onsets.filter((o) => Math.abs(o - c - 0.05) <= 0.2);
-    if (near.length) offsets.push(near.reduce((b, o) => (Math.abs(o - c) < Math.abs(b - c) ? o : b)) - c);
-  }
+  const offsets = tapOffsets(clicks, onsets);
   if (offsets.length < 4) return null;
-  return Math.max(0, Math.min(0.15, quantile(offsets, 0.5) - outputLatency));
+  return Math.max(0, quantile(offsets, 0.5) - outputLatency);
 }

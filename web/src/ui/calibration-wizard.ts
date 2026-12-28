@@ -4,7 +4,7 @@
 // be redone; nothing is saved until the player has tried the result.
 // The arithmetic stays in core/audio/calibrate.ts.
 
-import { calibrateLevels, latencyFromTaps, type LevelTake } from "../core/audio/calibrate";
+import { calibrateLevels, latencyFromTaps, tapOffsets, type LevelTake } from "../core/audio/calibrate";
 import { DEFAULT_CALIBRATION, type AudioListener, type Calibration } from "../core/audio/listener";
 
 export interface CalibrationHost {
@@ -250,7 +250,7 @@ export class CalibrationWizard {
     if (!take) return;
     this.busy = false;
     this.latency = latencyFromTaps(clicks, take.onsetTimes, this.host.outputLatency());
-    const answered = clicks.filter((c) => take.onsetTimes.some((o) => Math.abs(o - c - 0.05) <= 0.2)).length;
+    const answered = tapOffsets(clicks, take.onsetTimes).length;
     if (this.latency === null) {
       this.render(
         `<div class="cal-kicker">Step ${i + 1} of ${STEPS.length} · Timing</div>

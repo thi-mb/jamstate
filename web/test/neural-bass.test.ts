@@ -245,6 +245,45 @@ describe("NeuralBassRealizer on PR #43 Ensemble seam", () => {
     neural.stop();
   });
 
+  it("rides out a short stall on what he last played over the same chords, then gives way", async () => {
+    const chart = loadChart({ ...FUNK_CHART, sections: [{ name: "verse", bars: 12, intensity: 0.55, chords: ["Fm", "Db"] }] });
+    let down = false;
+    let n = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      if (down) throw new Error("connection lost");
+      return new Response(JSON.stringify({ events: [{ start: 0, dur: 0.5, note: 36 + n++, vel: 100, part: "bass" }], latency_ms: 20, style: "FUNK" }));
+    }));
+    const dom = new NeuralBassRealizer(() => makeConfig());
+    const engine = new Engine(chart, { seed: 3, genre: getGenre("funk"), countIn: 0, musicians: { version: MUSICIANS_VERSION }, realizers: { bass: dom.realizer }, onBarCommitted: dom.onBarCommitted });
+    const lines: (number | null)[] = [];
+    for (let p = engine.nextBar(); p; p = engine.nextBar()) {
+      lines.push(p.commit!.notes?.bass?.[0].note ?? null);
+      // Each bar is asked for while the one before it is prepared: bar 5 on never come.
+      down = p.bar >= 3;
+      await flushAsync();
+    }
+    // Bar 0 is the rules' (nothing heard yet), 1–4 his; then bars 3, 4 and 3 again, over the chords they were played over.
+    expect(lines).toEqual([null, 36, 37, 38, 39, 38, 39, 38, null, null, null, null]);
+    expect(dom.stats).toMatchObject({ hits: 4, held: 3 });
+  });
+
+  it("replays offline note for note with the musicians' policies off", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ events: [{ start: 0.75, dur: 0.4, note: 43, vel: 99, part: "bass" }], latency_ms: 10, style: "FUNK" }))));
+    const chart = loadChart(FUNK_CHART);
+    const neural = new NeuralBassRealizer(() => makeConfig());
+    const engine = new Engine(chart, { seed: 42, genre: getGenre("funk"), countIn: chart.countIn, realizers: { bass: neural.realizer }, onBarCommitted: neural.onBarCommitted });
+    const rec = new SessionRecorder({ chart: FUNK_CHART, genre: "funk", swing: null, band: engine.band, seed: 42, countIn: chart.countIn, config: {}, leader: "none", everyBars: 4 });
+    for (let i = 0; i < 8; i++) {
+      rec.bar(engine.nextBar()!);
+      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    expect(neural.stats.hits).toBeGreaterThan(3);
+    vi.stubGlobal("fetch", vi.fn(() => { throw new Error("offline replay must not call fetch"); }));
+    const file = checkSession(JSON.parse(JSON.stringify(rec.finish(engine))));
+    expect((await replaySession(file)).mismatches).toEqual([]);
+  });
+
   it("alignNeuralToKick snaps off-grid slips onto June's kick without stacking adjacent 16th notes", () => {
     const events: NoteEvent[] = [
       { start: 0.0, dur: 0.22, note: 41, vel: 100, part: "bass" },

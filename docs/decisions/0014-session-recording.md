@@ -79,6 +79,12 @@ did.
   engine had prepared when the change was made (−1 before the first bar),
   and it lands on the bar after. That is the rule for every control in this
   record; the new ones follow it.
+- **The `softness` control** (`{softness}`, 0 to 1): how far the band is held down
+  under a player who plays softer than usual
+  ([ADR-0028](0028-following-loudness.md)).
+- **`external`** on a bar: `{role: {notes, memory}}`, what a neural musician
+  played while the musicians were off. With them on it is in the bar's commit
+  record (`notes`). A replay plays these notes; nothing else can give them back.
 - **The summary of a bar** gains `performed` (the chords the band played) and
   `reason`, only when the band agreed on chords other than the written ones.
 

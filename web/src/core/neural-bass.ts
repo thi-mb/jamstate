@@ -16,8 +16,9 @@
 import type { ChordSlot } from "./chart";
 import type { BarContext, CommittedBar } from "./engine";
 import { KICK_SNAP, type Realized } from "./groove";
-import type { Observation, RoleAction, RoleDirective, RoleMemory, RoleRealizer } from "./musicians";
-import type { NoteEvent, Part } from "./types";
+import { HeardHistory, HOLD_BARS } from "./heard-history";
+import type { RoleAction, RoleDirective, RoleMemory, RoleRealizer } from "./musicians";
+import type { NoteEvent } from "./types";
 
 export type NeuralBassStyle = "AUTO" | "ROCK" | "JAZZ" | "FUNK" | "BLUES" | "METAL" | "POP" | "GENERAL";
 export type NeuralBassMovement = "AUTO" | "0" | "1" | "2";
@@ -38,16 +39,22 @@ export interface NeuralBassStatus {
   lastStyle: string | null;
   lastNotes: number;
   hits: number;
+  /** Bars played from an earlier one over the same chords because the new one was late. */
+  held: number;
   fallbacks: number;
   lastError: string | null;
 }
 
-interface BarSnapshot {
+/** A bar Dom played in time, to go back to over the same chords. */
+interface PlayedBar {
   bar: number;
-  chord: string;
-  bandEvents: NoteEvent[];
-  playerEvents: NoteEvent[];
+  level: number;
+  genre: string;
+  asked: NeuralBassStyle;
+  events: NoteEvent[];
 }
+
+const chordsOf = (slots: readonly ChordSlot[]): string => slots.map((s) => `${s.start}:${s.chord.symbol}`).join(" ");
 
 interface PrefetchedBar {
   bar: number;
@@ -92,10 +99,12 @@ export function alignNeuralToKick(events: readonly NoteEvent[], kicks: readonly 
 }
 
 export class NeuralBassRealizer {
-  private history: BarSnapshot[] = [];
+  private history = new HeardHistory("bass");
   private prefetched: PrefetchedBar | null = null;
+  /** His last bar over each set of chords, and the last bar that came in time. */
+  private played = new Map<string, PlayedBar>();
+  private lastFresh = -Infinity;
   private pendingBar: number | null = null;
-  private servedBar: number | null = null;
   private abort: AbortController | null = null;
   private stopped = false;
   private lastStyleRequested: string | null = null;
@@ -108,6 +117,7 @@ export class NeuralBassRealizer {
     lastStyle: null,
     lastNotes: 0,
     hits: 0,
+    held: 0,
     fallbacks: 0,
     lastError: null,
   };
@@ -128,16 +138,7 @@ export class NeuralBassRealizer {
    * Ensemble observations): attaches bar-end player notes to bar `bar`.
    */
   observePlayerNotes(bar: number, notes: { start: number; dur: number; note: number; vel: number }[]): void {
-    if (!notes.length) return;
-    const snap = this.history.find((h) => h.bar === bar);
-    if (!snap) return;
-    snap.playerEvents = notes.map((n) => ({
-      start: n.start,
-      dur: n.dur,
-      note: n.note,
-      vel: n.vel,
-      part: "player" as const,
-    }));
+    this.history.observe(bar, notes);
   }
 
   /** Cancel any in-flight prefetch when playback stops. */
@@ -147,9 +148,19 @@ export class NeuralBassRealizer {
     this.abort = null;
     this.pendingBar = null;
     this.prefetched = null;
-    this.servedBar = null;
+    this.played.clear();
+    this.lastFresh = -Infinity;
     this.lastLevel = null;
     this.lastHasDrums = null;
+  }
+
+  /** The line for `ctx`: the bar fetched for it, else (for a few bars, when that is late) the one he last played over these chords at about this level. */
+  private source(ctx: BarContext): NoteEvent[] | null {
+    const p = this.prefetched;
+    if (p && p.bar === ctx.bar && this.rootsMatch(p, ctx.slots)) return p.events;
+    if (ctx.bar - this.lastFresh > HOLD_BARS) return null;
+    const b = this.played.get(chordsOf(ctx.slots));
+    return b && b.genre === ctx.genre.id && b.asked === this.getConfig().style && Math.abs(b.level - ctx.level) <= 1 ? b.events : null;
   }
 
   private rootsMatch(p: PrefetchedBar, slots: readonly ChordSlot[]): boolean {
@@ -163,18 +174,12 @@ export class NeuralBassRealizer {
    */
   realize(ctx: BarContext, memory: RoleMemory, directive: RoleDirective): Realized | null {
     const cfg = this.getConfig();
-    if (!cfg.enabled || ctx.kind !== "play" || ctx.bpb !== 4 || directive.action === "rest") {
-      if (this.servedBar === ctx.bar) this.servedBar = null;
-      return null;
-    }
+    if (!cfg.enabled || ctx.kind !== "play" || ctx.bpb !== 4 || directive.action === "rest") return null;
 
-    const p = this.prefetched;
-    if (!p || p.bar !== ctx.bar || !this.rootsMatch(p, ctx.slots)) {
-      if (this.servedBar === ctx.bar) this.servedBar = null;
-      return null;
-    }
+    const line = this.source(ctx);
+    if (!line) return null;
 
-    let events = p.events.map((e) => ({ ...e }));
+    let events = line.map((e) => ({ ...e }));
     let played: RoleAction = "keep";
     if (directive.action === "align" && directive.plan?.kick?.length) {
       const aligned = alignNeuralToKick(events, directive.plan.kick);
@@ -183,7 +188,6 @@ export class NeuralBassRealizer {
         played = "align";
       }
     }
-    this.servedBar = ctx.bar;
     const lastNote = events.length ? events[events.length - 1].note : memory.last;
     return {
       events,
@@ -199,11 +203,11 @@ export class NeuralBassRealizer {
    * into the 4-bar history window, and prefetches bar + 1 asynchronously.
    */
   commit(committed: CommittedBar): void {
-    const { ctx, byPart, heard, slots, nextSlots, observations, commit: rec } = committed;
+    const { ctx, byPart, heard, nextSlots, commit: rec, external } = committed;
     const cfg = this.getConfig();
     const bassActive = ctx.parts.includes("bass");
     const canUseNeural = cfg.enabled && ctx.kind === "play" && ctx.bpb === 4 && bassActive && rec?.played.bass !== "rest";
-    const usedNeural = rec ? Boolean(rec.notes?.bass) : this.servedBar === ctx.bar;
+    const usedNeural = Boolean(rec ? rec.notes?.bass : external?.bass);
 
     if (canUseNeural) {
       if (usedNeural && this.prefetched && this.prefetched.bar === ctx.bar) {
@@ -213,6 +217,10 @@ export class NeuralBassRealizer {
         this.stats.lastStyle = this.prefetched.style;
         this.stats.lastNotes = (byPart.bass ?? this.prefetched.events).length;
         this.stats.lastError = null;
+        this.lastFresh = ctx.bar;
+        this.played.set(chordsOf(ctx.slots), { bar: ctx.bar, level: ctx.level, genre: ctx.genre.id, asked: cfg.style, events: this.prefetched.events });
+      } else if (usedNeural) {
+        this.stats.held++;
       } else {
         this.stats.fallbacks++;
       }
@@ -223,47 +231,30 @@ export class NeuralBassRealizer {
     }
 
     if (this.prefetched && this.prefetched.bar <= ctx.bar) this.prefetched = null;
-    if (this.servedBar !== null && this.servedBar <= ctx.bar) this.servedBar = null;
 
     if (ctx.kind === "play" && ctx.bpb === 4) {
-      // Only feed roles the player actually hears on Stage (excluding muted/un-soloed parts!),
-      // while always keeping Dom's own committed bassline for rhythmic continuity.
-      const heardSet = new Set<Part>(heard);
-      if (bassActive) heardSet.add("bass");
-      const bandEvents: NoteEvent[] = [];
-      for (const part of heardSet) {
-        const evs = byPart[part];
-        if (evs) bandEvents.push(...evs);
-      }
-      this.history.push({
-        bar: ctx.bar,
-        chord: slots[0]?.chord ?? ctx.slots[0]?.chord.symbol ?? "N",
-        bandEvents,
-        playerEvents: [],
-      });
-      if (this.history.length > 4) this.history.shift();
-
-      if (observations?.length) {
-        this.syncObservations(observations, ctx.bpb);
-      }
+      this.history.push(committed);
     }
 
     // Track section / energy / drum-layer transitions so the bass server can
     // break self-history inertia cleanly at musical boundaries.
     const hasDrums = heard.includes("drums");
-    const levelDelta = this.lastLevel !== null ? ctx.level - this.lastLevel : 0;
+    // The level of the bar he is asked for, not of the one just prepared: he comes up and down with the band, not a bar behind it.
+    const level = committed.upcoming?.level ?? ctx.level;
+    const levelDelta = this.lastLevel !== null ? level - this.lastLevel : 0;
     const drumsChanged = this.lastHasDrums !== null && hasDrums !== this.lastHasDrums;
     if (ctx.kind === "play") {
-      this.lastLevel = ctx.level;
+      this.lastLevel = level;
       this.lastHasDrums = hasDrums;
     }
 
     // Prefetch bar + 1 once we have >= 1 real played bar in history
     // (skip count-in cold start so Bar 1 establishes the band's pocket & key cleanly!)
-    if (cfg.enabled && !this.stopped && ctx.bpb === 4 && ctx.kind === "play" && this.history.length > 0 && nextSlots?.length) {
+    if (cfg.enabled && !this.stopped && ctx.bpb === 4 && ctx.kind === "play" && this.history.bars.length > 0 && nextSlots?.length) {
       const nextBarInPhrase = ctx.lastBarOfSection ? 0 : (ctx.barInPhrase + 1) % Math.max(1, ctx.phraseBars);
       const phraseTurnaround = !ctx.lastBarOfSection && nextBarInPhrase === Math.max(1, ctx.phraseBars) - 1;
       this.prefetchNext(ctx.bar + 1, nextSlots, ctx, cfg, {
+        level,
         coldStart: false,
         hasDrums,
         sectionChange: ctx.lastBarOfSection,
@@ -274,32 +265,13 @@ export class NeuralBassRealizer {
     }
   }
 
-  /** Map PR #43's cutoff-gated player observations onto the bars in our rolling history. */
-  private syncObservations(observations: readonly Observation[], bpb: number): void {
-    for (const h of this.history) {
-      const start = h.bar * bpb;
-      const end = start + bpb;
-      const evs: NoteEvent[] = [];
-      for (const o of observations) {
-        if (o.onset < start || o.onset >= end) continue;
-        evs.push({
-          start: o.onset - start,
-          dur: Math.max(0.05, Math.min(o.dur, end - o.onset)),
-          note: o.note,
-          vel: o.vel,
-          part: "player",
-        });
-      }
-      if (evs.length) h.playerEvents = evs;
-    }
-  }
-
   private prefetchNext(
     nextBar: number,
     nextSlots: readonly ChordSlot[],
     ctx: BarContext,
     cfg: NeuralBassConfig,
     hints: {
+      level: number;
       coldStart: boolean;
       hasDrums: boolean;
       sectionChange: boolean;
@@ -319,16 +291,13 @@ export class NeuralBassRealizer {
     const slotRoots = nextSlots.map((s) => s.chord.root);
 
     const payload = {
-      bars: this.history.map((h) => ({
-        chord: h.chord,
-        events: [...h.bandEvents, ...h.playerEvents],
-      })),
+      bars: this.history.payload(),
       bpb: ctx.bpb,
       target_chord: nextSlots[0].chord.symbol,
       target_slots: nextSlots.map((s) => ({ start: s.start, dur: s.dur, symbol: s.chord.symbol })),
       genre: ctx.genre.id,
       style: cfg.style === "AUTO" ? null : cfg.style,
-      level: ctx.level,
+      level: hints.level,
       movement: cfg.movement === "AUTO" ? "AUTO" : Number(cfg.movement),
       cfg_scale: cfg.cfgScale ?? (cfg.style !== "AUTO" ? 1.65 : 1.35),
       temp_pos: cfg.tempPos ?? 0.65,

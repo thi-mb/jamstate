@@ -5,7 +5,7 @@
 
 import { SampleLibrary } from "./audio/sampler";
 import { Synth } from "./audio/synth";
-import { decodeWav } from "./core/audio/wav";
+import { decodeWav, fitPeak, mixGain } from "./core/audio/wav";
 import { bandParts, type Band } from "./core/band";
 import { loadChart, type ChartJSON } from "./core/chart";
 import { Engine, type BarPlan } from "./core/engine";
@@ -189,7 +189,7 @@ export async function renderSession(
         const src = ctx.createBufferSource();
         src.buffer = ab;
         const g = ctx.createGain();
-        g.gain.value = 0.85;
+        g.gain.value = mixGain(mono, decoded.rate);
         src.connect(g).connect(ctx.destination);
         const bar0Offset = file.input.audio.bar_starts[0] ?? 0;
         const when = barTimes[0] - bar0Offset;
@@ -202,7 +202,9 @@ export async function renderSession(
   }
 
   const buf = await ctx.startRendering();
-  return wav(buf.getChannelData(0), buf.getChannelData(1), rate);
+  const [left, right] = [buf.getChannelData(0), buf.getChannelData(1)];
+  fitPeak([left, right]);
+  return wav(left, right, rate);
 }
 
 /** 16-bit stereo WAV. */

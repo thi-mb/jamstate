@@ -15,6 +15,17 @@ import type { LeaderContext } from "./rules";
 import { performedChords } from "./harmony";
 import { parseChord } from "./theory";
 
+/**
+ * The first bar an answer can still change is at most this many bars after the
+ * bar it was asked about (2 when it is prompt), or it is dropped: it is about
+ * playing that has passed, often in another section, and the next question is
+ * due by then.
+ */
+export const TOO_LATE = 4;
+
+/** Notes in a bar that say the player is back from a stop: one alone may be a string touched by accident. */
+const BACK = 2;
+
 export interface LeaderReply {
   moves: Move[] | unknown[];
   /** Who actually decided ("rules", "llm", "rules (llm down)") for the overlay. */
@@ -32,6 +43,8 @@ export interface ConductorEvents {
   onSummary?(bar: number, summary: PlayerSummary, window: BarFeatures[]): void;
   onDecision?(reply: LeaderReply, requestedBar: number): void;
   onSkip?(bar: number): void;
+  /** An answer came too late to use and was dropped. */
+  onLate?(reply: LeaderReply, requestedBar: number, barsLate: number): void;
   /** Everything the listening layer heard after a bar, whichever groups are on (for the overlay). */
   onHeard?(bar: number, heard: Heard): void;
 }
@@ -41,6 +54,8 @@ export class Conductor {
   private history: BarFeatures[] = [];
   private inFlight = false;
   private bars = 0;
+  /** The drums were sent out because the player stopped: the level they left at, from which bar, and by whom. */
+  private away: { target: number; from: number; source: string } | null = null;
   /** The last bars with what the player played in them, for the listening layer. */
   private recent: HeardBar[] = [];
   /** Which listening groups go into the summary leaders read. */
@@ -81,6 +96,7 @@ export class Conductor {
     this.trader?.barFinished(plan, notes);
     this.events.onFeatures?.(plan.bar, f, notes);
     this.events.onHeard?.(plan.bar, this.heard(plan));
+    this.welcomeBack(plan, f);
     this.bars++;
     if (this.bars % this.everyBars === 0) {
       const summary = summarize(this.window, this.engine.sensitivity);
@@ -88,6 +104,22 @@ export class Conductor {
       if (this.leader) this.ask(plan, summary);
     }
     return f;
+  }
+
+  /**
+   * The player is playing again after a stop that took the drums out: they come
+   * back with the next bar the governor allows, at the level they left at,
+   * rather than at the leader's next turn (up to a phrase away, and then some).
+   */
+  private welcomeBack(plan: BarPlan, f: BarFeatures): void {
+    const a = this.away;
+    if (!a || plan.bar < a.from) return;
+    if (plan.layers.includes("drums")) this.away = null;
+    else if (f.noteCount >= BACK && this.engine.upcomingBar - a.from >= this.engine.config.layerDwellBars) {
+      this.away = null;
+      const reason = "You're back, and so are the drums";
+      this.engine.submit([{ move: "add_layer", part: "drums", reason }, { move: "set_intensity", value: a.target, reason }], a.source, plan.bar);
+    }
   }
 
   /** The chord sounding at a beat of a played bar: the one the band performed (v0.7.1), else the live Follow Me chord or the chart's. */
@@ -170,8 +202,15 @@ export class Conductor {
     const ctx = this.context(plan, player);
     const done = (reply: LeaderReply) => {
       this.inFlight = false;
+      const late = this.engine.upcomingBar - plan.bar;
+      if (late > TOO_LATE) return void this.events.onLate?.(reply, plan.bar, late);
       // Ending the song is the player's call; a leader can't make it.
-      const moves = reply.moves.filter((m) => !PLAYER_ONLY_MOVES.includes((m as { move?: string })?.move as Move["move"]));
+      let moves = reply.moves.filter((m) => !PLAYER_ONLY_MOVES.includes((m as { move?: string })?.move as Move["move"])) as Partial<Move>[];
+      // A bar or two without notes is a breath, not a stop: nobody leaves and the level doesn't drop for it. The rules hold back
+      // by themselves; a model takes the empty bar for a stop, and the band thins out just as the player is back in.
+      if (ctx.phrasing?.state === "breathing") moves = moves.filter((m) => m?.move !== "drop_layer" && !(m?.move === "set_intensity" && Number(m.value) < ctx.target));
+      // Said again during the same stop, it changes nothing: the level to come back to is the one before it.
+      if (!this.away && ctx.layers.includes("drums") && ctx.phrasing?.state === "stopped" && moves.some((m) => m?.move === "drop_layer" && m.part === "drums")) this.away = { target: ctx.target, from: this.engine.upcomingBar, source: reply.source };
       if (moves.length) this.engine.submit(moves, reply.source, plan.bar);
       this.events.onDecision?.(reply, plan.bar);
     };

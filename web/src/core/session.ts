@@ -20,11 +20,12 @@ import { bandJSON, defaultBand, parseBand, type Band, type BandJSON } from "./ba
 import { loadChart, type ChartJSON } from "./chart";
 import { Conductor, type Leader, type LeaderReply } from "./conductor";
 import { checkCommits, COMMITS_FORMAT, commitsByBar, toSessionCommit, type SessionCommit, type SessionCommits } from "./commits";
-import { Engine, type BarPlan, type Control, type GovernorConfig } from "./engine";
+import { Engine, type BarPlan, type Control, type EngineOptions, type GovernorConfig } from "./engine";
 import { NoteTracker } from "./features";
 import { getGenre } from "./genres";
 import type { Personality } from "./leading";
 import { NO_LISTENING, parseListening } from "./listening";
+import type { ExternalNotes } from "./musicians";
 import type { Calibration } from "./audio/listener";
 import { barHash, r4 } from "./rand";
 import { V01_PARTS } from "./types";
@@ -51,6 +52,8 @@ export interface SessionBar {
   moves: string[];
   /** Hash of every note the band played in the bar. */
   hash: string;
+  /** What the neural musicians played while the musicians' policies were off (with them on it is in `commits`), so the bar replays without a server. */
+  external?: ExternalNotes;
 }
 
 /**
@@ -221,6 +224,7 @@ export class SessionRecorder {
   bar(plan: BarPlan): void {
     this.bars.push(summarizeBar(plan));
     if (plan.commit) this.commits.push(toSessionCommit(plan.commit));
+    else if (plan.external) this.bars[this.bars.length - 1].external = plan.external;
   }
 
   private audio: SessionInput["audio"] | undefined;
@@ -268,6 +272,8 @@ export function checkSession(raw: unknown): SessionFile {
   if (!f || typeof f !== "object" || f.format !== SESSION_FORMAT) throw new Error(`not a ${SESSION_FORMAT} file`);
   for (const k of ["chart", "player", "controls", "bars"] as const) if (!f[k]) throw new Error(`session has no ${k}`);
   checkCommits(f.commits);
+  for (const b of f.bars)
+    for (const x of Object.values(b.external ?? {})) if (!Array.isArray(x?.notes) || !x.memory) throw new Error(`session notes for bar ${b.bar} are malformed`);
   return f;
 }
 
@@ -288,6 +294,9 @@ export interface SessionPlay {
   musicians?: number | false;
   /** The same for chord substitutions. */
   substitutions?: boolean;
+  /** Musicians to play roles in place of the rule-based ones (with `records: false`), and who to tell of each bar. */
+  realizers?: EngineOptions["realizers"];
+  onBarCommitted?: EngineOptions["onBarCommitted"];
 }
 
 /** Build an engine set up like the recorded one. `controls` are replayed at their bars. */
@@ -307,7 +316,10 @@ export function sessionEngine(f: SessionFile, controls: Control[], play: Session
     sensitivity: f.sensitivity,
     musicians,
     substitutions: play.substitutions,
+    realizers: play.realizers,
+    onBarCommitted: play.onBarCommitted,
     commits: play.records === false || !f.commits ? undefined : commitsByBar(f.commits),
+    external: play.records === false ? undefined : new Map(f.bars.flatMap((b) => (b.external ? [[b.bar, b.external] as const] : []))),
   });
 }
 

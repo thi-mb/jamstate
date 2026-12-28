@@ -188,7 +188,7 @@ export class Overlay {
 
     ($("intensity") as HTMLElement).style.width = `${plan.intensity * 100}%`;
     ($("target") as HTMLElement).style.left = `calc(${plan.target * 100}% - 1px)`;
-    $("intensity-num").textContent = `${plan.intensity.toFixed(2)} → ${plan.target.toFixed(2)}`;
+    $("intensity-num").textContent = `${plan.intensity.toFixed(2)} → ${plan.target.toFixed(2)}${plan.softness ? " · soft with you" : ""}`;
 
     [...this.formEl.children].forEach((li, i) => {
       const cur = i === plan.formPos;

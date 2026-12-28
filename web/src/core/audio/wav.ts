@@ -37,6 +37,38 @@ export function encodeWav(channels: Float32Array[], rate: number): Uint8Array {
   return bytes;
 }
 
+/**
+ * How much to turn a kept guitar recording up or down to sit in a mix with the
+ * band: its loud passages (the 95th percentile of 50 ms levels) go to `target`
+ * dBFS, without its peaks passing -1 dBFS. A direct guitar signal is quiet and
+ * peaky, and at the level it was recorded the band covers it.
+ */
+export function mixGain(mono: Float32Array, rate: number, target = -15): number {
+  const n = Math.max(1, Math.round(rate * 0.05));
+  const levels: number[] = [];
+  let peak = 0;
+  for (let i = 0; i + n <= mono.length; i += n) {
+    let sum = 0;
+    for (let k = i; k < i + n; k++) {
+      sum += mono[k] * mono[k];
+      peak = Math.max(peak, Math.abs(mono[k]));
+    }
+    levels.push(Math.sqrt(sum / n));
+  }
+  levels.sort((a, b) => a - b);
+  const loud = levels[Math.floor(0.95 * (levels.length - 1))] ?? 0;
+  // Next to silence there is nothing to bring up but noise.
+  if (loud < 0.001) return 1;
+  return Math.min(10 ** (target / 20) / loud, 10 ** (-1 / 20) / peak);
+}
+
+/** Turns the channels down together, in place, when their peak would clip in a file: a guitar's hits land on top of a band that is already near full scale. */
+export function fitPeak(channels: Float32Array[], ceiling = 0.97): void {
+  let peak = 0;
+  for (const c of channels) for (let i = 0; i < c.length; i++) peak = Math.max(peak, Math.abs(c[i]));
+  if (peak > ceiling) for (const c of channels) for (let i = 0; i < c.length; i++) c[i] *= ceiling / peak;
+}
+
 /** Reads 16/24/32-bit PCM and 32-bit float WAV. */
 export function decodeWav(buf: ArrayBuffer | Uint8Array): Wav {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);

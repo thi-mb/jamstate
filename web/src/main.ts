@@ -12,11 +12,13 @@ import { DEFAULT_PERSONALITY, PERSONALITIES, PERSONALITY_LABELS, type Personalit
 import { Trader } from "./core/trade";
 import { DEFAULT_LISTENING, LISTENING_LABELS, LISTENING_READY, listeningKey, NO_LISTENING, parseListening, type Listening } from "./core/listening";
 import { CUE_LABELS, CUES, cueForKey, Engine, type BarPlan, type Cue } from "./core/engine";
+import { NeuralDrumsRealizer, type NeuralDrumsConfig, type NeuralDrumsStatus, type NeuralDrumsStyle } from "./core/neural-drums";
 import { NeuralBassRealizer, type NeuralBassConfig, type NeuralBassMovement, type NeuralBassStatus, type NeuralBassStyle } from "./core/neural-bass";
 import { NoteTracker, type PlayedNote } from "./core/features";
 import { ColdTempo, FollowMeController, freeJamChart, inferBarChord, type FollowStatus } from "./core/follow";
 import { allGenres, getGenre } from "./core/genres";
 import { exportSessionMidi } from "./core/midi-export";
+import { SoftEar } from "./core/dynamics";
 import { MUSICIANS_VERSION } from "./core/musicians";
 import type { Move } from "./core/moves";
 import { RuleLeader } from "./core/rules";
@@ -184,8 +186,9 @@ const getLibrary = () => (library ??= new SampleLibrary(getAudio()));
 let band: Band = {};
 const midi = platform.midi;
 /** The companion server, if this page was served by one. */
-let server: { sessions: boolean; relay: { llm: boolean; jev: boolean; anthropic: boolean; bass: boolean } } | null = null;
+let server: { sessions: boolean; relay: { llm: boolean; jev: boolean; anthropic: boolean; bass: boolean; drums: boolean } } | null = null;
 let domNeuralTouched = false;
+let juneNeuralTouched = false;
 const serverSessions = new ServerSessionStore();
 const savedCharts = new SavedChartStore(platform.settings);
 let bundledCharts: { file: string; title: string }[] = [];
@@ -244,6 +247,8 @@ interface Session {
   follow: FollowMeController | null;
   /** Neural bass realizer for Dom when playing live. */
   neuralBass: NeuralBassRealizer | null;
+  /** The neural drummer, June, when playing live. */
+  neuralDrums: NeuralDrumsRealizer | null;
 }
 
 // ---------- chart ----------
@@ -877,14 +882,15 @@ async function checkServer(): Promise<void> {
     const r = await fetch("api/health", { signal: AbortSignal.timeout(2000) });
     const h = await r.json();
     if (!h.ok) throw new Error("not a jamstate server");
-    server = { sessions: !!h.sessions, relay: { llm: !!h.relay?.llm, jev: !!h.relay?.jev, anthropic: !!h.relay?.anthropic, bass: !!h.relay?.bass } };
-    const relays = [server.relay.llm && `LLM ${h.model ?? ""}`.trim(), server.relay.jev && "Jev", server.relay.anthropic && "Claude", server.relay.bass && "Dom bass"].filter(Boolean).join(", ");
+    server = { sessions: !!h.sessions, relay: { llm: !!h.relay?.llm, jev: !!h.relay?.jev, anthropic: !!h.relay?.anthropic, bass: !!h.relay?.bass, drums: !!h.relay?.drums } };
+    const relays = [server.relay.llm && `LLM ${h.model ?? ""}`.trim(), server.relay.jev && "Jev", server.relay.anthropic && "Claude", server.relay.bass && "Dom bass", server.relay.drums && "June drums"].filter(Boolean).join(", ");
     el.textContent = `jamstate server here${relays ? ` · relays ${relays}` : ""}${server.sessions ? " · session sync" : ""}`;
   } catch {
     server = null;
     el.textContent = "Standalone: no jamstate server. Rules, Claude and direct LLM endpoints work; Jev (the default) needs the server's relay, so the band plays with rules here.";
   }
   syncDomNeuralUi();
+  syncJuneNeuralUi();
   $("session-save").hidden = !server?.sessions;
   serverChecked = true;
   blindReady = null;
@@ -917,10 +923,10 @@ function renderDomNeuralStatus(st?: NeuralBassStatus): void {
     el.textContent = "Ready · Dom will play from the neural bass model (auto-fallback if busy).";
     return;
   }
-  const total = st.hits + st.fallbacks;
+  const total = st.hits + st.held + st.fallbacks;
   const lat = st.lastLatencyMs !== null ? `${st.lastLatencyMs.toFixed(0)} ms` : "–";
   const err = st.lastError ? ` · fallback (${st.lastError})` : "";
-  el.textContent = `Dom AI · ${st.lastStyle ?? "AUTO"} · ${lat} · ${st.lastNotes} notes · ${st.hits}/${total} bars${err}`;
+  el.textContent = `Dom AI · ${st.lastStyle ?? "AUTO"} · ${lat} · ${st.lastNotes} notes · ${st.hits}/${total} bars${st.held ? ` · held ${st.held}` : ""}${err}`;
 }
 
 function syncDomNeuralUi(): void {
@@ -942,6 +948,40 @@ $<HTMLInputElement>("dom-neural").onchange = () => {
 };
 $<HTMLSelectElement>("dom-style").onchange = () => renderDomNeuralStatus(session?.neuralBass?.stats);
 $<HTMLSelectElement>("dom-movement").onchange = () => renderDomNeuralStatus(session?.neuralBass?.stats);
+
+function juneNeuralConfig(): NeuralDrumsConfig {
+  return {
+    enabled: !!server?.relay.drums && $<HTMLInputElement>("june-neural").checked,
+    style: ($<HTMLSelectElement>("june-style").value || "AUTO") as NeuralDrumsStyle,
+  };
+}
+
+function renderJuneNeuralStatus(st?: NeuralDrumsStatus): void {
+  const el = $("june-neural-status");
+  if (!server?.relay.drums) el.textContent = "Rule-based June (start jamstate_server with --drums-url for the neural drummer).";
+  else if (!$<HTMLInputElement>("june-neural").checked) el.textContent = "Off · June plays rule-based drums.";
+  else if (!st || st.hits + st.fallbacks === 0) el.textContent = "Ready · June plays from the neural drum model, and by the rules whenever it's late.";
+  else {
+    const lat = st.lastLatencyMs !== null ? `${st.lastLatencyMs.toFixed(0)} ms` : "–";
+    el.textContent = `June AI · ${st.lastStyle ?? "AUTO"} · ${lat} · ${st.lastNotes} hits · ${st.hits}/${st.hits + st.held + st.fallbacks} bars${st.held ? ` · held ${st.held}` : ""}${st.lastError ? ` · fallback (${st.lastError})` : ""}`;
+  }
+}
+
+function syncJuneNeuralUi(): void {
+  const cb = $<HTMLInputElement>("june-neural");
+  const avail = !!server?.relay.drums;
+  cb.disabled = !avail;
+  if (avail && !juneNeuralTouched) cb.checked = true;
+  if (!avail) cb.checked = false;
+  $<HTMLSelectElement>("june-style").disabled = !avail || !cb.checked;
+  renderJuneNeuralStatus(session?.neuralDrums?.stats);
+}
+
+$<HTMLInputElement>("june-neural").onchange = () => {
+  juneNeuralTouched = true;
+  syncJuneNeuralUi();
+};
+$<HTMLSelectElement>("june-style").onchange = () => renderJuneNeuralStatus(session?.neuralDrums?.stats);
 
 /** Jev goes through the server's relay; a page without one plays with rules instead of failing every phrase. */
 function jevReachable(): boolean {
@@ -1065,9 +1105,10 @@ function makeLeader(c: Chart): { leader: Leader | null; remote: BrainLeader | nu
   const brain = makeBrain(blind ? { ...settings, kind: jamKind! } : jevReachable() ? settings : { ...settings, kind: "rules" });
   if (!brain) return { leader: null, remote: null, every: 4 };
   if (brain.kind === "rules") return { leader: ruleLeader(rules), remote: null, every: 2 };
-  const phraseMs = (c.phraseBars * c.beatsPerBar * 60_000) / c.bpm;
+  // Two bars: past that the rules answer, while what you played is still news (ADR-0006). Longer than a slow answer takes at any tempo.
+  const patienceMs = Math.max(2500, (2 * c.beatsPerBar * 60_000) / c.bpm);
   const remote = new BrainLeader(brain, rules, {
-    timeoutMs: phraseMs,
+    timeoutMs: patienceMs,
     onAnswer: (_ctx, a, err) => {
       const name = blind ? "bandleader" : brain.label;
       if (err) jamFallback = true;
@@ -1531,6 +1572,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   // The musicians the player switched on in Studio play from the first bar; a switch while playing is a control.
   const musicians = !replay && musiciansListen ? { version: MUSICIANS_VERSION } : undefined;
   const neuralBass = replay ? null : new NeuralBassRealizer(domNeuralConfig, renderDomNeuralStatus);
+  const neuralDrums = replay ? null : new NeuralDrumsRealizer(juneNeuralConfig, renderJuneNeuralStatus);
   const engine = player
     ? player.engine
     : new Engine(c, {
@@ -1543,7 +1585,15 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
         personality,
         sensitivity,
         ...(musicians ? { musicians } : {}),
-        ...(neuralBass ? { realizers: { bass: neuralBass.realizer }, onBarCommitted: neuralBass.onBarCommitted } : {}),
+        ...(neuralBass && neuralDrums
+          ? {
+              realizers: { bass: neuralBass.realizer, drums: neuralDrums.realizer },
+              onBarCommitted: (bar) => {
+                neuralDrums.onBarCommitted(bar);
+                neuralBass.onBarCommitted(bar);
+              },
+            }
+          : {}),
       });
   // What the player holds (the substitutions in charted play, Stage) is the engine's from the first bar, so a replay has it as well.
   if (!replay) syncEngineSettings(engine, !!followInit);
@@ -1574,6 +1624,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
   const tracker = player ? player.tracker : new NoteTracker();
   // The musicians hear the player through the tracker the conductor reads (live notes, the pretend player, a replay).
   engine.listenTo(tracker);
+  if (!replay) engine.softEar = new SoftEar();
   const sim = new SimPlayer(seed & 0xffff);
   const conductor = new Conductor(engine, leader, every, {
     onFeatures: (bar, f, notes) => {
@@ -1588,6 +1639,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
       overlay.leaderStatus(leaderLabel(session!));
     },
     onSkip: (bar) => overlay.note(`bar ${bar}: bandleader still thinking, skipped a turn`),
+    onLate: (_reply, bar, late) => overlay.note(`bar ${bar}: the bandleader's answer came ${late} bars late, dropped`),
     onHeard: (bar, heard) => {
       lastHeardBar = bar;
       overlay.heard(heard);
@@ -1669,6 +1721,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
       onBarEnd: (plan, startBeat) => {
         const barNotes = tracker.bar(startBeat, c.beatsPerBar);
         neuralBass?.observePlayerNotes(plan.bar, barNotes);
+        neuralDrums?.observePlayerNotes(plan.bar, barNotes);
         conductor.barFinished(plan, barNotes);
         if (followCtrl && plan.kind !== "count_in") {
           // Chords set now first sound in the bar the engine prepares next.
@@ -1711,7 +1764,7 @@ async function start(replay?: SessionFile, startBar = 0, followInit?: FollowInit
     transport.tick();
     drawFretboard();
   });
-  session = { paused: false, restart: () => void start(replay), engine, transport, conductor, ticker, tracker, synth, midiSink, hits, rafId: 0, remote, recorder, replay: !!replay, follow: followCtrl, neuralBass };
+  session = { paused: false, restart: () => void start(replay), engine, transport, conductor, ticker, tracker, synth, midiSink, hits, rafId: 0, remote, recorder, replay: !!replay, follow: followCtrl, neuralBass, neuralDrums };
   syncMuteSolo();
   overlay.chartBpm = c.bpm;
   overlay.reset();
@@ -1773,6 +1826,7 @@ function stop(): void {
   }
   if (!session) return;
   session.neuralBass?.stop();
+  session.neuralDrums?.stop();
   const wasLive = !session.replay;
   const wasFollow = !!session.follow;
   cancelAnimationFrame(session.rafId);
@@ -1784,7 +1838,10 @@ function stop(): void {
       const bpb = lastJam.engine.chart.beatsPerBar;
       const tr = session.transport;
       const starts = Array.from({ length: lastJam.recorder.barCount }, (_, k) => tr.timeAt(k * bpb) - t0);
-      lastJam.recorder.keepAudio(fileName(lastJam.recorder.finish(lastJam.engine)).replace(/\.json$/, ".wav"), SR, starts);
+      const f = lastJam.recorder.finish(lastJam.engine);
+      lastJam.recorder.keepAudio(fileName(f).replace(/\.json$/, ".wav"), SR, starts);
+      if (audioIn.lastTape) keepTape(f, audioIn.lastTape.wav);
+      audioIn.lastTape = null;
     }
   }
   session.ticker.stop();
@@ -1985,7 +2042,8 @@ const recap = new RecapView({
   onExportWav: async (file, includeRaw) => {
     const rawWav = includeRaw ? jamAudio(file) : null;
     const bytes = await renderSession(file, { rawWav, playerInstrument: playerSound() });
-    save(new Blob([bytes as BlobPart], { type: "audio/wav" }), fileName(file).replace(/\.json$/, ".wav"));
+    // Not the raw audio's name: that is the guitar alone.
+    save(new Blob([bytes as BlobPart], { type: "audio/wav" }), fileName(file).replace(/\.json$/, "-mix.wav"));
   },
   onExportJson: (file) => download(file),
   canSummarize: () => !!makeBrain(settings)?.summarizeSession,
@@ -2052,10 +2110,23 @@ function download(f: SessionFile): void {
   save(new Blob([JSON.stringify(f)], { type: "application/json" }), fileName(f));
 }
 
-/** The last jam's raw audio, when it was kept (it lives in memory until the next jam). */
-function jamAudio(f: SessionFile): Uint8Array | null {
-  return f.input?.audio && audioIn.lastTape ? audioIn.lastTape.wav : null;
+/** The raw audio of this page's jams, by when each was recorded, oldest first. It lives in memory: a reload loses it. */
+const tapes = new Map<string, Uint8Array>();
+/** About an hour and a half of playing; past it the oldest jam's audio goes. */
+const MAX_TAPE_BYTES = 192 * 1024 * 1024;
+
+function keepTape(f: SessionFile, wav: Uint8Array): void {
+  tapes.set(f.created, wav);
+  let bytes = [...tapes.values()].reduce((s, w) => s + w.length, 0);
+  for (const [created, w] of tapes) {
+    if (bytes <= MAX_TAPE_BYTES || created === f.created) break;
+    tapes.delete(created);
+    bytes -= w.length;
+  }
 }
+
+/** A jam's raw audio, when it was kept and this page still has it. */
+const jamAudio = (f: SessionFile): Uint8Array | null => (f.input?.audio && tapes.get(f.created)) || null;
 
 /** Keep the jam that just stopped in browser storage (ADR-0015). */
 async function keepJam(): Promise<void> {
@@ -2066,19 +2137,23 @@ async function keepJam(): Promise<void> {
     const name = await platform.sessions.save(f);
     await listSessions(`b:${name}`);
     res.className = "small";
-    res.textContent = `Kept in ${platform.sessions.label}: ${f.title}, ${f.bars.length} bars. Pick it under Replay any time, or Download it.${jamAudio(f) ? " Its audio is kept until the next jam: Download or Sync it to keep it." : ""}`;
+    res.textContent = `Kept in ${platform.sessions.label}: ${f.title}, ${f.bars.length} bars. Pick it under Replay any time, or Download it.${jamAudio(f) ? " Its audio is kept until you reload the page: Download or Sync it to keep it." : ""}`;
   } catch (e) {
     res.className = "small errors";
     res.textContent = `Couldn't keep it in ${platform.sessions.label} (${(e as Error).message}). Use Download.`;
   }
 }
 
-$("session-download").onclick = () => {
-  const f = currentFile();
-  if (!f) return;
+/** The session, and beside it the raw audio when this page still has it. */
+function downloadWithAudio(f: SessionFile): void {
   download(f);
   const wav = jamAudio(f);
   if (wav && f.input?.audio) setTimeout(() => save(new Blob([wav as BlobPart], { type: "audio/wav" }), f.input!.audio!.file), 300);
+}
+
+$("session-download").onclick = () => {
+  const f = currentFile();
+  if (f) downloadWithAudio(f);
 };
 
 $("session-save").onclick = async () => {
@@ -2181,16 +2256,14 @@ $("session-file").onchange = async (e) => {
 };
 
 $("session-export").onclick = () => {
-  if (replayFile) download(replayFile);
+  if (replayFile) downloadWithAudio(replayFile);
 };
 
 $("session-recap").onclick = () => {
   if (!replayFile) return;
   drawer.close();
   $("recap-banner").hidden = true;
-  const cur = currentFile();
-  const hasRaw = !!cur && cur.created === replayFile.created && !!jamAudio(replayFile);
-  recap.open(replayFile, { hasRawAudio: hasRaw });
+  recap.open(replayFile, { hasRawAudio: !!jamAudio(replayFile) });
 };
 
 $("session-delete").onclick = async () => {

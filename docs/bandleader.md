@@ -5,7 +5,8 @@ picks ([ADR-0016](decisions/0016-brain-providers.md)): the in-page rules, an
 OpenAI-compatible LLM (a local model through Ollama or llama.cpp), Claude, or the Jev decision
 model. All take the same request and return the same response; the prompt and
 the move checks live in the page (`web/src/core/brain/`). Timing rules are in
-[ADR-0006](decisions/0006-bandleader-latency-contract.md); what happens to a
+[ADR-0006](decisions/0006-bandleader-latency-contract.md) and
+[ADR-0028](decisions/0028-following-loudness.md); what happens to a
 move after it arrives is in [ADR-0007](decisions/0007-move-governor.md).
 
 > If the engine code (`web/src/core/`: `engine.ts`, `rules.ts`, `features.ts`) and this page disagree on a field name,
@@ -17,7 +18,15 @@ move after it arrives is in [ADR-0007](decisions/0007-move-governor.md).
   boundary, with a summary of the phrase that just ended. The in-page rule
   leader runs every 2 bars.
 - At most one request in flight; if one is pending, skip this phrase.
-- Timeout one phrase. Moves expire 8 bars after the request bar.
+- Timeout two bars (at least 2.5 s), then the rules answer. An answer more than
+  4 bars behind the bar it was asked about is dropped. Moves expire 8 bars after
+  the request bar.
+- While `phrasing.state` is "breathing" (a gap of up to two bars), moves that
+  drop a layer or lower the level are left out, whichever brain made them: the
+  answer lands two bars later, when the player is usually back in.
+- When the leader takes the drums out because the player stopped, they return at
+  the level they left at as soon as the player is back (two bars), without
+  waiting for the leader's next turn.
 
 ## Request: the summary
 
@@ -255,6 +264,13 @@ unless the band agreed on another. A player who plays D♭7 with a band that
 played D♭7 reads as inside, not outside. In Follow Me the follower owns the
 chords and the musicians play within them. Nothing else about the summary
 changes. The musicians play under any leader, rules or a model.
+
+How loud the player is doesn't wait for the leader either
+([ADR-0028](decisions/0028-following-loudness.md)). Before every bar the engine
+compares their last four beats with their usual loudness and holds the band
+under them when they are softer. `target` in the request is the level with that
+hold applied. A move to a level at or above the hold and below the leader's own
+is rejected as "already down with you".
 
 Timing. The leader's moves land on the arranger and go into the next bar's
 snapshot. A move that arrives after the commit deadline waits for the next

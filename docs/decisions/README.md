@@ -36,5 +36,6 @@ Status values: **Proposed** (recommended, not yet decided), **Accepted**,
 | [0025](0025-bleed-gating.md) | Bleed gating: the band's own output as the reference | Proposed |
 | [0026](0026-voice-cues.md) | Voice cues: a small grammar recogniser in the page | Proposed |
 | [0027](0027-musician-policies.md) | Musician policies: each role decides its own bar, an ensemble settles what they share | Proposed |
+| [0028](0028-following-loudness.md) | The band follows the player's loudness in the engine; a late answer is dropped | Proposed |
 
 New record: copy [template.md](template.md).

@@ -272,3 +272,18 @@ def test_claude_relay_uses_the_servers_key_only_same_origin(static_dir):
     finally:
         httpd.shutdown()
         model.close()
+
+
+def test_the_musicians_relays_pass_only_generate(static_dir):
+    model = FakeModel([])
+    root = model.url.removesuffix("/v1")
+    httpd, base = start_app(static_dir, {"bass": Relay(root), "drums": Relay(root)})
+    try:
+        for name in ("bass", "drums"):
+            assert post(base + f"/api/relay/{name}/generate", {"messages": [], "bars": []})[0] == 200
+            assert model.paths[-1] == "/generate"
+            assert post(base + f"/api/relay/{name}/health", {})[0] == 404
+        assert json.loads(get(base + "/api/health")[2])["relay"] == {"bass": True, "drums": True}
+    finally:
+        httpd.shutdown()
+        model.close()

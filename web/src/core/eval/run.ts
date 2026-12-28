@@ -8,6 +8,7 @@ import { loadChart, type ChartJSON } from "../chart";
 import { Conductor, type Leader, type LeaderReply } from "../conductor";
 import { Engine, type BarPlan, type Cue } from "../engine";
 import { TempoFollower } from "../tempo";
+import { SoftEar } from "../dynamics";
 import { NoteTracker } from "../features";
 import { getGenre } from "../genres";
 import { DEFAULT_PERSONALITY, type Personality } from "../leading";
@@ -105,6 +106,7 @@ export async function runScenario(spec: RunSpec): Promise<RunResult> {
   const tracker = new NoteTracker();
   // The musicians hear the player through the same tracker the conductor reads, as the page does.
   engine.listenTo(tracker);
+  engine.softEar = new SoftEar();
   const ear = spec.audio ? new GuitarEar(chart, spec.seed) : null;
   const jam = spec.jam ? jamBars(spec.jam) : null;
   const bpb = chart.beatsPerBar;

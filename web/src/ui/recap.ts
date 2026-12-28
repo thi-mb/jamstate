@@ -399,7 +399,12 @@ export class RecapView {
     try {
       const includeRaw = this.hasRawAudio && $<HTMLInputElement>("recap-include-raw").checked;
       await this.cb.onExportWav(this.file, includeRaw);
-      status.textContent = "WAV mixdown downloaded.";
+      status.textContent =
+        this.file.input?.kind !== "audio" || includeRaw
+          ? "WAV mixdown downloaded."
+          : this.hasRawAudio
+            ? "WAV mixdown downloaded, without your guitar (mix guitar audio is off)."
+            : `WAV mixdown downloaded, without your guitar: ${this.file.input.audio ? "this page no longer has its recording" : "its recording wasn't kept"}. Tick "keep the audio" under Session before a jam, and export before reloading the page.`;
     } catch (e) {
       status.textContent = `WAV export failed: ${(e as Error).message}`;
     } finally {
